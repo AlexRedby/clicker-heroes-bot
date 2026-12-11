@@ -15,6 +15,13 @@ func testConfig(t *testing.T, allowance, protected, cap uint64) Config {
 	return Config{Path: filepath.Join(t.TempDir(), "ruby.json"), ProfileID: "profile-1", InitialAllowance: allowance, ProtectedBalance: protected, PerAscensionCap: cap}
 }
 
+func bindFirst(t *testing.T, l *Ledger, c Config) {
+	t.Helper()
+	if err := l.BindRun(c.ProfileID, "0/1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestZeroAndCapsAndProtectedBalance(t *testing.T) {
 	c := testConfig(t, 0, 2, 3)
 	l, err := Open(c)
@@ -22,7 +29,7 @@ func TestZeroAndCapsAndProtectedBalance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if _, err = l.Reserve(1, "a", 10); !errors.Is(err, ErrNoFunds) {
+	if _, err = l.Reserve(1, "0/1", 10); !errors.Is(err, ErrNoFunds) {
 		t.Fatalf("zero allowance: %v", err)
 	}
 
@@ -31,17 +38,18 @@ func TestZeroAndCapsAndProtectedBalance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = l.Reserve(2, "a", 3); !errors.Is(err, ErrNoFunds) {
+	bindFirst(t, l, c)
+	if _, err = l.Reserve(2, "0/1", 3); !errors.Is(err, ErrNoFunds) {
 		t.Fatalf("protected balance: %v", err)
 	}
-	r, err := l.Reserve(3, "a", 10)
+	r, err := l.Reserve(3, "0/1", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = l.ConfirmSpent(r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = l.Reserve(1, "a", 10); !errors.Is(err, ErrCap) {
+	if _, err = l.Reserve(1, "0/1", 10); !errors.Is(err, ErrCap) {
 		t.Fatalf("cap: %v", err)
 	}
 	l.Close()
@@ -53,7 +61,8 @@ func TestRestartPendingBlocksUntilExplicitOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := l.Reserve(4, "asc", 10)
+	bindFirst(t, l, c)
+	r, err := l.Reserve(4, "0/1", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +71,16 @@ func TestRestartPendingBlocksUntilExplicitOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = l.Reserve(1, "other", 10); !errors.Is(err, ErrPending) {
+	if _, err = l.Reserve(1, "0/2", 10); !errors.Is(err, ErrPending) {
 		t.Fatalf("pending did not survive restart: %v", err)
 	}
 	if err = l.ProveCanceled(r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = l.Reserve(1, "other", 10); err != nil {
+	if err := l.BindRun(c.ProfileID, "0/2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l.Reserve(1, "0/2", 10); err != nil {
 		t.Fatal(err)
 	}
 	l.Close()
@@ -80,7 +92,8 @@ func TestObservedBalanceDoesNotReplenishAllowance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := l.Reserve(5, "a", 5)
+	bindFirst(t, l, c)
+	r, err := l.Reserve(5, "0/1", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +103,7 @@ func TestObservedBalanceDoesNotReplenishAllowance(t *testing.T) {
 	if err = l.Observe(100); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = l.Reserve(1, "b", 100); !errors.Is(err, ErrNoFunds) {
+	if _, err = l.Reserve(1, "0/2", 100); !errors.Is(err, ErrNoFunds) {
 		t.Fatalf("earned rubies replenished allowance: %v", err)
 	}
 	l.Close()
@@ -103,26 +116,30 @@ func TestSharedPreviewAndReservationLimitsSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Both purchase kinds use one ordinary-Ascension key and one allowance.
-	tl, err := l.Reserve(100, "ordinary-1", 1000)
+	bindFirst(t, l, c)
+	tl, err := l.Reserve(100, "0/1", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, _ := l.Snapshot()
-	if !errors.Is(s.Check(500, "ordinary-1", 1000), ErrPending) {
+	if !errors.Is(s.Check(500, "0/1", 1000), ErrPending) {
 		t.Fatal("QA preview ignored pending Timelapse")
 	}
 	if err := l.ConfirmSpent(tl.ID); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = l.Snapshot()
-	if err := s.Check(500, "ordinary-1", 900); err != nil {
+	if err := s.Check(500, "0/1", 900); err != nil {
 		t.Fatal(err)
 	}
-	qa, err := l.Reserve(500, "ordinary-1", 900)
+	qa, err := l.Reserve(500, "0/1", 900)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := l.ConfirmSpent(qa.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.BindRun(c.ProfileID, "0/2"); err != nil {
 		t.Fatal(err)
 	}
 	l.Close()
@@ -136,7 +153,7 @@ func TestSharedPreviewAndReservationLimitsSurviveRestart(t *testing.T) {
 		amount uint64
 		key    string
 		want   error
-	}{{100, "ordinary-1", ErrCap}, {500, "ordinary-2", ErrNoFunds}} {
+	}{{100, "0/1", ErrRun}, {100, "0/2", ErrCap}, {500, "0/2", ErrNoFunds}} {
 		if err := s.Check(check.amount, check.key, 10000); !errors.Is(err, check.want) {
 			t.Fatalf("preview: %v want %v", err, check.want)
 		}
@@ -148,6 +165,117 @@ func TestSharedPreviewAndReservationLimitsSurviveRestart(t *testing.T) {
 	l.Close()
 	if _, err := Open(c); err == nil {
 		t.Fatal("restart changed the authorized allowance")
+	}
+}
+
+func TestOnlyOwnedResetAdvancesRun(t *testing.T) {
+	c := testConfig(t, 700, 0, 500)
+	l, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if _, err := l.Reserve(100, "0/1", 700); !errors.Is(err, ErrRun) {
+		t.Fatal(err)
+	}
+	bindFirst(t, l, c)
+	r, err := l.Reserve(500, "0/1", 700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.BindRun(c.ProfileID, "0/2"); !errors.Is(err, ErrPending) {
+		t.Fatal(err)
+	}
+	if err := l.ConfirmReset(c.ProfileID, "0/1", "0/2", 100, 1, true); !errors.Is(err, ErrPending) {
+		t.Fatal(err)
+	}
+	if err := l.ConfirmSpent(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, current := range []string{"0/0", "0/01", "0/2/0", "1/0", "0/9007199254740992"} {
+		if err := l.BindRun(c.ProfileID, current); !errors.Is(err, ErrRun) {
+			t.Fatal(current, err)
+		}
+	}
+	if err := l.BindRun("other", "0/2"); !errors.Is(err, ErrRun) {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		l.ConfirmReset(c.ProfileID, "0/1", "0/2", 100, 100, true),
+		l.ConfirmReset(c.ProfileID, "0/1", "0/2", 100, 1, false),
+		l.ConfirmReset(c.ProfileID, "0/1", "0/3", 100, 1, true),
+		l.ConfirmReset("other", "0/1", "0/2", 100, 1, true),
+		l.ConfirmReset(c.ProfileID, "0/0", "0/1", 100, 1, true),
+	} {
+		if !errors.Is(err, ErrRun) {
+			t.Fatal(err)
+		}
+	}
+	if err := l.BindRun(c.ProfileID, "0/2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve(100, "0/2", 700); !errors.Is(err, ErrCap) {
+		t.Fatal(err)
+	}
+	if err := l.ConfirmReset(c.ProfileID, "0/2", "0/3", 100, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.ConfirmReset(c.ProfileID, "0/2", "0/3", 100, 1, true); !errors.Is(err, ErrRun) {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve(201, "0/3", 700); !errors.Is(err, ErrNoFunds) {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve(200, "0/3", 700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyRunCannotReplenishCap(t *testing.T) {
+	c := testConfig(t, 700, 0, 500)
+	const legacy = `{"version":1,"profile_id":"profile-1","initial_allowance":700,"per_ascension_cap":500,"spent":500,"spent_by_ascension":`
+	for _, suffix := range []string{`{"0/1":200,"0/2":300}}`, `{"0/1":500},"pending":{"id":"old","amount":100,"ascension":"0/2"}}`} {
+		if err := os.WriteFile(c.Path, []byte(legacy+suffix), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if l, err := Open(c); err == nil {
+			l.Close()
+			t.Fatal("accepted ambiguous historical accounting")
+		}
+	}
+	if err := os.WriteFile(c.Path, []byte(legacy+`{"0/1":500}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.BindRun(c.ProfileID, "0/2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Reserve(1, "0/2", 1000); !errors.Is(err, ErrCap) {
+		t.Fatal(err)
+	}
+}
+
+func TestMissingLedgerDoesNotRefreshAllowance(t *testing.T) {
+	c := testConfig(t, 500, 0, 500)
+	l, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindFirst(t, l, c)
+	if _, err := l.Reserve(500, "0/1", 500); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if err := os.Rename(c.Path, c.Path+".lost"); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := Open(c); err == nil {
+		next.Close()
+		t.Fatal("lost ledger treated as new authorization")
 	}
 }
 
@@ -226,10 +354,11 @@ func TestReserveAndConfirmPersistenceFailuresFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bindFirst(t, l, c)
 	oldSync, oldRename := syncFile, renameFile
 	defer func() { syncFile, renameFile = oldSync, oldRename }()
 	syncFile = func(*os.File) error { return errors.New("injected file fsync failure") }
-	if _, err = l.Reserve(1, "a", 5); err == nil {
+	if _, err = l.Reserve(1, "0/1", 5); err == nil {
 		t.Fatal("Reserve ignored file fsync failure")
 	}
 	if !errors.Is(l.Observe(5), ErrPoisoned) {
@@ -242,7 +371,7 @@ func TestReserveAndConfirmPersistenceFailuresFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	syncFile = oldSync
-	r, err := l.Reserve(1, "a", 5)
+	r, err := l.Reserve(1, "0/1", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +379,7 @@ func TestReserveAndConfirmPersistenceFailuresFailClosed(t *testing.T) {
 	if err = l.ConfirmSpent(r.ID); err == nil {
 		t.Fatal("ConfirmSpent ignored rename failure")
 	}
-	if _, err = l.Reserve(1, "b", 5); !errors.Is(err, ErrPoisoned) {
+	if _, err = l.Reserve(1, "0/2", 5); !errors.Is(err, ErrPoisoned) {
 		t.Fatal("ConfirmSpent failure allowed later Reserve")
 	}
 	l.Close()
@@ -262,7 +391,8 @@ func TestFailureAfterRenameLeavesCommittedStateOnReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := l.Reserve(2, "a", 5)
+	bindFirst(t, l, c)
+	r, err := l.Reserve(2, "0/1", 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +443,7 @@ func TestUnsupportedPlatformFailsClosedAndZeroPreviewReopens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if _, err := l.Reserve(1, "asc", 100); !errors.Is(err, ErrNoFunds) {
+	if _, err := l.Reserve(1, "0/1", 100); !errors.Is(err, ErrNoFunds) {
 		t.Fatalf("zero budget: %v", err)
 	}
 }

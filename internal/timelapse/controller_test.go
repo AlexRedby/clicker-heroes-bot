@@ -12,7 +12,7 @@ import (
 
 func prepared(now time.Time) (Policy, Preparation, Row) {
 	p := Policy{Enabled: true, ProtectedBuild: "1.0e12-6144", ActiveZonesPerHour: 8050, MinZonesPerRuby: 200, MinSavedTime: time.Hour}
-	prep := Preparation{ProfileID: "p1", AscensionID: "a1", Build: p.ProtectedBuild, Scene: "game1", Generation: 1, ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500, HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true, IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1, Hero: "Skogur", HeroLevel: 7299}
+	prep := Preparation{ProfileID: "p1", AscensionID: "0/1", Build: p.ProtectedBuild, Scene: "game1", Generation: 1, ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500, HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true, IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1, Hero: "Skogur", HeroLevel: 7299}
 	row := Row{Hours: 8, Hero: "Skogur", Level: 7299, StartZone: 40, Zone: 36040, Rubies: 100}
 	return p, prep, row
 }
@@ -29,6 +29,9 @@ func ledger(t *testing.T, allowance, cap uint64) *rubybudget.Ledger {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
+	if err := l.BindRun("p1", "0/1"); err != nil {
+		t.Fatal(err)
+	}
 	return l
 }
 func observation(now time.Time, frame uint64, s Screen, prep Preparation, row Row) Observation {

@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -19,6 +21,7 @@ var (
 	ErrNoFunds               = errors.New("ruby budget has insufficient spendable rubies")
 	ErrProtectedBalance      = errors.New("protected ruby balance would be breached")
 	ErrCap                   = errors.New("per-Ascension ruby cap exceeded")
+	ErrRun                   = errors.New("unverified or stale ordinary run")
 	ErrUnknownReservation    = errors.New("unknown ruby reservation")
 	ErrClosed                = errors.New("ruby budget is closed")
 	ErrPoisoned              = errors.New("ruby budget is poisoned after a persistence failure")
@@ -39,7 +42,85 @@ type Reservation struct {
 	Ascension string `json:"ascension"`
 }
 
+// OrdinaryRun keeps the first counter identity as its spending bucket. Current
+// tracks the latest fresh export, including QA increments within that bucket.
+type OrdinaryRun struct {
+	Start   string `json:"start"`
+	Current string `json:"current"`
+}
+
+// ReadTimelapseState emits canonical "transcensions/worldResets" counters.
+func counters(id string) (uint64, uint64, bool) {
+	a, b, _ := strings.Cut(id, "/")
+	trans, e1 := strconv.ParseUint(a, 10, 53)
+	resets, e2 := strconv.ParseUint(b, 10, 53)
+	return trans, resets, e1 == nil && e2 == nil && strconv.FormatUint(trans, 10) == a && strconv.FormatUint(resets, 10) == b
+}
+
+func ordered(first, last string) bool {
+	t, n, ok := counters(first)
+	u, m, valid := counters(last)
+	return ok && valid && (t < u || t == u && n <= m)
+}
+
+func (r OrdinaryRun) valid() bool {
+	t, _, _ := counters(r.Start)
+	u, _, _ := counters(r.Current)
+	return t == u && ordered(r.Start, r.Current)
+}
+
+// BindRun records a fresh export. Never infer a new spending bucket from
+// counters alone, even after a restart or an unobserved manual Ascension.
+func (l *Ledger) BindRun(profile, current string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.ensure(); err != nil {
+		return err
+	}
+	if l.st.Pending != nil {
+		return ErrPending
+	}
+	run := l.st.Run
+	if run.Start == "" {
+		run.Start = current
+	} else if !ordered(run.Current, current) {
+		return ErrRun
+	}
+	run.Current = current
+	if profile != l.st.ProfileID || !run.valid() {
+		return ErrRun
+	}
+	if run == l.st.Run {
+		return nil
+	}
+	l.st.Run = run
+	return l.save()
+}
+
+// ConfirmReset requires the owned normal Ascension or Transcension receipt
+// and matching before/after exports. Supply the observed reset zone before
+// startup moves on. A QA counter increment alone cannot satisfy this check.
+func (l *Ledger) ConfirmReset(profile, before, after string, beforeZone, resetZone int, ownedReset bool) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.ensure(); err != nil {
+		return err
+	}
+	if l.st.Pending != nil {
+		return ErrPending
+	}
+	t, n, ok := counters(before)
+	u, m, valid := counters(after)
+	if !ownedReset || beforeZone <= 1 || resetZone != 1 || profile != l.st.ProfileID || before != l.st.Run.Current ||
+		!ok || !valid || !(u == t && m == n+1 || u == t+1 && m == 0) {
+		return ErrRun
+	}
+	l.st.Run = OrdinaryRun{Start: after, Current: after}
+	return l.save()
+}
+
 type Snapshot struct {
+	Run              OrdinaryRun
 	ProfileID        string
 	InitialAllowance uint64
 	ProtectedBalance uint64
@@ -53,8 +134,8 @@ type Snapshot struct {
 
 // Check is the shared read-only policy for Timelapse and Quick Ascension.
 // InitialAllowance is the persisted cap for this authorized run, not a wallet
-// or a new allowance on process restart. Ascension identifies an ordinary run;
-// purchasing Quick Ascensions must not change this accounting key.
+// or a new allowance on process restart. The caller supplies the raw counter
+// identity from the export. Only the ledger selects the accounting key.
 func (s Snapshot) Check(amount uint64, ascension string, balance uint64) error {
 	if amount == 0 || ascension == "" {
 		return errors.New("invalid reservation")
@@ -65,7 +146,10 @@ func (s Snapshot) Check(amount uint64, ascension string, balance uint64) error {
 	if s.Spent > s.InitialAllowance || amount > s.InitialAllowance-s.Spent {
 		return ErrNoFunds
 	}
-	used := s.SpentByAscension[ascension]
+	if s.Run.Current != ascension || !s.Run.valid() {
+		return ErrRun
+	}
+	used := s.SpentByAscension[s.Run.Start]
 	if used > s.PerAscensionCap || amount > s.PerAscensionCap-used {
 		return ErrCap
 	}
@@ -79,6 +163,7 @@ func (s Snapshot) Check(amount uint64, ascension string, balance uint64) error {
 }
 
 type diskState struct {
+	Run              OrdinaryRun       `json:"run"`
 	Version          uint32            `json:"version"`
 	ProfileID        string            `json:"profile_id"`
 	InitialAllowance uint64            `json:"initial_allowance"`
@@ -135,7 +220,11 @@ func Open(cfg Config) (*Ledger, error) {
 	} else if statErr != nil && !os.IsNotExist(statErr) {
 		return nil, statErr
 	}
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	newLock := err == nil
+	if os.IsExist(err) {
+		lf, err = os.OpenFile(lockPath, os.O_RDWR, 0600)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +240,13 @@ func Open(cfg Config) (*Ledger, error) {
 	l := &Ledger{cfg: cfg, lock: lf}
 	info, readErr := os.Lstat(cfg.Path)
 	if os.IsNotExist(readErr) {
-		l.st = diskState{Version: 1, ProfileID: cfg.ProfileID, InitialAllowance: cfg.InitialAllowance, ProtectedBalance: cfg.ProtectedBalance, PerAscensionCap: cfg.PerAscensionCap, SpentByAscension: map[string]uint64{}}
+		// The lock survives normal shutdown. Missing state beside an old
+		// lock may have contained an outstanding debit or exhausted budget.
+		if !newLock {
+			l.Close()
+			return nil, errors.New("missing state for existing ruby budget lock")
+		}
+		l.st = diskState{Version: 2, ProfileID: cfg.ProfileID, InitialAllowance: cfg.InitialAllowance, ProtectedBalance: cfg.ProtectedBalance, PerAscensionCap: cfg.PerAscensionCap, SpentByAscension: map[string]uint64{}}
 		if err = l.persist(); err != nil {
 			l.Close()
 			return nil, err
@@ -179,6 +274,22 @@ func Open(cfg Config) (*Ledger, error) {
 		l.Close()
 		return nil, fmt.Errorf("corrupt ruby budget: %w", err)
 	}
+	if l.st.Version == 1 && l.st.Run == (OrdinaryRun{}) {
+		// Old ledgers stored only the charged counter. Preserve any pending
+		// debit and never infer a fresh cap from ambiguous historical entries.
+		if len(l.st.SpentByAscension) > 1 {
+			l.Close()
+			return nil, ErrRun
+		}
+		for id := range l.st.SpentByAscension {
+			l.st.Run = OrdinaryRun{Start: id, Current: id}
+		}
+		if l.st.Pending != nil && l.st.Run.Start == "" {
+			id := l.st.Pending.Ascension
+			l.st.Run = OrdinaryRun{Start: id, Current: id}
+		}
+		l.st.Version = 2
+	}
 	if err = validateState(l.st, cfg); err != nil {
 		l.Close()
 		return nil, err
@@ -200,15 +311,20 @@ func decodeStrict(r io.Reader, v any) error {
 }
 
 func validateState(s diskState, c Config) error {
-	if s.Version != 1 || s.ProfileID != c.ProfileID || s.InitialAllowance != c.InitialAllowance || s.ProtectedBalance != c.ProtectedBalance || s.PerAscensionCap != c.PerAscensionCap {
+	if s.Version != 2 || s.ProfileID != c.ProfileID || s.InitialAllowance != c.InitialAllowance || s.ProtectedBalance != c.ProtectedBalance || s.PerAscensionCap != c.PerAscensionCap {
 		return errors.New("ruby budget identity or configuration mismatch")
 	}
 	if s.Spent > s.InitialAllowance || s.SpentByAscension == nil {
 		return errors.New("invalid ruby budget state")
 	}
+	if s.Run != (OrdinaryRun{}) || s.Pending != nil || len(s.SpentByAscension) != 0 {
+		if !s.Run.valid() {
+			return ErrRun
+		}
+	}
 	var sum uint64
 	for a, n := range s.SpentByAscension {
-		if a == "" || n > c.PerAscensionCap {
+		if !ordered(a, s.Run.Start) || n == 0 || n > c.PerAscensionCap {
 			return errors.New("invalid ruby Ascension accounting")
 		}
 		if sum > ^uint64(0)-n {
@@ -220,7 +336,7 @@ func validateState(s diskState, c Config) error {
 		return errors.New("ruby accounting total mismatch")
 	}
 	if s.Pending != nil {
-		if s.Pending.ID == "" || s.Pending.Amount == 0 || s.Pending.Ascension == "" || s.Pending.Amount > c.PerAscensionCap {
+		if s.Pending.ID == "" || s.Pending.Amount == 0 || s.Pending.Ascension != s.Run.Start || s.Pending.Amount > c.PerAscensionCap {
 			return errors.New("invalid pending reservation")
 		}
 		if s.Pending.Amount > s.InitialAllowance-s.Spent {
@@ -262,6 +378,7 @@ func (l *Ledger) Snapshot() (Snapshot, error) {
 
 func (l *Ledger) snapshot() Snapshot {
 	s := Snapshot{ProfileID: l.st.ProfileID, InitialAllowance: l.st.InitialAllowance, ProtectedBalance: l.st.ProtectedBalance, PerAscensionCap: l.st.PerAscensionCap, Spent: l.st.Spent, ObservedBalance: l.st.ObservedBalance, Observed: l.st.Observed, SpentByAscension: map[string]uint64{}}
+	s.Run = l.st.Run
 	for k, v := range l.st.SpentByAscension {
 		s.SpentByAscension[k] = v
 	}
@@ -298,7 +415,7 @@ func (l *Ledger) Reserve(amount uint64, ascension string, balance uint64) (Reser
 	if _, err := rand.Read(id); err != nil {
 		return Reservation{}, err
 	}
-	r := Reservation{ID: hex.EncodeToString(id), Amount: amount, Ascension: ascension}
+	r := Reservation{ID: hex.EncodeToString(id), Amount: amount, Ascension: l.st.Run.Start}
 	l.st.Pending = &r
 	if err := l.save(); err != nil {
 		return Reservation{}, err

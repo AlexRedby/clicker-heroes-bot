@@ -139,11 +139,9 @@ type QuickAscensionReadiness struct {
 }
 
 // AssessQuickAscension evaluates an advisory candidate using the SAME ledger
-// as Timelapse. Capital includes retained AND invested souls. A confirmed wall
-// and a verified stable ordinary-run accounting key are separate facts.
-// QA increments numWorldResets despite preserving zones/heroes: that raw counter
-// MUST NOT renew the spending cap. Native QA execution remains unimplemented.
-func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Preparation, forecast QuickAscensionForecast, budget rubybudget.Snapshot, logCapital float64, wallVerified, accountingRunVerified bool) QuickAscensionReadiness {
+// as Timelapse. Capital includes retained and invested souls. The ledger binds
+// the export counter to the ordinary run, including any QA increments.
+func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Preparation, forecast QuickAscensionForecast, budget rubybudget.Snapshot, logCapital float64, wallVerified bool) QuickAscensionReadiness {
 	fail := func(reason string) QuickAscensionReadiness { return QuickAscensionReadiness{Reason: reason} }
 	if !policy.Enabled {
 		return fail("Quick Ascension disabled")
@@ -161,8 +159,8 @@ func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Prepa
 	if forecast.HighestZone > QuickAscensionRewardCeiling {
 		return fail("Quick Ascension reward ceiling reached")
 	}
-	if !wallVerified || !accountingRunVerified {
-		return fail("confirmed combat wall and stable ordinary-run budget key required")
+	if !wallVerified {
+		return fail("confirmed combat wall required")
 	}
 	if !validFloat(logCapital) || logCapital < 0 || !validFloat(policy.MinSoulGainRatio) || policy.MinSoulGainRatio <= 0 || forecast.LogHeroSouls-logCapital < math.Log10(policy.MinSoulGainRatio) {
 		return fail("insufficient or unknown useful soul gain")

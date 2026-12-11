@@ -67,60 +67,63 @@ func TestQuickAscensionUsesSharedBudgetAndFreshRunEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := QuickAscensionPolicy{Enabled: true, MinSoulGainRatio: .25}
-	budget := rubybudget.Snapshot{ProfileID: prep.ProfileID, InitialAllowance: 700, Spent: 100, ProtectedBalance: 200, PerAscensionCap: 600, SpentByAscension: map[string]uint64{prep.AscensionID: 100}}
+	budget := rubybudget.Snapshot{Run: rubybudget.OrdinaryRun{Start: "0/0", Current: prep.AscensionID}, ProfileID: prep.ProfileID, InitialAllowance: 700, Spent: 100, ProtectedBalance: 200, PerAscensionCap: 600, SpentByAscension: map[string]uint64{"0/0": 100}}
 	capital := forecast.LogHeroSouls
-	if got := AssessQuickAscension(now, policy, prep, forecast, budget, capital, true, true); !got.Candidate {
+	if got := AssessQuickAscension(now, policy, prep, forecast, budget, capital, true); !got.Candidate {
 		t.Fatal(got)
 	}
 	cases := []struct {
 		name   string
-		mutate func(*QuickAscensionPolicy, *Preparation, *QuickAscensionForecast, *rubybudget.Snapshot, *float64, *bool, *bool)
+		mutate func(*QuickAscensionPolicy, *Preparation, *QuickAscensionForecast, *rubybudget.Snapshot, *float64, *bool)
 	}{
-		{"disabled", func(p *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"disabled", func(p *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.Enabled = false
 		}},
-		{"stale-save", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"stale-save", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.ExportedAt = now.Add(-time.Minute)
 		}},
-		{"stale-highest", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"stale-highest", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			f.HighestZone--
 		}},
-		{"changed-price", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"changed-price", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			f.Rubies = 50
 		}},
-		{"no-wall", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, wall *bool, _ *bool) {
+		{"no-wall", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, wall *bool) {
 			*wall = false
 		}},
-		{"QA-counter-is-not-new-run", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, key *bool) {
-			*key = false
+		{"unbound-run", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+			b.Run = rubybudget.OrdinaryRun{}
 		}},
-		{"poor-gain", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, capital *float64, _ *bool, _ *bool) {
+		{"unbound-QA-counter", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+			p.AscensionID = "0/2"
+		}},
+		{"poor-gain", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, capital *float64, _ *bool) {
 			*capital += 2
 		}},
-		{"zero-allowance", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"zero-allowance", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.InitialAllowance, b.Spent = 0, 0
 		}},
-		{"pending-Timelapse", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"pending-Timelapse", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.Pending = &rubybudget.Reservation{ID: "pending-tl"}
 		}},
-		{"protected-balance", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"protected-balance", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.Rubies = 600
 		}},
-		{"combined-cap", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"combined-cap", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.PerAscensionCap = 599
 		}},
-		{"wrong-profile", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"wrong-profile", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.ProfileID = "other"
 		}},
-		{"beyond-cap", func(_ *QuickAscensionPolicy, p *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool, _ *bool) {
+		{"beyond-cap", func(_ *QuickAscensionPolicy, p *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.HighestZone, f.HighestZone, f.RewardZone = 1000001, 1000001, 1000000
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, s, f, b, c, wall, key := policy, prep, forecast, budget, capital, true, true
-			tc.mutate(&p, &s, &f, &b, &c, &wall, &key)
-			if got := AssessQuickAscension(now, p, s, f, b, c, wall, key); got.Candidate {
+			p, s, f, b, c, wall := policy, prep, forecast, budget, capital, true
+			tc.mutate(&p, &s, &f, &b, &c, &wall)
+			if got := AssessQuickAscension(now, p, s, f, b, c, wall); got.Candidate {
 				t.Fatal("unsafe advisory readiness", got)
 			}
 		})
