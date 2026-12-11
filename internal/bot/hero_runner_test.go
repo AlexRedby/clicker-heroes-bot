@@ -224,6 +224,36 @@ func TestHeroTopScrollbarAfterAncientBatch(t *testing.T) {
 	}
 }
 
+func TestHeroFooterDoesNotProveLastHero(t *testing.T) {
+	requireAncientOCR(t)
+	f := startupFrame(t, "../../testdata/hero-economy-x1.png")
+	current, ok := findHeroLevelButton(f.image)
+	bands := findHeroButtonBands(f.image, false)
+	if !ok || len(bands) != 1 || bands[0].Min.Y <= current.Y || !heroRowHasLevel(f.image, current.Y) {
+		t.Fatal("expected owned Wepwawet followed by Tsuchi")
+	}
+	// Hide Tsuchi's HIRE button while keeping the scrollbar and footer intact.
+	covered := image.NewRGBA(f.image.Bounds())
+	draw.Draw(covered, covered.Bounds(), f.image, image.Point{}, draw.Src)
+	draw.Draw(covered, bands[0], image.White, image.Point{}, draw.Src)
+	f.image = covered
+	thumb, height, visible := heroScrollbarThumb(covered)
+	_, footer, _, err := readHeroUpgradeFooter(context.Background(), covered)
+	if !visible || !heroScrollbarAtEnd(covered, thumb, height) || err != nil || !footer {
+		t.Fatalf("expected visible list end: thumb=%v footer=%t err=%v", thumb, footer, err)
+	}
+	if candidate, ok := findHeroLevelButton(covered); !ok || candidate != current {
+		t.Fatal("covering Tsuchi also hid Wepwawet")
+	}
+	if _, found := findNextHeroButton(covered, current); found {
+		t.Fatal("Tsuchi button still detected")
+	}
+	out, err := readHeroObservation(context.Background(), f, heroReaders{readHeroGold, readHeroPrice, readHeroLevel}, nil)
+	if err != nil || !out.bottom || !out.x1 || out.found {
+		t.Fatalf("hidden successor must block Wepwawet purchase: %+v err=%v", out, err)
+	}
+}
+
 func TestOrdinarySparseHeroes(t *testing.T) {
 	screen := loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
 	c, err := recognizedGame(screen)
