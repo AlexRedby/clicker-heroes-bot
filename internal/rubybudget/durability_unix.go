@@ -4,7 +4,9 @@ package rubybudget
 
 import "os"
 
-func durabilityAvailable() bool { return true }
+func durabilityAvailable() bool                         { return true }
+func protectStateFile(file *os.File) error              { return file.Chmod(0600) }
+func replaceStateFile(source, destination string) error { return os.Rename(source, destination) }
 func checkStateFileMode(info os.FileInfo) error {
 	if info == nil || info.Mode().Perm() != 0600 {
 		return os.ErrPermission

@@ -2,7 +2,6 @@
 package rubybudget
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -102,7 +101,17 @@ type Ledger struct {
 }
 
 var syncFile = func(f *os.File) error { return f.Sync() }
-var renameFile = os.Rename
+var renameFile = replaceStateFile
+
+// Verify the named file against the open handle before changing permissions.
+func protectOpenedFile(f *os.File) error {
+	opened, err := f.Stat()
+	named, nameErr := os.Lstat(f.Name())
+	if err != nil || nameErr != nil || !named.Mode().IsRegular() || !os.SameFile(opened, named) || checkStateFileMode(opened) != nil {
+		return errors.New("invalid or replaced ruby budget file")
+	}
+	return protectStateFile(f)
+}
 
 func Open(cfg Config) (*Ledger, error) {
 	if cfg.Path == "" || cfg.ProfileID == "" || filepath.Base(cfg.Path) == "." {
@@ -121,7 +130,7 @@ func Open(cfg Config) (*Ledger, error) {
 		return nil, err
 	}
 	lockPath := cfg.Path + ".lock"
-	if info, statErr := os.Stat(lockPath); statErr == nil && checkStateFileMode(info) != nil {
+	if info, statErr := os.Lstat(lockPath); statErr == nil && (!info.Mode().IsRegular() || checkStateFileMode(info) != nil) {
 		return nil, errors.New("ruby budget lock must have mode 0600")
 	} else if statErr != nil && !os.IsNotExist(statErr) {
 		return nil, statErr
@@ -130,7 +139,7 @@ func Open(cfg Config) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = lf.Chmod(0600); err != nil {
+	if err = protectOpenedFile(lf); err != nil {
 		lf.Close()
 		return nil, err
 	}
@@ -140,7 +149,7 @@ func Open(cfg Config) (*Ledger, error) {
 	}
 
 	l := &Ledger{cfg: cfg, lock: lf}
-	b, readErr := os.ReadFile(cfg.Path)
+	info, readErr := os.Lstat(cfg.Path)
 	if os.IsNotExist(readErr) {
 		l.st = diskState{Version: 1, ProfileID: cfg.ProfileID, InitialAllowance: cfg.InitialAllowance, ProtectedBalance: cfg.ProtectedBalance, PerAscensionCap: cfg.PerAscensionCap, SpentByAscension: map[string]uint64{}}
 		if err = l.persist(); err != nil {
@@ -153,11 +162,20 @@ func Open(cfg Config) (*Ledger, error) {
 		l.Close()
 		return nil, readErr
 	}
-	if info, statErr := os.Stat(cfg.Path); statErr != nil || checkStateFileMode(info) != nil {
+	if !info.Mode().IsRegular() || checkStateFileMode(info) != nil {
 		l.Close()
-		return nil, errors.New("ruby budget file must have mode 0600")
+		return nil, errors.New("ruby budget must be a private regular file")
 	}
-	if err = decodeStrict(b, &l.st); err != nil {
+	reader, err := os.Open(cfg.Path)
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	defer reader.Close()
+	if err = protectOpenedFile(reader); err == nil {
+		err = decodeStrict(reader, &l.st)
+	}
+	if err != nil {
 		l.Close()
 		return nil, fmt.Errorf("corrupt ruby budget: %w", err)
 	}
@@ -168,8 +186,8 @@ func Open(cfg Config) (*Ledger, error) {
 	return l, nil
 }
 
-func decodeStrict(b []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(b))
+func decodeStrict(r io.Reader, v any) error {
+	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		return err
@@ -340,7 +358,7 @@ func (l *Ledger) persist() error {
 	}
 	name := f.Name()
 	defer os.Remove(name)
-	if err = f.Chmod(0600); err == nil {
+	if err = protectStateFile(f); err == nil {
 		_, err = f.Write(b)
 	}
 	if err == nil {

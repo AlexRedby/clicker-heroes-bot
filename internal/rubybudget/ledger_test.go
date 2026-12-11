@@ -175,6 +175,23 @@ func TestCorruptionIdentityAndLock(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsSymlinkedBudgetAndLock(t *testing.T) {
+	for _, suffix := range []string{"", ".lock"} {
+		c := testConfig(t, 0, 0, 1)
+		target := c.Path + ".missing"
+		if err := os.Symlink(target, c.Path+suffix); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if l, err := Open(c); err == nil {
+			l.Close()
+			t.Fatal("followed or replaced a dangling budget symlink")
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("unexpected symlink target: %v", err)
+		}
+	}
+}
+
 func TestPersistenceFailurePoisonsLedgerAfterRename(t *testing.T) {
 	c := testConfig(t, 5, 0, 5)
 	l, err := Open(c)
