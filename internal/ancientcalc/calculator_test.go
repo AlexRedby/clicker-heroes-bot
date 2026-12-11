@@ -123,30 +123,32 @@ func legacyAncientPrice(formula string, old, target, multiplier *big.Float) (*bi
 	return aRound(aMul(aSub(ancientCostSum(formula, target), ancientCostSum(formula, old)), multiplier), true), nil
 }
 
+type clientPriceVector struct {
+	Formula, Current, Target, Chor string
+	Mantissa                       float64
+	Exponent                       int
+	Collapsed                      bool
+}
+
+func clientPriceVectors(t *testing.T, name string, count int) []clientPriceVector {
+	t.Helper()
+	data, err := os.ReadFile("testdata/ancient-client-" + name + "-prices.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference struct{ Cases []clientPriceVector }
+	if err := json.Unmarshal(data, &reference); err != nil || len(reference.Cases) != count {
+		t.Fatal("invalid client price vectors", name, err)
+	}
+	return reference.Cases
+}
+
 func TestAncientClientPriceBounds(t *testing.T) {
 	if _, err := ancientPrice("exponential", aConst("1"), aConst("4000001"), aConst("1")); err == nil {
 		t.Fatal("unsupported exponential range accepted")
 	}
-	for _, file := range []struct {
-		path  string
-		count int
-	}{{"ancient-client-polynomial-prices.json", 80}, {"ancient-client-other-prices.json", 96}} {
-		data, err := os.ReadFile("testdata/" + file.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var reference struct {
-			Cases []struct {
-				Formula, Current, Target, Chor string
-				Mantissa                       float64
-				Exponent                       int
-				Collapsed                      bool
-			}
-		}
-		if err := json.Unmarshal(data, &reference); err != nil || len(reference.Cases) != file.count {
-			t.Fatal("invalid client price vectors", err)
-		}
-		for _, tc := range reference.Cases {
+	for _, cases := range [][]clientPriceVector{clientPriceVectors(t, "polynomial", 80), clientPriceVectors(t, "other", 96)} {
+		for _, tc := range cases {
 			if tc.Formula == "" {
 				tc.Formula = "polynomial1_5"
 			}

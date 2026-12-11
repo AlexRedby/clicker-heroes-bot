@@ -1,0 +1,199 @@
+package ancientcalc
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"math/big"
+	"os"
+	"strconv"
+	"testing"
+)
+
+// Compare two local exports around ONE custom-quantity purchase. The exports
+// alone cannot distinguish multiple clicks on the same Ancient from one batch.
+// Restrict the rounding probe to whole, unit-resolvable values (15-digit saves).
+func checkBulkPrice(t *testing.T, before, after []byte) (string, error) {
+	t.Helper()
+	ctx := context.Background()
+	b, err := ReadTranscensionState(ctx, before)
+	if err != nil {
+		return "", err
+	}
+	a, err := ReadTranscensionState(ctx, after)
+	if err != nil {
+		return "", err
+	}
+	if err := validateReceiptPair(ctx, b, a); err != nil {
+		return "", err
+	}
+	if b.Build != "1.0e12-6144" {
+		return "", fmt.Errorf("unsupported bulk pricing build")
+	}
+	if b.Transcensions != a.Transcensions || b.Ascensions != a.Ascensions ||
+		b.AscensionsThisTranscension != a.AscensionsThisTranscension || b.Transcendent != a.Transcendent ||
+		b.AncientSouls != a.AncientSouls || b.AncientSoulsTotal != a.AncientSoulsTotal ||
+		!equalStateLevels(b.Outsiders, a.Outsiders) || len(b.Ancients) != len(a.Ancients) {
+		return "", fmt.Errorf("unrelated progression or roster change")
+	}
+	// The state reader already validated both exports and sorted owned rows
+	// by definition. Read the per-Ancient investment entries from the same bytes.
+	old, _ := decodeAncientSave(ctx, before)
+	next, _ := decodeAncientSave(ctx, after)
+	var from, to Level
+	for i, row := range b.Ancients {
+		id := strconv.Itoa(row.ID)
+		if a.Ancients[i].ID != row.ID {
+			return "", fmt.Errorf("Ancient ownership changed")
+		}
+		if equalStateNumber(row.Level, a.Ancients[i].Level) {
+			if !equalStateNumber(string(old.Ancients.Ancients[id].SpentHeroSouls), string(next.Ancients.Ancients[id].SpentHeroSouls)) {
+				return "", fmt.Errorf("unrelated or unknown Ancient investment")
+			}
+			continue
+		}
+		if from.ID != 0 || (row.ID != 3 && row.ID != 29) {
+			return "", fmt.Errorf("expected only Solomon or Juggernaut to change")
+		}
+		from, to = row, a.Ancients[i]
+	}
+	if from.ID == 0 {
+		return "", fmt.Errorf("no purchase observed")
+	}
+	key := strconv.Itoa(from.ID)
+	amount := func(raw string) int64 {
+		x, ok := new(big.Rat).SetString(raw)
+		if !ok || !x.IsInt() || !x.Num().IsInt64() || x.Num().Int64() >= 1e15 {
+			return -1
+		}
+		return x.Num().Int64()
+	}
+	start, end := amount(from.Level), amount(to.Level)
+	wallet, remaining := amount(b.HeroSouls), amount(a.HeroSouls)
+	invested := amount(string(old.Ancients.Ancients[key].SpentHeroSouls))
+	total := amount(string(next.Ancients.Ancients[key].SpentHeroSouls))
+	if min(start, end, wallet, remaining, invested, total) < 0 {
+		return "", fmt.Errorf("missing or insufficiently precise integer evidence")
+	}
+	debit := wallet - remaining
+	if end-start < 2 || debit <= 0 || debit != total-invested {
+		return "", fmt.Errorf("expected a bulk increase and equal wallet and investment deltas")
+	}
+	price, err := guardedPrice(big.NewRat(wallet, 1))("polynomial1_5", aConst(from.Level), aConst(to.Level), ancientDiscount(old))
+	if err != nil {
+		return "", err
+	}
+	report := fmt.Sprintf("%s %s %s -> %s Chor=%s debit=%d guarded=%s", b.Build, from.Name, from.Level, to.Level, b.Outsiders[1].Level, debit, aString(price))
+	if price.Cmp(aNew().SetInt64(debit)) < 0 {
+		return report, fmt.Errorf("observed debit exceeds the purchase budget")
+	}
+	// Only compare a unit-resolvable, matching client vector. The guard
+	// includes a wallet allowance and is not the expected amount billed.
+	for _, v := range clientPriceVectors(t, "polynomial", 80) {
+		if v.Collapsed || v.Exponent >= 15 || v.Chor != b.Outsiders[1].Level || !equalStateNumber(v.Current, from.Level) || !equalStateNumber(v.Target, to.Level) {
+			continue
+		}
+		want := int64(math.Round(v.Mantissa * math.Pow10(v.Exponent)))
+		report += fmt.Sprintf(" reference=%d", want)
+		if debit != want {
+			return report, fmt.Errorf("debit differs from the 6144 bulk price")
+		}
+		return report, nil
+	}
+	return report + " (budget only, no matching reference)", nil
+}
+
+// Set ANCIENT_BEFORE and ANCIENT_AFTER to absolute local paths and run
+// go test ./internal/ancientcalc -run '^TestLocalAncientBulkPrice$' -v -count=1
+func TestLocalAncientBulkPrice(t *testing.T) {
+	before, after := os.Getenv("ANCIENT_BEFORE"), os.Getenv("ANCIENT_AFTER")
+	if before == "" && after == "" {
+		t.Skip("no local before/after exports supplied")
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal("cannot open local price evidence")
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, MaxSaveInput+1))
+		if err != nil {
+			t.Fatal("cannot read local price evidence")
+		}
+		return data
+	}
+	report, err := checkBulkPrice(t, read(before), read(after))
+	t.Log(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAncientBulkPriceEvidence(t *testing.T) {
+	// Synthetic export pairs use the official 6144 polynomial vectors. At
+	// Chor 6, 1 -> 5 costs ceil(27 * .95^6) = 20. Rounding each endpoint
+	// difference separately would charge 22. These are not installed receipts.
+	defs, err := transcensionDefinitions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range defs {
+		if (d.ID == 3 || d.ID == 29) && d.Formula != "polynomial1_5" {
+			t.Fatal("unexpected bulk pricing formula", d)
+		}
+	}
+	for _, id := range []string{"3", "29"} {
+		debit := 20
+		if id == "3" {
+			debit = 27 // Solomon before Transcension, without Chor'gorloth.
+		}
+		export := func(level int, wallet any, spent int, change func(map[string]any)) []byte {
+			return receiptFixture(t, false, func(s map[string]any) {
+				if id == "3" {
+					s["transcendent"], s["numberOfTranscensions"] = false, 0
+					s["ancientSoulsTotal"], s["ancientSouls"] = 0, 0
+					s["outsiders"] = map[string]any{"outsiders": map[string]any{}}
+					s["stats"] = map[string]any{
+						"currentAscension":    map[string]any{"id": s["numAscensionsThisTranscension"], "transcensionId": 0},
+						"currentTranscension": map[string]any{"id": 0},
+					}
+				}
+				s["heroSouls"] = wallet
+				s["ancients"] = map[string]any{"ancients": map[string]any{
+					id: map[string]any{"level": level, "spentHeroSouls": spent},
+				}}
+				if change != nil {
+					change(s)
+				}
+			})
+		}
+		before := export(1, 100, 1, nil)
+		after := func(change func(map[string]any)) []byte { return export(5, 100-debit, 1+debit, change) }
+		if report, err := checkBulkPrice(t, before, after(nil)); err != nil {
+			t.Fatal(report, err)
+		}
+		otherBuild := func(s map[string]any) { s["readPatchNumber"] = "1.0e12-9999" }
+		if _, err := checkBulkPrice(t, export(1, 100, 1, otherBuild), after(otherBuild)); err == nil {
+			t.Error("accepted a pair from an unsupported build")
+		}
+		if _, err := checkBulkPrice(t, export(1, "1e15", 1, nil), export(5, 1e15-int64(debit), 1+debit, nil)); err == nil {
+			t.Error("accepted a balance without unit precision")
+		}
+		for name, candidate := range map[string][]byte{
+			"wrong bulk price": export(5, 78, 23, nil),
+			"mismatched debit": export(5, 99-debit, 1+debit, nil),
+			"over budget":      export(6, 40, 61, nil),
+			"single level":     export(2, 98, 3, nil),
+			"unrelated purchase": after(func(s map[string]any) {
+				s["ancients"].(map[string]any)["ancients"].(map[string]any)["19"] = map[string]any{"level": 1, "spentHeroSouls": 1}
+			}),
+			"changed profile": after(func(s map[string]any) { s["uniqueId"] = "other" }),
+		} {
+			if _, err := checkBulkPrice(t, before, candidate); err == nil {
+				t.Errorf("Ancient %s accepted %s", id, name)
+			}
+		}
+	}
+}
