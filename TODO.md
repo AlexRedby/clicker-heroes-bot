@@ -26,16 +26,16 @@
 ## Budgeted Timelapse
 
 - Assess readiness from fresh save facts and measured return speed: zones, rubies, owned Auto Clickers, hero/gild/upgrade state, active/idle Ancients and Outsiders.
-- Complete forecast-selected hero/gild preparation and the Hybrid Ancient summon controls. Coordinate Auto Clicker assignment so Nogardnit retains an unassigned clicker during Timelapse preparation.
+- Complete forecast-selected hero/gild preparation and the Hybrid Ancient summon controls. Connect the free Auto Clicker reservation to the live Timelapse handoff and release it after verified cancellation or completion.
 - Compare the native Go forecast with reference data and observed outcomes to establish useful zones/time saved per ruby.
-- Implement opt-in execution with a finite combined Timelapse/Quick Ascension allowance, protected balance, per-Ascension limits and a persisted pending debit. Restarting or earning rubies must not renew authorization; uncertain purchases must not be replayed.
+- Connect opt-in execution to the shared ruby ledger. Provide durable storage on Windows before enabling a positive allowance there. Never replay an uncertain debit.
 - Obtain actual Ruby Shop entry, duration/price offers, confirmation/cancel and result controls before enabling paid input. A paid acceptance run requires an explicitly authorized small ruby allowance; zero allowance spends nothing.
 - Reuse shared navigation/input and refresh the save after a purchase, then resume ordinary play. Unsupported or uneconomic offers must leave ordinary progression running.
 
 ## Budgeted Quick Ascension
 
-- Implement native Go reward/readiness calculations and compare them with current-client/reference data, including the reward ceiling beyond zone one million.
-- Reuse the Timelapse ruby ledger and add per-run/Ascension purchase limits.
+- Compare the estimated reward with actual native offers before enabling purchases.
+- Persist an ordinary-run identity for the shared ruby ledger. Quick Ascension increments numWorldResets without resetting heroes or zones and must not renew the spending limit.
 - Implement owned Ruby Shop/QA transitions, one-shot submission and fresh-save outcome/Ancient replanning without resetting heroes or zones. Obtain actual offer/confirmation/result controls before enabling paid input.
 
 ## Windowed platform support
