@@ -250,7 +250,7 @@ func readRelicObservation(ctx context.Context, frame gameFrame, snapshot *ancien
 		if region.Empty() {
 			return out, errors.New("relic tooltip not visible")
 		}
-		raw, err := readGameText(ctx, frame.image, region, max(1, 2560/frame.image.Bounds().Dx()), 6, 120, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.,'% ")
+		raw, err := readGameText(ctx, frame.image, region, max(1, 2560/frame.image.Bounds().Dx()), 6, 130, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.,'% ")
 		if err != nil {
 			return out, err
 		}
