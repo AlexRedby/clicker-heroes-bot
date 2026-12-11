@@ -30,6 +30,21 @@ func (s *saveSnapshot) relicsCurrent() bool {
 	return s.result.relics != nil && s.result.relicErr == nil && !s.relicsDirty
 }
 
+func (p *gamePipeline) acceptProgressionSnapshot(result exportResult, now time.Time) {
+	p.save.accept(result, p.ascension.wallZone, p.ascension.highestZone)
+	p.ascension.observeSave(result)
+	if result.ascensionErr != nil || result.ascension == nil || !result.ascension.CapitalKnown {
+		fmt.Printf("Ascension save assessment unavailable: %v; reassessing after a relevant change or in one minute\n", ascensionSaveError(result))
+		p.save.rewardDirty = true
+		p.ascension.nextRead = now.Add(time.Minute)
+		if !p.ascension.firstRun {
+			p.ascension.nextCheck = now.Add(time.Minute)
+		}
+	} else {
+		p.ascension.nextRead = time.Time{}
+	}
+}
+
 func (p *gamePipeline) exportReason() string {
 	if p.export.reason != "" {
 		return p.export.reason
@@ -42,7 +57,7 @@ func (p *gamePipeline) exportReason() string {
 	case p.export.gildsOnly:
 		return "changed gild distribution, target or transfer receipt"
 	case p.export.goalsOnly:
-		return "collected achievement quest batch"
+		return "achievement progress"
 	case p.export.relicsOnly && p.relic.verifyNeeded || p.relic.step == relicVerifyEquip:
 		return "relic equipment receipt"
 	case p.export.relicsOnly:

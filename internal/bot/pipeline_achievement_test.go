@@ -40,6 +40,9 @@ func TestPipelineAchievementGoalRefreshAndCompletion(t *testing.T) {
 	}
 	accept(nil)
 	p.plan(time.Now())
+	if p.save.rewardDirty || !p.ascension.nextRead.IsZero() {
+		t.Fatal("quest-only progress scheduled an Ascension assessment")
+	}
 	if goals.priority.GoalID != 140 || p.mercenary.questPriority.GoalID != 140 || goals.dirty || p.export.requested || p.ancient.plan != nil {
 		t.Fatal("goal snapshot installed an Ancient batch or lost priority")
 	}
@@ -102,7 +105,8 @@ func TestAchievementOnlyExportSkipsAncientAndRelicPlanning(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), goalsOnly: true, achievements: true})
-	if err != nil || result.achievements == nil || result.achievementErr != nil || result.plan != nil || result.relics != nil || result.prestige != nil {
+	if err != nil || result.achievements == nil || result.achievementErr != nil || result.plan != nil || result.relics != nil || result.prestige != nil ||
+		result.ascension != nil || result.gilds != nil || result.ascensionErr != nil || result.gildErr != nil || result.relicErr != nil {
 		t.Fatalf("goal export touched unrelated plans: %+v %v", result, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

@@ -62,16 +62,16 @@ type exportCommand struct {
 	before exportSnapshot
 }
 type exportJob struct {
-	ctx                     context.Context
-	options                 saveExportOptions
-	before                  exportSnapshot
-	relicsOnly              bool
-	goalsOnly, achievements bool
-	initialSetup            bool
-	prestige, prestigeOnly  bool
-	gildsOnly               bool
-	restoreAllocation       bool
-	generation              uint64
+	ctx                                  context.Context
+	options                              saveExportOptions
+	before                               exportSnapshot
+	relicsOnly                           bool
+	goalsOnly, achievements, progression bool
+	initialSetup                         bool
+	prestige, prestigeOnly               bool
+	gildsOnly                            bool
+	restoreAllocation                    bool
+	generation                           uint64
 }
 type exportResult struct {
 	ascension           *ancientcalc.AscensionState
@@ -283,6 +283,19 @@ func readExport(job exportJob) (exportResult, error) {
 			return exportResult{}, fmt.Errorf("waiting for new or changed clickerHeroSave*.txt in %q: %w", job.options.dir, err)
 		}
 		result := exportResult{at: time.Now()}
+		if job.achievements {
+			value, err := ancientcalc.ReadAchievementState(job.ctx, data)
+			result.achievementErr = err
+			if err == nil {
+				result.achievements = &value
+			} else if job.goalsOnly {
+				last = err
+				continue
+			}
+		}
+		if job.goalsOnly && !job.progression {
+			return finishExport(job, path, data, result)
+		}
 		facts, err := ancientcalc.ReadAscensionState(job.ctx, data)
 		result.ascensionErr = err
 		if err == nil {
@@ -298,16 +311,6 @@ func readExport(job exportJob) (exportResult, error) {
 			}
 			if err == nil {
 				result.transcension, result.prestige = &value, &value.Preview
-			}
-		}
-		if job.achievements {
-			value, err := ancientcalc.ReadAchievementState(job.ctx, data)
-			result.achievementErr = err
-			if err == nil {
-				result.achievements = &value
-			} else if job.goalsOnly {
-				last = err
-				continue
 			}
 		}
 		if job.initialSetup {
@@ -374,14 +377,18 @@ func readExport(job exportJob) (exportResult, error) {
 			}
 			result.relicErr = err
 		}
-		if err := job.ctx.Err(); err != nil {
-			return exportResult{}, err
-		}
-		if removed, err := removeGeneratedExport(job.ctx, path, job.before, data); err != nil {
-			fmt.Printf("save export: cleanup failed for %q: %v\n", path, err)
-		} else if removed {
-			fmt.Println("save export: removed generated export:", path)
-		}
-		return result, nil
+		return finishExport(job, path, data, result)
 	}
+}
+
+func finishExport(job exportJob, path string, data []byte, result exportResult) (exportResult, error) {
+	if err := job.ctx.Err(); err != nil {
+		return exportResult{}, err
+	}
+	if removed, err := removeGeneratedExport(job.ctx, path, job.before, data); err != nil {
+		fmt.Printf("save export: cleanup failed for %q: %v\n", path, err)
+	} else if removed {
+		fmt.Println("save export: removed generated export:", path)
+	}
+	return result, nil
 }

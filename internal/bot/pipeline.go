@@ -846,7 +846,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			if p.export.active && p.export.step == exportReadFile && p.export.jobFrame == 0 && c.window == p.export.window && c.known && !c.saveMenu {
 				jobCtx, cancel := context.WithDeadline(ctx, p.export.deadline)
 				p.export.cancel, p.export.jobFrame = cancel, p.frame.id
-				replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: &exportJob{ctx: jobCtx, options: *p.options.export, before: p.export.before, relicsOnly: p.export.relicsOnly, goalsOnly: p.export.goalsOnly, gildsOnly: p.export.gildsOnly, achievements: p.options.achievements != nil, initialSetup: p.export.initialSetup, prestige: p.options.transcension, prestigeOnly: p.export.prestigeOnly || p.prestige.holdAncients(), restoreAllocation: p.prestige.stage() != transcension.Ordinary, generation: p.generation}})
+				replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: &exportJob{ctx: jobCtx, options: *p.options.export, before: p.export.before, relicsOnly: p.export.relicsOnly, goalsOnly: p.export.goalsOnly, progression: p.options.progression, gildsOnly: p.export.gildsOnly, achievements: p.options.achievements != nil, initialSetup: p.export.initialSetup, prestige: p.options.transcension, prestigeOnly: p.export.prestigeOnly || p.prestige.holdAncients(), restoreAllocation: p.prestige.stage() != transcension.Ordinary, generation: p.generation}})
 			}
 			return nil
 		}
@@ -1015,22 +1015,13 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			p.controls.pauseLocked("Transcension receipt rejected: "+err.Error(), false)
 			return nil
 		}
-		p.save.accept(out.export, p.ascension.wallZone, p.ascension.highestZone)
-		p.ascension.observeSave(out.export)
-		if out.export.ascensionErr != nil || out.export.ascension == nil || !out.export.ascension.CapitalKnown {
-			fmt.Printf("Ascension save assessment unavailable: %v; reassessing after a relevant change or in one minute\n", ascensionSaveError(out.export))
-			p.save.rewardDirty = true
-			p.ascension.nextRead = now.Add(time.Minute)
-			if !p.ascension.firstRun {
-				p.ascension.nextCheck = now.Add(time.Minute)
-			}
-		} else {
-			p.ascension.nextRead = time.Time{}
+		if !p.export.goalsOnly || p.options.progression {
+			p.acceptProgressionSnapshot(out.export, now)
 		}
 		if goals := p.options.achievements; goals != nil {
 			delete(p.queue, handleMercenary)
 			if err := goals.acceptSnapshot(out.export.achievements, out.export.achievementErr); err != nil {
-				fmt.Printf("achievement goals unavailable: %v; using normal quest priorities until the next fresh export\n", err)
+				fmt.Printf("achievement goals unavailable: %v; continuing ordinary play until the next fresh export\n", err)
 			}
 			goals.dirty = false
 		}
