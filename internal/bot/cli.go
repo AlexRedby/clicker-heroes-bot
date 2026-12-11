@@ -45,7 +45,7 @@ func Main() {
 	gildInterval := flag.Duration("gild-interval", 5*time.Minute, "time between earned gild gift checks")
 	ascensionMinGain := flag.Float64("ascension-min-gain", 0.25, "minimum Ascension reward as a fraction of soul capital (0.25 means 25%)")
 	ascensionStall := flag.Duration("ascension-stall", 3*time.Minute, "fallback stall before Ascension when a full combat failure was not observed")
-	mercenaries := flag.Bool("mercenaries", false, "collect mercenary rewards and send new quests without spending rubies")
+	mercenaries := flag.Bool("mercenaries", false, "manage free quests, recruitment and recovery (eligible revivals can spend rubies)")
 	duration := flag.Duration("duration", 0, "maximum run time (0 means unlimited)")
 	stats := flag.Bool("stats", false, "print pipeline timing and analysis counters when run stops")
 	windowed := flag.Bool("windowed", false, "detect a visible game viewport on Windows/macOS; -x/-y use viewport screenshot pixels")
