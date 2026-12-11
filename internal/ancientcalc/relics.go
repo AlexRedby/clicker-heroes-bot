@@ -47,11 +47,16 @@ type savedRelic struct {
 // ReadRelics reuses the bounded save envelope decoder and keeps unrelated save
 // data out of the result. Missing or inconsistent inventory never means empty.
 func ReadRelics(ctx context.Context, exported []byte) (RelicSnapshot, error) {
-	var out RelicSnapshot
 	save, err := decodeAncientSave(ctx, exported)
 	if err != nil {
-		return out, err
+		return RelicSnapshot{}, err
 	}
+	return readRelicsFromSave(ctx, save)
+}
+
+func readRelicsFromSave(ctx context.Context, save ancientSave) (RelicSnapshot, error) {
+	var out RelicSnapshot
+	var err error
 	var raw struct {
 		EquipmentSlots json.Number            `json:"equipmentSlots"`
 		Items          map[string]savedRelic  `json:"items"`

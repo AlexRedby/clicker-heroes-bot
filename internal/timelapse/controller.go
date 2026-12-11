@@ -21,6 +21,7 @@ const (
 	AwaitOutcome
 	AwaitFreshPreparation
 	Uncertain
+	AwaitCancellation
 )
 
 type Action uint8
@@ -42,14 +43,17 @@ type Preparation struct {
 	Generation                                                    uint64
 	ExportedAt, ObservedAt                                        time.Time
 	Zone                                                          int
+	HighestZone                                                   int // Fresh highestFinishedZonePersist; QA reward uses this rather than Zone.
 	Rubies                                                        uint64
 	HybridVerified, HeroVerified, GildsVerified, UpgradesVerified bool
 	IdleMechanicsVerified                                         bool // Includes native Nogardnit behavior; no invented wait rule.
 	ClickerReservationActive                                      bool
 	FreeClickers                                                  int
-	ClickerPlacementUncertain                                     bool
-	Hero                                                          string
-	HeroLevel                                                     int
+	// Pending input or an ambiguous placement without a newer reconciled pool.
+	// The Active planner's monster-only replay block is not this readiness fact.
+	ClickerPlacementUncertain bool
+	Hero                      string
+	HeroLevel                 int
 }
 
 type Policy struct {
@@ -92,7 +96,7 @@ func Assess(now time.Time, policy Policy, prep Preparation, row Row) Readiness {
 	// Duration pricing is checked directly; forecast heuristics choose duration,
 	// while a short final jump could be uneconomic even with a valid price.
 	prices := map[int]int{8: 100, 24: 200, 48: 300, 168: 500}
-	if row.Rubies != prices[row.Hours] || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*4500 {
+	if row.Rubies != prices[row.Hours] || row.Hero == "" || row.Level < 1 || prep.Zone < 1 || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*4500 {
 		return fail("invalid or stale forecast row")
 	}
 	age := policy.MaxEvidenceAge
@@ -191,6 +195,7 @@ type Controller struct {
 	row                     Row
 	prep                    Preparation
 	latest                  Observation
+	outcome                 Observation
 	lastInput, minimumFrame uint64
 	deadline                time.Time
 	reservation             string
@@ -214,13 +219,11 @@ func (c *Controller) Reason() string { return c.reason }
 
 // HoldsInputs suppresses ordinary/fish input under a Timelapse modal. Analysis
 // can continue independently. Unknown outcome keeps the clicker reserve intact.
-func (c *Controller) HoldsInputs() bool {
-	return c.stage == AwaitShop || c.stage == AwaitConfirmation || c.stage == AwaitOutcome || c.stage == Uncertain
-}
+func (c *Controller) HoldsInputs() bool         { return c.reserveHeld }
 func (c *Controller) HoldsClickerReserve() bool { return c.reserveHeld }
 
 func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
-	if c.stage != Ordinary {
+	if c.HoldsInputs() {
 		return Readiness{Reason: "Timelapse transaction already active"}
 	}
 	r := Assess(now, c.policy, prep, row)
@@ -241,7 +244,7 @@ func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
 		c.reason = err.Error()
 		return Readiness{Reason: c.reason}
 	}
-	if s.ProfileID != prep.ProfileID || s.Pending != nil || s.InitialAllowance <= s.Spent || uint64(row.Rubies) > s.InitialAllowance-s.Spent || prep.Rubies < s.ProtectedBalance || uint64(row.Rubies) > prep.Rubies-s.ProtectedBalance || s.SpentByAscension[prep.AscensionID] > s.PerAscensionCap || uint64(row.Rubies) > s.PerAscensionCap-s.SpentByAscension[prep.AscensionID] {
+	if s.ProfileID != prep.ProfileID || s.Check(uint64(row.Rubies), prep.AscensionID, prep.Rubies) != nil {
 		c.reason = "ruby allowance, reserve, pending debit or Ascension cap blocks purchase"
 		return Readiness{Reason: c.reason}
 	}
@@ -255,14 +258,20 @@ func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
 }
 
 func (c *Controller) Observe(now time.Time, o Observation) {
-	if c.stage == Ordinary || c.stage == AwaitFreshPreparation {
+	if c.stage == Uncertain {
 		return
 	}
-	if !now.Before(c.deadline) {
+	if c.stage != Ordinary && !now.Before(c.deadline) {
 		c.stop("Timelapse stage timeout")
+	}
+	if c.stage == Ordinary {
+		if c.reserveHeld {
+			// A timeout or interruption alone cannot establish that the shop closed.
+			_ = c.ReleaseUnpaidPreparation(now, o)
+		}
 		return
 	}
-	if o.Frame <= c.latest.Frame || o.Frame <= c.minimumFrame || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
+	if o.Frame <= c.latest.Frame || o.Frame <= c.minimumFrame || o.ObservedAt.IsZero() || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
 		return
 	}
 	if o.Generation != c.prep.Generation || o.Scene != c.prep.Scene || o.Build != c.prep.Build {
@@ -270,6 +279,11 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 		return
 	}
 	c.latest = o
+	if c.stage == AwaitCancellation && o.Frame > c.lastInput && o.Screen == GameScreen {
+		c.release(o.Frame)
+		c.reason = "Timelapse offer canceled"
+		return
+	}
 	if c.stage == AwaitOutcome && o.Frame > c.lastInput && o.Screen == ResultScreen && o.ResultKnown && o.ResultZone > c.prep.Zone && o.ResultZone <= c.row.Zone && o.Hours == c.row.Hours && o.Price == uint64(c.row.Rubies) {
 		// A recognized result acknowledges the one-shot payment. A fresh export
 		// still gates another preparation; closing a dialog alone is insufficient.
@@ -278,6 +292,8 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 			return
 		}
 		c.stage = AwaitFreshPreparation
+		c.outcome = o
+		c.deadline = now.Add(20 * time.Second)
 		c.reason = "fresh outcome export/preparation required"
 		return
 	}
@@ -288,7 +304,7 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 
 func (c *Controller) Command(now time.Time) Command {
 	o := c.latest
-	if c.stage == Ordinary || c.stage == Uncertain || c.stage == AwaitFreshPreparation || o.Frame == 0 || o.Frame <= c.lastInput || now.Sub(o.ObservedAt) > 5*time.Second || !now.Before(c.deadline) {
+	if c.stage == Ordinary || c.stage == Uncertain || c.stage == AwaitFreshPreparation || o.Frame == 0 || o.Frame <= c.lastInput || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second || !now.Before(c.deadline) {
 		return Command{}
 	}
 	cmd := Command{Frame: o.Frame, Generation: o.Generation, Hours: c.row.Hours, Price: uint64(c.row.Rubies)}
@@ -345,9 +361,7 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) e
 	} else if cmd.Action == SelectOffer {
 		c.stage = AwaitConfirmation
 	} else if cmd.Action == CancelOffer || cmd.Action == CloseShop {
-		c.stage = Ordinary
-		c.reserveHeld = false
-		c.reason = "Timelapse offer canceled"
+		c.stage = AwaitCancellation
 	}
 	c.inputCount++
 	c.lastInput = cmd.Frame
@@ -365,30 +379,40 @@ func (c *Controller) stop(reason string) {
 	} else {
 		c.stage = Ordinary
 	}
-	c.minimumFrame = c.latest.Frame
+	c.minimumFrame = max(c.minimumFrame, c.latest.Frame)
 	c.latest = Observation{}
 }
 
 // CompletePreparation releases this controller after a newly exported result.
 // The clicker owner may then endIdlePreparation and resume ordinary Active play.
-func (c *Controller) CompletePreparation(prep Preparation) error {
-	if c.stage != AwaitFreshPreparation || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID || !prep.ExportedAt.After(c.latest.ObservedAt) || prep.Zone < c.latest.ResultZone {
+func (c *Controller) CompletePreparation(now time.Time, prep Preparation) error {
+	age := c.policy.MaxEvidenceAge
+	if age <= 0 {
+		age = 30 * time.Second
+	}
+	if c.stage != AwaitFreshPreparation || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID || prep.Build != c.prep.Build || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene || !prep.ExportedAt.After(c.outcome.ObservedAt) || prep.ExportedAt.After(now) || now.Sub(prep.ExportedAt) > age || prep.Zone < c.outcome.ResultZone || c.latest.Screen != GameScreen || c.latest.Frame <= c.outcome.Frame || c.latest.ObservedAt.After(now) || now.Sub(c.latest.ObservedAt) > 5*time.Second {
 		return fmt.Errorf("fresh Timelapse outcome export required")
 	}
+	c.release(c.latest.Frame)
+	return nil
+}
+
+func (c *Controller) release(frame uint64) {
 	c.stage = Ordinary
 	c.reserveHeld = false
 	c.reservation = ""
+	c.minimumFrame = frame
 	c.latest = Observation{}
-	return nil
+	c.outcome = Observation{}
 }
 
 // ReleaseUnpaidPreparation lets the dispatch owner resume Active allocation
 // after a skipped/canceled preparation only on a newer ordinary game frame.
 // F8 alone never releases the reserve, and pending payment cannot use this path.
 func (c *Controller) ReleaseUnpaidPreparation(now time.Time, o Observation) error {
-	if c.stage != Ordinary || c.reservation != "" || o.Screen != GameScreen || o.Frame <= c.minimumFrame || o.Frame <= c.lastInput || o.Generation != c.prep.Generation || o.Scene != c.prep.Scene || o.Build != c.prep.Build || o.ObservedAt.IsZero() || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
+	if !c.reserveHeld || c.stage != Ordinary || c.reservation != "" || o.Screen != GameScreen || o.Frame <= c.minimumFrame || o.Frame <= c.lastInput || o.Generation < c.prep.Generation || o.Scene != c.prep.Scene || o.Build != c.prep.Build || o.ObservedAt.IsZero() || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
 		return fmt.Errorf("new ordinary game frame required to release unpaid preparation")
 	}
-	c.reserveHeld = false
+	c.release(o.Frame)
 	return nil
 }

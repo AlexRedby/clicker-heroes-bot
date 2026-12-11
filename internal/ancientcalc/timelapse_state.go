@@ -15,14 +15,16 @@ import (
 // Actual Hybrid, hero/gild preparation and a free-clicker shared frame are
 // separate dependencies; possession of idle Ancients is not optimal allocation.
 type TimelapseState struct {
-	ProfileID              string `json:"profileId"` // Hash; raw client/account IDs are not returned.
-	AscensionID            string `json:"ascensionId"`
+	ProfileID              string `json:"profileId"`   // Hash; raw client/account IDs are not returned.
+	AscensionID            string `json:"ascensionId"` // Counter identity; QA increments it without a hero/zone reset. Not a stable QA budget key.
 	Build                  string `json:"build"`
 	Zone, HighestZone      int64
 	Rubies                 uint64
 	AutoClickers           int64
 	LogAscensionStartSouls float64
 	Ancients, Outsiders    map[string]string
+	QuickEffects           QuickAscensionEffects `json:"-"`
+	QuickError             error                 `json:"-"`
 }
 
 func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, error) {
@@ -32,14 +34,12 @@ func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, e
 		return out, err
 	}
 	var save struct {
-		UniqueID                                                                                                   string `json:"uniqueId"`
-		Build                                                                                                      string `json:"readPatchNumber"`
-		CurrentZoneHeight, HighestFinishedZonePersist, Rubies, Autoclickers, NumWorldResets, NumberOfTranscensions json.Number
-		Stats                                                                                                      struct {
+		ancientSave
+		UniqueID                                string `json:"uniqueId"`
+		CurrentZoneHeight, Rubies, Autoclickers json.Number
+		Stats                                   struct {
 			CurrentAscension struct{ HeroSoulsStart json.Number }
-		}
-		Ancients  ancientSaveAncients
-		Outsiders ancientSaveOutsiders
+		} `json:"stats"`
 	}
 	if err := json.Unmarshal(payload, &save); err != nil {
 		return out, fmt.Errorf("invalid Timelapse save")
@@ -98,5 +98,54 @@ func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, e
 			set.dest[id] = string(entry.Level)
 		}
 	}
+	out.QuickEffects, out.QuickError = quickAscensionEffects(ctx, save.ancientSave)
+	if ctx != nil && ctx.Err() != nil {
+		return TimelapseState{}, ctx.Err()
+	}
+	return out, nil
+}
+
+type QuickAscensionEffects struct {
+	AncientSoulsTotal        int
+	LogSoulMultiplier        float64
+	PrimalChanceBonusPercent float64
+}
+
+// Only the equipped relics and the current levels affect the saved reward.
+// A projected Hybrid build would overstate what the shop offers now.
+func quickAscensionEffects(ctx context.Context, save ancientSave) (QuickAscensionEffects, error) {
+	var out QuickAscensionEffects
+	if save.Transcendent == nil || !*save.Transcendent {
+		return out, fmt.Errorf("Quick Ascension forecast requires a transcendent save")
+	}
+	snapshot, err := readRelicsFromSave(ctx, save)
+	if err != nil {
+		return out, err
+	}
+	if relicFloat(snapshot.AncientLevels[3]) > 0 {
+		return out, fmt.Errorf("legacy Solomon effect unavailable")
+	}
+	atman := relicFloat(snapshot.AncientLevels[13])
+	for _, item := range snapshot.Items {
+		if item.Slot < 1 || item.Slot > snapshot.EquipmentSlots {
+			continue
+		}
+		for _, bonus := range item.Bonuses {
+			switch bonus.AncientID {
+			case 0, 3:
+				return out, fmt.Errorf("unsupported equipped soul effect")
+			case 13:
+				atman += relicFloat(bonus.Level)
+			}
+		}
+	}
+	out.AncientSoulsTotal, err = prestigeInteger(save.AncientSoulsTotal, "total Ancient Souls")
+	if err != nil {
+		return out, err
+	}
+	ponyboy := relicFloat(snapshot.OutsiderLevels[5])
+	rhageist := relicFloat(snapshot.OutsiderLevels[7])
+	out.LogSoulMultiplier = math.Log10(1 + 10*ponyboy*ponyboy)
+	out.PrimalChanceBonusPercent = primalChanceBonus(atman, rhageist)
 	return out, nil
 }

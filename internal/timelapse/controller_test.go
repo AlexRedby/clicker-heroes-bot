@@ -76,6 +76,8 @@ func TestReadinessRequiresActualPreparationAndEconomics(t *testing.T) {
 	}{
 		{"default-off", func(p *Policy, _ *Preparation, _ *Row) { p.Enabled = false }},
 		{"ordinary", func(_ *Policy, _ *Preparation, r *Row) { r.Hours = 0 }},
+		{"empty-hero", func(_ *Policy, s *Preparation, r *Row) { s.Hero, r.Hero = "", "" }},
+		{"invalid-level", func(_ *Policy, _ *Preparation, r *Row) { r.Level = 0 }},
 		{"Active", func(_ *Policy, s *Preparation, _ *Row) { s.HybridVerified = false }},
 		{"gild-preview", func(_ *Policy, s *Preparation, _ *Row) { s.GildsVerified = false }},
 		{"no-free", func(_ *Policy, s *Preparation, _ *Row) { s.FreeClickers = 0 }},
@@ -153,12 +155,27 @@ func TestChangedOfferCancelsWithoutDebit(t *testing.T) {
 	if cmd.Action != CancelOffer {
 		t.Fatal(cmd)
 	}
+	if c.Allowed(now.Add(-time.Second), cmd, prep) {
+		t.Fatal("future cancel frame accepted at dispatch")
+	}
 	if err := c.BeforeInput(now, cmd, prep); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := c.budget.Snapshot()
-	if s.Pending != nil || s.Spent != 0 || c.Stage() != Ordinary {
+	if s.Pending != nil || s.Spent != 0 || c.Stage() != AwaitCancellation || !c.HoldsInputs() || !c.HoldsClickerReserve() {
 		t.Fatal(s)
+	}
+	c.Observe(now, o) // The pre-cancel frame cannot prove closure.
+	if c.Stage() != AwaitCancellation || c.Command(now).Action != NoAction {
+		t.Fatal("cancel replayed or released input before closure")
+	}
+	c.Observe(now, observation(now, 5, UnknownScreen, prep, row))
+	if !c.HoldsInputs() {
+		t.Fatal("unknown screen released the modal")
+	}
+	c.Observe(now, observation(now, 6, GameScreen, prep, row))
+	if c.Stage() != Ordinary || c.HoldsInputs() || c.HoldsClickerReserve() {
+		t.Fatal("fresh game frame did not release canceled preparation")
 	}
 }
 func TestFreshDispatchAndBalancePreventPayment(t *testing.T) {
@@ -215,12 +232,24 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 	if s.Spent != 100 || s.Pending != nil {
 		t.Fatal(s)
 	}
-	if err := c.CompletePreparation(prep); err == nil {
+	if err := c.CompletePreparation(now, prep); err == nil {
 		t.Fatal("stale outcome export accepted")
 	}
 	prep.ExportedAt = now.Add(time.Second)
 	prep.Zone = row.Zone
-	if err := c.CompletePreparation(prep); err != nil {
+	if err := c.CompletePreparation(now.Add(time.Second), prep); err == nil || !c.HoldsInputs() {
+		t.Fatal("result modal released before a new ordinary frame")
+	}
+	c.Observe(now.Add(time.Second), observation(now.Add(time.Second), 6, GameScreen, prep, row))
+	if err := c.CompletePreparation(now, prep); err == nil {
+		t.Fatal("future export accepted")
+	}
+	changed := prep
+	changed.Build = "another-build"
+	if err := c.CompletePreparation(now.Add(time.Second), changed); err == nil {
+		t.Fatal("different build outcome accepted")
+	}
+	if err := c.CompletePreparation(now.Add(time.Second), prep); err != nil {
 		t.Fatal(err)
 	}
 	if c.HoldsClickerReserve() || c.HoldsInputs() {
@@ -303,5 +332,38 @@ func TestF8BeforePaymentPreservesReserveUntilFreshOrdinaryFrame(t *testing.T) {
 	}
 	if c.HoldsClickerReserve() {
 		t.Fatal("ordinary allocation not released")
+	}
+}
+
+func TestTimedOutShopCloseWaitsForFreshGameFrame(t *testing.T) {
+	now := time.Now()
+	_, prep, row := prepared(now)
+	c := fixtureController(t, now)
+	o := observation(now, 1, ShopScreen, prep, row)
+	o.OfferKnown = false
+	c.Observe(now, o)
+	cmd := c.Command(now)
+	if cmd.Action != CloseShop || c.BeforeInput(now, cmd, prep) != nil {
+		t.Fatal("shop close not submitted")
+	}
+	later := now.Add(21 * time.Second)
+	c.Observe(later, observation(later, 2, UnknownScreen, prep, row))
+	prep.ObservedAt, prep.ExportedAt = later, later
+	if !c.HoldsInputs() || c.Begin(later, prep, row).Ready || c.Command(later).Action != NoAction {
+		t.Fatal("timeout released inputs or allowed a second transaction")
+	}
+	c.Interrupt()
+	c.Observe(later, observation(later, 1, GameScreen, prep, row))
+	if !c.HoldsInputs() {
+		t.Fatal("old frame released the shop")
+	}
+	prep.Generation++
+	c.Observe(later, observation(later, 3, GameScreen, prep, row))
+	if c.HoldsInputs() || c.HoldsClickerReserve() || !c.Begin(later, prep, row).Ready {
+		t.Fatal("fresh game frame did not allow recovery")
+	}
+	c.Observe(later, observation(later, 3, GameScreen, prep, row))
+	if c.Command(later).Action != NoAction {
+		t.Fatal("reused the previous transaction's release frame")
 	}
 }

@@ -96,6 +96,61 @@ func TestObservedBalanceDoesNotReplenishAllowance(t *testing.T) {
 	l.Close()
 }
 
+func TestSharedPreviewAndReservationLimitsSurviveRestart(t *testing.T) {
+	c := testConfig(t, 700, 100, 600)
+	l, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both purchase kinds use one ordinary-Ascension key and one allowance.
+	tl, err := l.Reserve(100, "ordinary-1", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := l.Snapshot()
+	if !errors.Is(s.Check(500, "ordinary-1", 1000), ErrPending) {
+		t.Fatal("QA preview ignored pending Timelapse")
+	}
+	if err := l.ConfirmSpent(tl.ID); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = l.Snapshot()
+	if err := s.Check(500, "ordinary-1", 900); err != nil {
+		t.Fatal(err)
+	}
+	qa, err := l.Reserve(500, "ordinary-1", 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.ConfirmSpent(qa.ID); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	l, err = Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	s, _ = l.Snapshot()
+	for _, check := range []struct {
+		amount uint64
+		key    string
+		want   error
+	}{{100, "ordinary-1", ErrCap}, {500, "ordinary-2", ErrNoFunds}} {
+		if err := s.Check(check.amount, check.key, 10000); !errors.Is(err, check.want) {
+			t.Fatalf("preview: %v want %v", err, check.want)
+		}
+		if _, err := l.Reserve(check.amount, check.key, 10000); !errors.Is(err, check.want) {
+			t.Fatalf("reserve: %v want %v", err, check.want)
+		}
+	}
+	c.InitialAllowance = 1000
+	l.Close()
+	if _, err := Open(c); err == nil {
+		t.Fatal("restart changed the authorized allowance")
+	}
+}
+
 func TestCorruptionIdentityAndLock(t *testing.T) {
 	c := testConfig(t, 4, 0, 4)
 	l, err := Open(c)

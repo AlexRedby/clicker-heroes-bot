@@ -52,6 +52,33 @@ type Snapshot struct {
 	SpentByAscension map[string]uint64
 }
 
+// Check is the shared read-only policy for Timelapse and Quick Ascension.
+// InitialAllowance is the persisted cap for this authorized run, not a wallet
+// or a new allowance on process restart. Ascension identifies an ordinary run;
+// purchasing Quick Ascensions must not change this accounting key.
+func (s Snapshot) Check(amount uint64, ascension string, balance uint64) error {
+	if amount == 0 || ascension == "" {
+		return errors.New("invalid reservation")
+	}
+	if s.Pending != nil {
+		return ErrPending
+	}
+	if s.Spent > s.InitialAllowance || amount > s.InitialAllowance-s.Spent {
+		return ErrNoFunds
+	}
+	used := s.SpentByAscension[ascension]
+	if used > s.PerAscensionCap || amount > s.PerAscensionCap-used {
+		return ErrCap
+	}
+	if balance < s.ProtectedBalance {
+		return ErrProtectedBalance
+	}
+	if amount > balance-s.ProtectedBalance {
+		return ErrNoFunds
+	}
+	return nil
+}
+
 type diskState struct {
 	Version          uint32            `json:"version"`
 	ProfileID        string            `json:"profile_id"`
@@ -212,6 +239,10 @@ func (l *Ledger) Snapshot() (Snapshot, error) {
 	if err := l.ensure(); err != nil {
 		return Snapshot{}, err
 	}
+	return l.snapshot(), nil
+}
+
+func (l *Ledger) snapshot() Snapshot {
 	s := Snapshot{ProfileID: l.st.ProfileID, InitialAllowance: l.st.InitialAllowance, ProtectedBalance: l.st.ProtectedBalance, PerAscensionCap: l.st.PerAscensionCap, Spent: l.st.Spent, ObservedBalance: l.st.ObservedBalance, Observed: l.st.Observed, SpentByAscension: map[string]uint64{}}
 	for k, v := range l.st.SpentByAscension {
 		s.SpentByAscension[k] = v
@@ -220,7 +251,7 @@ func (l *Ledger) Snapshot() (Snapshot, error) {
 		p := *l.st.Pending
 		s.Pending = &p
 	}
-	return s, nil
+	return s
 }
 
 func (l *Ledger) Observe(balance uint64) error {
@@ -240,40 +271,11 @@ func (l *Ledger) Reserve(amount uint64, ascension string, balance uint64) (Reser
 	if err := l.ensure(); err != nil {
 		return Reservation{}, err
 	}
-	if amount == 0 || ascension == "" {
-		return Reservation{}, errors.New("invalid reservation")
-	}
-	if l.st.Pending != nil {
-		return Reservation{}, ErrPending
+	if err := l.snapshot().Check(amount, ascension, balance); err != nil {
+		return Reservation{}, err
 	}
 	l.st.ObservedBalance = balance
 	l.st.Observed = true
-	if amount > l.st.InitialAllowance-l.st.Spent {
-		if err := l.save(); err != nil {
-			return Reservation{}, err
-		}
-		return Reservation{}, ErrNoFunds
-	}
-	used := l.st.SpentByAscension[ascension]
-	if used > l.cfg.PerAscensionCap || amount > l.cfg.PerAscensionCap-used {
-		if err := l.save(); err != nil {
-			return Reservation{}, err
-		}
-		return Reservation{}, ErrCap
-	}
-	if balance < l.cfg.ProtectedBalance {
-		if err := l.save(); err != nil {
-			return Reservation{}, err
-		}
-		return Reservation{}, ErrProtectedBalance
-	}
-	spendable := balance - l.cfg.ProtectedBalance
-	if amount > spendable {
-		if err := l.save(); err != nil {
-			return Reservation{}, err
-		}
-		return Reservation{}, ErrNoFunds
-	}
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		return Reservation{}, err

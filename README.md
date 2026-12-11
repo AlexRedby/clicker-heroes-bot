@@ -153,7 +153,7 @@ The file is updated with profile-bound completion; keep it across restarts. Goal
 go run . -mode timelapse-plan -save "path/to/fresh-save.txt" -out artifacts/timelapse-plan.json
 ```
 
-This read-only report combines saved state, a Hybrid Ancient allocation, the native Go Timelapse forecast and missing preparation requirements. Omit `-out` to print JSON. The forecast assumes ideal allocation, hero upgrades and gilds; it does not prove that the current game is ready. Missing Ancients are reported without summoning them. Paid Timelapse and Quick Ascension input remain disabled until their native controls and outcome are verified. The normal run keeps its Active strategy.
+This read-only report combines saved state, a Hybrid Ancient allocation, the native Go Timelapse forecast and missing preparation requirements. Omit `-out` to print JSON. The Timelapse forecast assumes ideal allocation, hero upgrades and gilds. For transcendent saves from build `1.0e12-6144`, `quickAscension` estimates the reward using the highest completed zone, current bonuses and equipped relics. If the estimate is unavailable, `quickAscensionError` explains why. Missing Ancients are reported without summoning them. Paid Timelapse and Quick Ascension input remain disabled until their native controls and outcome are verified. The normal run keeps its Active strategy.
 
 ### Ancient purchases
 

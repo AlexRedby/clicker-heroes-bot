@@ -38,6 +38,8 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "save.txt")
 	for _, missingBase := range []bool{false, true} {
 		if missingBase {
+			save["transcendent"], save["ancientSoulsTotal"] = true, 310
+			save["items"] = map[string]any{"equipmentSlots": 4, "items": map[string]any{}, "slots": map[string]any{}}
 			delete(save["ancients"].(map[string]any)["ancients"].(map[string]any), "5")
 		}
 		raw, err := json.Marshal(save)
@@ -58,6 +60,14 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 		}
 		if !preview.PreviewOnly || len(preview.Blocked) < 4 || len(preview.Forecast.Rows) == 0 || len(preview.Hybrid.SaveHash) != 64 || len(preview.State.ProfileID) != 64 || bytes.Contains(stdout.Bytes(), []byte("synthetic-preview-profile")) || (preview.HybridError != "") != missingBase {
 			t.Fatalf("invalid advisory report: %+v", preview)
+		}
+		if missingBase {
+			q := preview.QuickAscension
+			if q == nil || !q.Approximate || q.HighestZone != 20000 || q.RewardZone != 20000 || q.HeroSoulsEstimate == "" || preview.QuickAscensionError != "" {
+				t.Fatalf("missing saved-state Quick Ascension forecast: %+v, %s", q, preview.QuickAscensionError)
+			}
+		} else if preview.QuickAscension != nil || preview.QuickAscensionError == "" {
+			t.Fatal("incomplete effects should only suppress the Quick Ascension forecast")
 		}
 		if err := previewTimelapse(context.Background(), path, path, nil, options); err == nil {
 			t.Fatal("allowed overwriting the save")

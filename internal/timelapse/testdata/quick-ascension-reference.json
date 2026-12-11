@@ -1,0 +1,156 @@
+[
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 0,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 0,
+      "PrimalChanceBonusPercent": 0
+    },
+    "logHeroSouls": 0.8450980400142568,
+    "smallHeroSouls": "7"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 100,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 0,
+      "PrimalChanceBonusPercent": 0
+    },
+    "logHeroSouls": 0.8450980400142568,
+    "smallHeroSouls": "7"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 105,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 0,
+      "PrimalChanceBonusPercent": 0
+    },
+    "logHeroSouls": 1.0,
+    "smallHeroSouls": "10"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 499,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 0,
+      "PrimalChanceBonusPercent": 0
+    },
+    "logHeroSouls": 3.1209028176145273,
+    "smallHeroSouls": "1321"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 500,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 0,
+      "PrimalChanceBonusPercent": 0
+    },
+    "logHeroSouls": 3.095518042323151,
+    "smallHeroSouls": "1246"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 501,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 0,
+      "PrimalChanceBonusPercent": 0
+    },
+    "logHeroSouls": 3.095518042323151,
+    "smallHeroSouls": "1246"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 2500,
+      "AncientSoulsTotal": 0,
+      "LogSolomonMultiplier": 2,
+      "PrimalChanceBonusPercent": 75
+    },
+    "logHeroSouls": 9.095025267344441,
+    "smallHeroSouls": "1244587020"
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 20000,
+      "AncientSoulsTotal": 1000,
+      "LogSolomonMultiplier": 30,
+      "PrimalChanceBonusPercent": 200
+    },
+    "logHeroSouls": 164.83847321712568,
+    "smallHeroSouls": ""
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 199999,
+      "AncientSoulsTotal": 1000,
+      "LogSolomonMultiplier": 200,
+      "PrimalChanceBonusPercent": 1000
+    },
+    "logHeroSouls": 1532.439756142542,
+    "smallHeroSouls": ""
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 200000,
+      "AncientSoulsTotal": 1000,
+      "LogSolomonMultiplier": 200,
+      "PrimalChanceBonusPercent": 1000
+    },
+    "logHeroSouls": 1532.473023768946,
+    "smallHeroSouls": ""
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 200001,
+      "AncientSoulsTotal": 1000,
+      "LogSolomonMultiplier": 200,
+      "PrimalChanceBonusPercent": 1000
+    },
+    "logHeroSouls": 1532.4730236725056,
+    "smallHeroSouls": ""
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 250000,
+      "AncientSoulsTotal": 10000,
+      "LogSolomonMultiplier": 400,
+      "PrimalChanceBonusPercent": 1000
+    },
+    "logHeroSouls": 5045.215241138036,
+    "smallHeroSouls": ""
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 1000000,
+      "AncientSoulsTotal": 10000,
+      "LogSolomonMultiplier": 1000,
+      "PrimalChanceBonusPercent": 5000
+    },
+    "logHeroSouls": 19582.794898677956,
+    "smallHeroSouls": ""
+  },
+  {
+    "input": {
+      "Build": "1.0e12-6144",
+      "HighestZone": 1100000,
+      "AncientSoulsTotal": 10000,
+      "LogSolomonMultiplier": 1000,
+      "PrimalChanceBonusPercent": 5000
+    },
+    "logHeroSouls": 19582.794898677956,
+    "smallHeroSouls": ""
+  }
+]

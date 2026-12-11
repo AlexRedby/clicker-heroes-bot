@@ -11,14 +11,16 @@ import (
 )
 
 type timelapsePreview struct {
-	PreviewOnly bool                       `json:"previewOnly"`
-	State       ancientcalc.TimelapseState `json:"state"`
-	Hybrid      ancientcalc.BuildPlan      `json:"hybrid"`
-	HybridError string                     `json:"hybridError,omitempty"`
-	Forecast    timelapse.Forecast         `json:"forecast"`
-	Gilds       *ancientcalc.GildPlan      `json:"gilds,omitempty"`
-	GildError   string                     `json:"gildError,omitempty"`
-	Blocked     []string                   `json:"blocked"`
+	PreviewOnly         bool                              `json:"previewOnly"`
+	State               ancientcalc.TimelapseState        `json:"state"`
+	Hybrid              ancientcalc.BuildPlan             `json:"hybrid"`
+	HybridError         string                            `json:"hybridError,omitempty"`
+	QuickAscension      *timelapse.QuickAscensionForecast `json:"quickAscension,omitempty"`
+	QuickAscensionError string                            `json:"quickAscensionError,omitempty"`
+	Forecast            timelapse.Forecast                `json:"forecast"`
+	Gilds               *ancientcalc.GildPlan             `json:"gilds,omitempty"`
+	GildError           string                            `json:"gildError,omitempty"`
+	Blocked             []string                          `json:"blocked"`
 }
 
 // This report never acquires game input, allocates a spending allowance or
@@ -76,6 +78,22 @@ func calculateTimelapsePreview(ctx context.Context, exported []byte, options anc
 	p.Forecast, err = timelapse.Calculate(ctx, timelapse.Input{StartZone: int(p.State.Zone), LogHeroSouls: p.State.LogAscensionStartSouls, Xyliqil: xyl, Chorgorloth: chor, AutoClickers: int(p.State.AutoClickers)})
 	if err != nil {
 		return p, err
+	}
+	if p.State.QuickError != nil {
+		p.QuickAscensionError = p.State.QuickError.Error()
+	} else {
+		effects := p.State.QuickEffects
+		forecast, err := timelapse.CalculateQuickAscension(ctx, timelapse.QuickAscensionInput{
+			Build: p.State.Build, HighestZone: int(p.State.HighestZone),
+			AncientSoulsTotal:        effects.AncientSoulsTotal,
+			LogSolomonMultiplier:     effects.LogSoulMultiplier,
+			PrimalChanceBonusPercent: effects.PrimalChanceBonusPercent,
+		})
+		if err != nil {
+			p.QuickAscensionError = err.Error()
+		} else {
+			p.QuickAscension = &forecast
+		}
 	}
 	p.Hybrid, err = ancientcalc.CalculateBuild(ctx, exported, options)
 	if err != nil {

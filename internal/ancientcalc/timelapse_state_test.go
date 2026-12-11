@@ -48,3 +48,33 @@ func TestReadTimelapseStateRejectsMissingOrInvalidEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestQuickAscensionEffectsUseOnlyEquippedBonuses(t *testing.T) {
+	profile := strings.TrimSuffix(tlStateJSON, "}") + `,"transcendent":true,"ancientSoulsTotal":310.0,"items":`
+	profile = strings.Replace(profile, `"4":{"level"`, `"13":{"level":12},"4":{"level"`, 1)
+	profile = strings.Replace(profile, `"6":{"level"`, `"5":{"level":2},"7":{"level":4},"6":{"level"`, 1)
+	atman := strings.Replace(relicInventoryJSON, `"bonusType1":2`, `"bonusType1":17`, 1)
+	for _, tc := range []struct {
+		inventory   string
+		extra       float64
+		unsupported bool
+	}{
+		{atman, 6.09164336965949, false},
+		{strings.Replace(atman, `"1":7`, `"5":7`, 1), 0, false},
+		{strings.Replace(atman, `"bonusType1":17`, `"bonusType1":25`, 1), 0, true},
+		{"null", 0, true},
+	} {
+		s, err := ReadTimelapseState(context.Background(), tlSave(profile+tc.inventory+"}"))
+		if err != nil || (s.QuickError != nil) != tc.unsupported {
+			t.Fatalf("read save: %v, forecast: %v", err, s.QuickError)
+		}
+		if tc.unsupported {
+			continue
+		}
+		got := s.QuickEffects
+		want := 150 * (1 - math.Exp(-.013*(12+tc.extra)))
+		if got.AncientSoulsTotal != 310 || math.Abs(got.LogSoulMultiplier-math.Log10(41)) > 1e-12 || math.Abs(got.PrimalChanceBonusPercent-want) > 1e-12 {
+			t.Fatalf("incorrect saved effects: %+v", got)
+		}
+	}
+}

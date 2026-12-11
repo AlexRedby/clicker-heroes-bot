@@ -102,7 +102,7 @@ func scoreActiveRelics(snapshot RelicSnapshot, set []Relic) activeRelicScore {
 	// Evaluate the useful total effect, rather than capping its delta: an
 	// already capped Ancient must not gain value from an unnecessary relic.
 	score[0] = math.Min(10+nerfs*.1-2, capEffect(levels[21], 8, .025, outsider(6, .125)))
-	score[1] = math.Max(0, math.Min(100, 25-2*nerfs+capEffect(levels[13], 75, .013, outsider(7, .25))))
+	score[1] = math.Max(0, math.Min(100, 25-2*nerfs+primalChanceBonus(levels[13], relicFloat(snapshot.OutsiderLevels[7]))))
 	// Base cooldowns: official Clicker Heroes skill table. Duration Ancients
 	// add two seconds per level; Vaagur reduces each skill's own cooldown.
 	// https://blog.clickerheroes.com/hero-skills-in-clicker-heroes-master-every-powerful-buff/
@@ -149,6 +149,10 @@ func validateActivePolicyBonuses(items []Relic) error {
 		}
 	}
 	return nil
+}
+
+func primalChanceBonus(atman, rhageist float64) float64 {
+	return capEffect(atman, 75, .013, 1+.25*rhageist)
 }
 
 func capEffect(level, cap, rate, multiplier float64) float64 {
