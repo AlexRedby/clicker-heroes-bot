@@ -8,6 +8,37 @@ import (
 	"time"
 )
 
+func TestOCRTimeoutRateUsesOnlyExecutionBudget(t *testing.T) {
+	var samples timingSamples
+	if got := samples.timeoutRate(); got != "ocr-timeouts=0/0" {
+		t.Fatal(got)
+	}
+	parent, cancel := context.WithTimeout(context.Background(), -1)
+	defer cancel()
+	stopped, cancelStopped := context.WithTimeoutCause(parent, time.Second, errOCRBudget)
+	defer cancelStopped()
+	expired, cancelExpired := context.WithTimeoutCause(context.Background(), -1, errOCRBudget)
+	defer cancelExpired()
+	samples.recordOCR(stopped, time.Millisecond, stopped.Err())
+	samples.recordOCR(expired, time.Second, expired.Err())
+	for range timingSampleWindow {
+		samples.recordOCR(context.Background(), time.Millisecond, nil)
+	}
+	if got := samples.timeoutRate(); got != "ocr-timeouts=1/258 (0.39%)" {
+		t.Fatal(got)
+	}
+}
+
+func TestCachedFishResponseUsesOriginalFrameOnce(t *testing.T) {
+	now := time.Now()
+	m := responseMetrics{fishSource: now.Add(-time.Second)}
+	m.fishCompleted(now)
+	m.fishCompleted(now.Add(time.Second))
+	if got := m.fish.Snapshot(); got.Count != 1 || got.P50 != time.Second {
+		t.Fatal(got)
+	}
+}
+
 func TestTimingCollectorIsolatedByContext(t *testing.T) {
 	var waitA, execA, waitB, execB timingSamples
 	ctxA := withTimingCollector(context.Background(), &waitA, &execA)
