@@ -103,6 +103,50 @@ func aDecay(level *big.Float, rate string) *big.Float {
 	return bigfloat.Exp(aNew().Neg(z))
 }
 
+// Multiply the decimal coefficient before rounding to the working precision.
+// Parsing it as a binary float first can move an integer goal above its ceiling.
+func aDecimalMul(x *big.Float, decimal string) *big.Float {
+	ratio, ok := new(big.Rat).SetString(decimal)
+	if !ok {
+		panic("invalid calculator coefficient")
+	}
+	numerator := new(big.Float).SetPrec(uint(ratio.Num().BitLen())).SetInt(ratio.Num())
+	denominator := new(big.Float).SetPrec(uint(ratio.Denom().BitLen())).SetInt(ratio.Denom())
+	product := new(big.Float).SetPrec(x.Prec()+numerator.Prec()).Mul(x, numerator)
+	return aNew().Quo(product, denominator)
+}
+
+// A rational power can land exactly on an integer. Verify that boundary with
+// exact products instead of letting exp/log roundoff add a purchase level.
+func aPowFifths(x *big.Float, power int64) *big.Float {
+	goal := bigfloat.Pow(x, aDiv(aNew().SetInt64(power), aConst("5")))
+	if goal.IsInt() {
+		return goal
+	}
+	candidate := aRound(aAdd(goal, aConst("0.5")), false)
+	precision := 5 * max(x.Prec(), candidate.Prec())
+	pow := func(base *big.Float, exponent int64) *big.Float {
+		result := new(big.Float).SetPrec(precision).SetInt64(1)
+		for i := int64(0); i < exponent; i++ {
+			result.Mul(result, base)
+		}
+		return result
+	}
+	if pow(candidate, 5).Cmp(pow(x, power)) == 0 {
+		return candidate
+	}
+	return goal
+}
+
+func aLog2(x *big.Float) *big.Float {
+	mantissa := aNew()
+	exponent := x.MantExp(mantissa)
+	if mantissa.Cmp(aConst("0.5")) == 0 {
+		return aNew().SetInt64(int64(exponent - 1))
+	}
+	return aDiv(bigfloat.Log(x), bigfloat.Log(aConst("2")))
+}
+
 func ancientGoal(name string, base, old, alpha, rate *big.Float, beyond8k bool) *big.Float {
 	one := aConst("1")
 	logBase := func() *big.Float { return bigfloat.Log(base) }
@@ -126,13 +170,13 @@ func ancientGoal(name string, base, old, alpha, rate *big.Float, beyond8k bool) 
 		if beyond8k {
 			factor = "0.905"
 		}
-		return aMul(base, aConst(factor))
+		return aDecimalMul(base, factor)
 	case "Juggernaut":
-		return bigfloat.Pow(base, aConst("0.8"))
+		return aPowFifths(base, 4)
 	case "Solomon":
-		goal := bigfloat.Pow(base, aConst("0.8"))
+		goal := aPowFifths(base, 4)
 		if alpha.Sign() > 0 {
-			return aDiv(goal, bigfloat.Pow(alpha, aConst("0.4")))
+			return aDiv(goal, aPowFifths(alpha, 2))
 		}
 		return aMin(base, aMul(aMul(bigfloat.Pow(bigfloat.Log(aMul(aSquare(base), aConst("3.25"))), aConst("0.4")), goal), aConst("1.15")))
 	case "Dora":
@@ -146,7 +190,7 @@ func ancientGoal(name string, base, old, alpha, rate *big.Float, beyond8k bool) 
 	case "Chronos":
 		return aMin(correction("2.75", "2", "0.034", "1.375", "5.1", true), aConst("1101"))
 	case "Atman", "Kumawakamaru":
-		goal := aDiv(logBase(), bigfloat.Log(aConst("2")))
+		goal := aLog2(base)
 		if alpha.Sign() > 0 {
 			if name == "Atman" {
 				goal = aSub(correction("2.832", aString(aDiv(aConst("4"), aConst("3"))), "0.013", "1.416", "6.613", true), aMul(bigfloat.Log(alpha), aConst("1.416")))
@@ -299,62 +343,90 @@ func planAncientsBuild(ctx context.Context, save ancientSave, reserve string, sk
 	if err := ctx.Err(); err != nil {
 		return Plan{}, err
 	}
-	wallet, err := aInput(string(save.HeroSouls), "Hero Souls", false)
+	wallet, err := exactPrestigeNumber(save.HeroSouls, "Hero Souls")
 	if err != nil {
 		return Plan{}, err
 	}
-	// AddSouls rounds the balance after subtraction. Allow its half-unit
-	// rounding, normalization and save-export error, using the initial wallet.
-	loss := aMax(aConst("1"), aMul(wallet, aConst("2e-13")))
-	if wallet.Cmp(aConst("10")) < 0 {
-		if _, accuracy := wallet.Int(nil); accuracy == big.Exact {
-			loss = aConst("0") // These integer balances and charges stay exact.
+	price := guardedPrice(wallet)
+	p, err := planAncientsBuildWithPrice(ctx, save, reserve, skillRate, beyond8k, mode, ratio, price)
+	if err != nil {
+		return p, err
+	}
+	if mode == ActiveBuild && wallet.Cmp(big.NewRat(256, 1)) <= 0 {
+		for _, a := range p.Owned {
+			if aConst(a.Level).Cmp(aConst("1e9")) >= 0 {
+				return addProfitableMorgulis(ctx, save, p, price)
+			}
+		}
+		multiplier := ancientDiscount(save)
+		// Bound the number of candidate batches even with a deep discount.
+		if aDiv(aNew().SetRat(wallet), multiplier).Cmp(aConst("512")) <= 0 {
+			return optimizeActive(ctx, p, beyond8k, multiplier, price)
 		}
 	}
-	price := func(formula string, old, target, multiplier *big.Float) (*big.Float, error) {
+	return addProfitableMorgulis(ctx, save, p, price)
+}
+
+type ancientPricing func(string, *big.Float, *big.Float, *big.Float) (*big.Float, error)
+
+// Called only after the allocation model has validated Outsider levels.
+func ancientDiscount(save ancientSave) *big.Float {
+	if outsider, ok := save.Outsiders.Outsiders["2"]; ok {
+		return bigfloat.Pow(aConst("0.95"), aConst(string(outsider.Level)))
+	}
+	return aConst("1")
+}
+
+func guardedPrice(wallet *big.Rat) ancientPricing {
+	// AddSouls rounds the balance after subtraction. Allow its half-unit
+	// rounding, normalization and save-export error, using the initial wallet.
+	loss := aMax(aConst("1"), aMul(aNew().SetRat(wallet), aConst("2e-13")))
+	if wallet.IsInt() && wallet.Cmp(big.NewRat(10, 1)) < 0 {
+		loss = aConst("0") // These integer balances and charges stay exact.
+	}
+	return func(formula string, old, target, multiplier *big.Float) (*big.Float, error) {
 		cost, err := ancientPrice(formula, old, target, multiplier)
 		if err != nil {
 			return nil, err
 		}
 		return aRound(aAdd(cost, loss), true), nil
 	}
-	p, err := planAncientsBuildWithPrice(ctx, save, reserve, skillRate, beyond8k, mode, ratio, price)
-	if err != nil {
-		return p, err
-	}
-	return addProfitableMorgulis(ctx, save, p, price)
 }
 
 // Retain the Active RoT allocation, then compare an affordable Morgulis batch
 // with leaving its souls in the wallet. Official client 6144 combines them as
 // 1 + 0.10*wallet + 0.11*Morgulis; gold, farm and skill effects stay unchanged.
-func addProfitableMorgulis(ctx context.Context, save ancientSave, p Plan, price func(string, *big.Float, *big.Float, *big.Float) (*big.Float, error)) (Plan, error) {
+func addProfitableMorgulis(ctx context.Context, save ancientSave, p Plan, price ancientPricing) (Plan, error) {
 	entry, owned := save.Ancients.Ancients["16"]
 	if !owned || aConst(string(entry.Level)).Sign() == 0 {
 		return p, nil
 	}
 	old := aConst(string(entry.Level))
 	rowIndex := -1
-	previousQuantity, previousCost := aConst("0"), aConst("0")
+	previousQuantity := aConst("0")
+	funds, _ := new(big.Rat).SetString(p.Remaining)
 	for i, row := range p.Rows {
 		if row.ID == 16 {
 			rowIndex = i
-			previousQuantity, previousCost = aConst(row.Quantity), aConst(row.Cost)
+			previousQuantity = aConst(row.Quantity)
+			previousCost, _ := new(big.Rat).SetString(row.Cost)
+			funds.Add(funds, previousCost)
 			break
 		}
 	}
-	wallet, reserved := aConst(p.Souls), aConst(p.Reserve)
-	otherCost := aSub(aConst(p.Spent), previousCost)
-	budget := aSub(aSub(wallet, reserved), otherCost)
+	reserved, _ := new(big.Rat).SetString(p.Reserve)
+	budget := spendableSouls(funds, reserved)
 	if budget.Sign() <= 0 {
 		return p, nil
 	}
-	chor := aConst("0")
-	if outsider, ok := save.Outsiders.Outsiders["2"]; ok {
-		chor = aConst(string(outsider.Level))
-	}
-	multiplier := bigfloat.Pow(aConst("0.95"), chor)
+	multiplier := ancientDiscount(save)
 	left, right := aConst("0"), aRound(aDiv(budget, multiplier), false)
+	// With fewer than ten souls and no discount, crossing level ten adds
+	// at least two guarded souls. No affordable batch across that jump
+	// can gain damage, but the last exactly priced level can still win.
+	if multiplier.Cmp(aConst("1")) == 0 && budget.Cmp(aConst("10")) < 0 && old.Cmp(aConst("10")) < 0 {
+		right = aMin(right, aSub(aConst("10"), old))
+	}
 	currentExact, _ := new(big.Rat).SetString(string(entry.Level))
 	if old.Cmp(aConst("1e9")) >= 0 {
 		minimum := new(big.Rat).Quo(currentExact, big.NewRat(1000, 1))
@@ -443,18 +515,16 @@ func addProfitableMorgulis(ctx context.Context, save ancientSave, p Plan, price 
 	} else {
 		p.Rows = append(p.Rows, row)
 	}
-	spent := aAdd(otherCost, cost)
-	p.Spent, p.Remaining = aString(spent), aString(aSub(wallet, spent))
-	return p, p.Validate()
+	return p.withTotals()
 }
 
 // Keep allocation separate from pricing so frozen legacy allocations and actual
 // client budgets can be checked with independent price policies.
-func planAncientsWithPrice(ctx context.Context, save ancientSave, reserve string, skillRate float64, beyond8k bool, price func(string, *big.Float, *big.Float, *big.Float) (*big.Float, error)) (Plan, error) {
+func planAncientsWithPrice(ctx context.Context, save ancientSave, reserve string, skillRate float64, beyond8k bool, price ancientPricing) (Plan, error) {
 	return planAncientsBuildWithPrice(ctx, save, reserve, skillRate, beyond8k, ActiveBuild, nil, price)
 }
 
-func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve string, skillRate float64, beyond8k bool, mode BuildMode, ratio *big.Float, price func(string, *big.Float, *big.Float, *big.Float) (*big.Float, error)) (Plan, error) {
+func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve string, skillRate float64, beyond8k bool, mode BuildMode, ratio *big.Float, price ancientPricing) (Plan, error) {
 	p := Plan{Rows: []Purchase{}, Owned: []Level{}}
 	if err := ctx.Err(); err != nil {
 		return p, err
@@ -469,7 +539,7 @@ func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve s
 	if !(skillRate >= 0 && skillRate <= 1) {
 		return p, errors.New("-ancient-skill-rate must be between 0 and 1")
 	}
-	souls, err := aInput(string(save.HeroSouls), "Hero Souls", false)
+	souls, err := exactPrestigeNumber(save.HeroSouls, "Hero Souls")
 	if err != nil {
 		return p, err
 	}
@@ -496,26 +566,20 @@ func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve s
 	p.Ascensions = int(count)
 	reserve = strings.TrimSpace(reserve)
 	percent := strings.HasSuffix(reserve, "%")
-	reserved, err := aInput(strings.TrimSpace(strings.TrimSuffix(reserve, "%")), "soul reserve", false)
+	reserved, err := exactPrestigeNumber(json.Number(strings.TrimSpace(strings.TrimSuffix(reserve, "%"))), "soul reserve")
 	if err != nil {
 		return p, err
 	}
 	if percent {
-		if reserved.Cmp(aConst("100")) > 0 {
+		if reserved.Cmp(big.NewRat(100, 1)) > 0 {
 			return p, errors.New("reserve percentage must be from 0 to 100")
 		}
-		if mode == HybridBuild && reserved.Cmp(aConst("100")) == 0 {
-			// Multiplying and dividing an enormous balance can round a full
-			// reserve above the wallet. A 100% reserve is the wallet itself.
-			reserved = aNew().Set(souls)
-		} else {
-			reserved = aDiv(aMul(reserved, souls), aConst("100"))
-		}
+		reserved.Mul(reserved, souls).Quo(reserved, big.NewRat(100, 1))
 	}
 	if reserved.Cmp(souls) > 0 {
 		return p, errors.New("reserve exceeds available Hero Souls")
 	}
-	available := aSub(souls, reserved)
+	available := spendableSouls(souls, reserved)
 	byID := map[int]ancientDefinition{}
 	for _, def := range definitions.Ancients {
 		byID[def.ID] = def
@@ -692,11 +756,10 @@ func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve s
 	if spent.Sign() < 0 || spent.Cmp(available) > 0 {
 		return p, errors.New("calculated spend exceeds available Hero Souls")
 	}
-	p.Souls, p.Reserve = aString(souls), aString(reserved)
+	p.Souls, p.Reserve = planDecimal(souls), planDecimal(reserved)
 	if investedKnown {
 		p.Invested = aString(invested)
 	}
-	spent = aConst("0")
 	for _, def := range definitions.Ancients {
 		old := levels[def.ID]
 		if old == nil || old.Sign() == 0 {
@@ -727,8 +790,6 @@ func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve s
 		}
 
 		p.Rows = append(p.Rows, Purchase{def.ID, def.Name, aString(old), aString(target), text, aString(cost)})
-		spent = aAdd(spent, cost)
 	}
-	p.Spent, p.Remaining = aString(spent), aString(aSub(souls, spent))
-	return p, p.Validate()
+	return p.withTotals()
 }

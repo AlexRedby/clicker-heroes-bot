@@ -24,7 +24,7 @@ func TestAncientResidualMorgulis(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			save := smallAllocationSave(4, 0, tc.owned)
 			save.HeroSouls = json.Number(tc.wallet)
-			p, err := planAncients(context.Background(), save, tc.reserve, 0, false)
+			p, err := guardedModel(save, tc.reserve, false, ActiveBuild, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -46,25 +46,60 @@ func Value(s string) (*big.Float, error) {
 	return n, nil
 }
 
+// Prices and the virtual bank are integral. Subtract the decimal floor
+// exactly before converting whole spendable souls to search precision.
+func spendableSouls(wallet, reserve *big.Rat) *big.Float {
+	available := new(big.Rat).Sub(wallet, reserve)
+	return aNew().SetMode(big.ToNegativeInf).SetInt(new(big.Int).Quo(available.Num(), available.Denom()))
+}
+
+// Keep compact scientific notation whenever it preserves the exact ledger.
+func planDecimal(amount *big.Rat) string {
+	short := aString(aNew().SetRat(amount))
+	if parsed, ok := new(big.Rat).SetString(short); ok && parsed.Cmp(amount) == 0 {
+		return short
+	}
+	places, _ := amount.FloatPrec()
+	return amount.FloatString(places)
+}
+
+// Sum the prices actually published for the retained rows, including a
+// possible replacement Morgulis batch. The purchase worker uses these strings.
+func (p Plan) withTotals() (Plan, error) {
+	wallet, _ := new(big.Rat).SetString(p.Souls)
+	spent := new(big.Rat)
+	for _, row := range p.Rows {
+		cost, ok := new(big.Rat).SetString(row.Cost)
+		if !ok {
+			return Plan{}, errors.New("invalid Ancient purchase cost")
+		}
+		spent.Add(spent, cost)
+	}
+	if spent.Cmp(wallet) > 0 {
+		return Plan{}, errors.New("calculated spend exceeds wallet")
+	}
+	p.Spent, p.Remaining = planDecimal(spent), planDecimal(new(big.Rat).Sub(wallet, spent))
+	return p, p.Validate()
+}
+
 // Validate checks plan identities, amounts and reserve limits.
 func (p Plan) Validate() error {
 	if p.Ascensions < 0 || len(p.Owned) == 0 || len(p.Owned) > 100 || len(p.Rows) > len(p.Owned) {
 		return errors.New("invalid Ancient plan roster")
 	}
-	totals := make([]*big.Float, 4)
+	totals := make([]*big.Rat, 4)
 	for i, s := range []string{p.Souls, p.Reserve, p.Spent, p.Remaining} {
-		v, err := Value(s)
-		if err != nil {
+		if _, err := Value(s); err != nil {
 			return err
 		}
-		totals[i] = v
+		totals[i], _ = new(big.Rat).SetString(s)
 	}
 	if p.Invested != "" {
 		if _, err := Value(p.Invested); err != nil {
 			return err
 		}
 	}
-	if totals[2].Cmp(totals[0]) > 0 || totals[3].Cmp(totals[1]) < 0 {
+	if new(big.Rat).Add(totals[2], totals[3]).Cmp(totals[0]) != 0 || totals[3].Cmp(totals[1]) < 0 {
 		return errors.New("Ancient plan exceeds soul budget or reserve")
 	}
 	owned := map[int]Level{}
@@ -82,6 +117,7 @@ func (p Plan) Validate() error {
 		owned[a.ID] = a
 	}
 	seen := map[int]bool{}
+	sum := new(big.Rat)
 	for _, a := range p.Rows {
 		old, ok := owned[a.ID]
 		if !ok || old.Name != a.Name || old.Level != a.Current || seen[a.ID] {
@@ -100,13 +136,17 @@ func (p Plan) Validate() error {
 		if err != nil {
 			return err
 		}
-		cost, err := Value(a.Cost)
-		if err != nil {
+		if _, err := Value(a.Cost); err != nil {
 			return err
 		}
-		if quantity.Sign() <= 0 || cost.Sign() < 0 || target.Cmp(current) <= 0 {
+		cost, _ := new(big.Rat).SetString(a.Cost)
+		sum.Add(sum, cost)
+		if quantity.Sign() <= 0 || target.Cmp(current) <= 0 {
 			return errors.New("Ancient purchase must increase an owned level")
 		}
+	}
+	if sum.Cmp(totals[2]) != 0 {
+		return errors.New("Ancient purchase costs do not match spent souls")
 	}
 	return nil
 }

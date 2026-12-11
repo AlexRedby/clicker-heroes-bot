@@ -198,7 +198,7 @@ func TestAncientGuardedPolynomialAllocation(t *testing.T) {
 		wallet, _ := strconv.Atoi(tc.wallet)
 		save := smallAllocationSave(wallet, 0, true)
 		save.Ancients.Ancients["29"] = ancientSaveEntry{Level: "1"}
-		p, err := planAncients(context.Background(), save, tc.reserve, 0, false)
+		p, err := guardedModel(save, tc.reserve, false, ActiveBuild, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +467,7 @@ func TestAncientLegacyExactBudgetAndAllocationInvariants(t *testing.T) {
 					if !morgulis && wantBase > 1 && new(big.Rat).Sub(remaining, reserved).Cmp(new(big.Rat).SetInt64(int64(wantBase*wantBase))) < 0 {
 						t.Fatal("synthetic soul bank was spent", p)
 					}
-					guarded, err := planAncients(context.Background(), smallAllocationSave(wallet, chor, morgulis), reserve, 0, false)
+					guarded, err := guardedModel(smallAllocationSave(wallet, chor, morgulis), reserve, false, ActiveBuild, nil)
 					if err != nil {
 						t.Fatal(wallet, reserve, chor, morgulis, err)
 					}

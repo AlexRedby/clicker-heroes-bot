@@ -57,3 +57,19 @@ func TestInputQuantityTruncatesFractionBeforeFormatting(t *testing.T) {
 		t.Fatalf("InputQuantity fractional value = %q, %v; want 123456", got, err)
 	}
 }
+
+func TestPlanRejectsInconsistentBudget(t *testing.T) {
+	for _, tc := range []struct{ reserve, cost, remaining string }{
+		{"1", "5", "2"}, // Reported balance exceeds the actual remainder.
+		{"1", "6", "1"}, // Row charges more than the reported spend.
+		{"1.000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "5", "1"},
+	} {
+		p := Plan{Souls: "6", Spent: "5", Reserve: tc.reserve, Remaining: tc.remaining,
+			Owned: []Level{{16, "Morgulis", "1"}},
+			Rows:  []Purchase{{16, "Morgulis", "1", "6", "5", tc.cost}},
+		}
+		if err := p.Validate(); err == nil {
+			t.Fatalf("accepted inconsistent budget: %+v", p)
+		}
+	}
+}

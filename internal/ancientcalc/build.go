@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"strconv"
-
-	"github.com/ALTree/bigfloat"
 )
 
 // BuildMode selects the allocation model, independently of native automation.
@@ -124,7 +122,8 @@ func CalculateBuild(ctx context.Context, exported []byte, options BuildOptions) 
 // commit documented in calculator.go. Xyliqil affects idle benefit in the game,
 // not the reference's target-level ratios; it is exported for the TL forecast.
 func hybridAncientGoal(name string, base, old, alpha, rate, ratio *big.Float, beyond8k bool) *big.Float {
-	active := aMul(base, ratio)
+	// Retain the decimal input's full round-trip precision, beyond display text.
+	active := aDecimalMul(base, ratio.Text('g', -1))
 	shared := aMax(base, active)
 	switch name {
 	case "Siyalatas":
@@ -132,7 +131,7 @@ func hybridAncientGoal(name string, base, old, alpha, rate, ratio *big.Float, be
 	case "Libertas":
 		return ancientGoal("Mammon", base, old, alpha, rate, beyond8k)
 	case "Nogardnit":
-		return bigfloat.Pow(ancientGoal("Mammon", shared, old, alpha, rate, beyond8k), aConst("0.8"))
+		return aPowFifths(ancientGoal("Mammon", shared, old, alpha, rate, beyond8k), 4)
 	case "Fragsworth", "Bhaal", "Juggernaut":
 		return ancientGoal(name, active, old, alpha, rate, beyond8k)
 	default:
