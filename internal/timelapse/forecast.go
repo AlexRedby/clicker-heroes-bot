@@ -92,8 +92,7 @@ func Calculate(ctx context.Context, in Input) (Forecast, error) {
 	ac := float64(in.AutoClickers)
 	cps := math.Min(math.Max(1+math.Log10(ac), 1+(ac-1)*math.Log10(1.5)), math.Log10(1.7976931348623157)+308)
 	xyl := math.Log10(1.5) * float64(in.Xyliqil)
-	previous := (in.LogHeroSouls - 5) / math.Log10(1.25) * 5
-	m := model{input: in, hs: in.LogHeroSouls + math.Log10(1/0.95)*float64(in.Chorgorloth) - 2, cps: cps, xyl: xyl, gilds: math.Max(1, math.Floor(previous/10)-9)}
+	m := model{input: in, hs: in.LogHeroSouls + math.Log10(1/0.95)*float64(in.Chorgorloth) - 2, cps: cps, xyl: xyl, gilds: estimatedGilds(in.LogHeroSouls)}
 	m.active = in.LogHeroSouls*0.5+cps-0.3701813447471219227682305382593-math.Log10(1.5)*3.3895*float64(in.Xyliqil)-math.Log10(1.5)*ac > 0
 	initial := in.StartZone
 	if initial == 0 {
@@ -165,6 +164,11 @@ func Calculate(ctx context.Context, in Input) (Forecast, error) {
 	}
 	out.Rows = append(out.Rows, Row{Hero: displayHero(hero), Level: level, StartZone: start, Zone: max(start, m.highest), WaitSeconds: int(math.Ceil(float64(max(0, cap-start)) / 8050 * 3600))})
 	return out, nil
+}
+
+func estimatedGilds(logHeroSouls float64) float64 {
+	previous := (logHeroSouls - 5) / math.Log10(1.25) * 5
+	return math.Max(1, math.Floor(previous/10)-9)
 }
 
 func displayHero(hero string) string {

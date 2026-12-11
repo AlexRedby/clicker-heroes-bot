@@ -1,0 +1,275 @@
+package timelapse
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"math/big"
+	"strconv"
+	"strings"
+	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
+)
+
+// StrategyEvidence{} is the offline default. Only supply ActiveZonesPerHour
+// from an observed Active return. The caller must bind the reservation to
+// this export and the current shared frame via idlePreparationReady.
+type StrategyEvidence struct {
+	Policy      Policy
+	Now         time.Time
+	SaveHash    string
+	Preparation Preparation
+}
+
+// Strategy compares the first step of an ideal forecast with one export.
+// Blocked lists preparation gaps. It never grants any purchase permission.
+type Strategy struct {
+	PreviewOnly          bool                             `json:"previewOnly"`
+	State                ancientcalc.TimelapseState       `json:"state"`
+	Hybrid               ancientcalc.BuildPlan            `json:"hybrid"`
+	HybridError          string                           `json:"hybridError,omitempty"`
+	BelowReference       []ancientcalc.AncientRequirement `json:"belowReference,omitempty"`
+	Forecast             Forecast                         `json:"forecast"`
+	Gilds                *ancientcalc.GildPlan            `json:"gilds,omitempty"`
+	GildError            string                           `json:"gildError,omitempty"`
+	ObservedFreeClickers int                              `json:"observedFreeClickers,omitempty"`
+	Estimate             *BenefitEstimate                 `json:"estimate,omitempty"`
+	Blocked              []string                         `json:"blocked"`
+}
+
+// BenefitEstimate uses ideal zones and reference prices. Only the Active
+// speed is measured. Missing time fields mean no usable measurement.
+type BenefitEstimate struct {
+	Zones              int     `json:"zones"`
+	AssumedGilds       int64   `json:"assumedGilds"`
+	ZonesPerRuby       float64 `json:"zonesPerRuby"`
+	ActiveZonesPerHour float64 `json:"activeZonesPerHour,omitempty"`
+	SecondsSaved       float64 `json:"secondsSaved,omitempty"`
+	SecondsPerRuby     float64 `json:"secondsPerRuby,omitempty"`
+}
+
+func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, evidence StrategyEvidence) (Strategy, error) {
+	p := Strategy{PreviewOnly: true, Blocked: []string{
+		"native Shop offers, confirmation, cancellation and outcome are not verified",
+		"paid automation requires an explicit finite persisted ruby allowance",
+	}}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if options.Mode != "" && options.Mode != ancientcalc.HybridBuild {
+		return p, fmt.Errorf("Timelapse preparation requires Hybrid mode")
+	}
+	options.Mode = ancientcalc.HybridBuild
+	if options.Reserve == "" {
+		options.Reserve = "0"
+	}
+	var err error
+	p.State, err = ancientcalc.ReadTimelapseState(ctx, exported)
+	if err != nil {
+		return p, err
+	}
+	if p.State.Zone > 2147000000 {
+		return p, fmt.Errorf("unsupported Timelapse starting zone")
+	}
+	in := Input{StartZone: int(p.State.Zone), LogHeroSouls: p.State.LogAscensionStartSouls, AutoClickers: int(p.State.AutoClickers), MinZones: evidence.Policy.MinZones}
+	for id, dest := range map[string]*int{"1": &in.Xyliqil, "2": &in.Chorgorloth} {
+		if raw, ok := p.State.Outsiders[id]; ok {
+			n, err := ancientcalc.Value(raw)
+			if err != nil {
+				return p, err
+			}
+			level, accuracy := n.Int64()
+			if accuracy != big.Exact || level < 0 || level > 2147000000 {
+				return p, fmt.Errorf("unsupported Timelapse Outsider level")
+			}
+			*dest = int(level)
+		}
+	}
+	p.Forecast, err = Calculate(ctx, in)
+	if err != nil {
+		return p, err
+	}
+	p.Hybrid, err = ancientcalc.CalculateBuild(ctx, exported, options)
+	if err != nil {
+		if len(p.Hybrid.SummoningRequired) == 0 || err.Error() != "Siyalatas must be owned" {
+			return p, err
+		}
+		p.HybridError = err.Error()
+	}
+	p.checkHybrid(in.Chorgorloth)
+	p.checkClickers(evidence)
+	if len(p.Forecast.Rows) == 0 || p.Forecast.Rows[0].Hours == 0 {
+		p.Blocked = append(p.Blocked, "ordinary progression first, refresh the export before planning a purchase")
+		return p, ctx.Err()
+	}
+	row := p.Forecast.Rows[0]
+	p.estimate(row, evidence.Policy)
+	if p.State.Build != "1.0e12-6144" {
+		p.GildError = "unsupported hero catalog for this build"
+	} else if err := p.checkHero(ctx, exported, options.Reserve, row); err != nil {
+		p.GildError = err.Error()
+	}
+	if p.GildError != "" {
+		p.Blocked = append(p.Blocked, "hero and gild preparation unavailable: "+p.GildError)
+	}
+	return p, ctx.Err()
+}
+
+func (p *Strategy) checkHero(ctx context.Context, exported []byte, reserve string, row Row) error {
+	target, err := preparationTarget(row, p.Hybrid.SaveHash)
+	if err != nil {
+		return err
+	}
+	plan, err := ancientcalc.CalculateTimelapseGilds(ctx, exported, reserve, target)
+	if err != nil {
+		return err
+	}
+	p.Gilds = &plan
+	p.Blocked = append(p.Blocked, plan.PreparationBlockers()...)
+	if plan.TotalGilds < p.Estimate.AssumedGilds {
+		p.Blocked = append(p.Blocked, "saved gild count is below the forecast assumption")
+	}
+	return nil
+}
+
+// Match only exact reference keys. Catalog names include titles, spaces
+// and spelling differences, so fuzzy name matching can pick the wrong hero.
+func preparationTarget(row Row, hash string) (ancientcalc.TimelapseGildForecast, error) {
+	t := ancientcalc.TimelapseGildForecast{SaveHash: hash, Level: int64(row.Level)}
+	name := strings.TrimRight(row.Hero, "0123456789")
+	t.HeroID = map[string]int{
+		"BettyClicker": 6, "Samurai": 7, "KingMidas": 16,
+		"Atlas": 28, "Terra": 29, "Phthalo": 30, "Orntchya": 31, "Lilin": 32,
+		"Cadmia": 33, "Alabaster": 34, "Astrea": 35, "Chiron": 36, "Moloch": 37,
+		"BomberMax": 38, "Gog": 39, "Wepwawet": 40, "Tsuchi": 41, "Skogur": 42,
+		"Moeru": 43, "Zilar": 44, "Madzi": 45, "Xavira": 46, "Cadu": 47, "Ceus": 48,
+		"Maw": 49, "Yachiyl": 50, "Rose": 51, "Sophia": 52, "Blanche": 53, "Dorothy": 54,
+	}[name]
+	if _, ok := tables.Costs[row.Hero]; !ok || t.HeroID == 0 {
+		return t, fmt.Errorf("unknown Timelapse hero stage")
+	}
+	switch name {
+	case "BettyClicker":
+		t.StageUpgrade = 178 // Wepwawet
+	case "KingMidas":
+		t.StageUpgrade = 179
+	case "Xavira", "Ceus", "Cadu", "Maw", "Yachiyl", "Rose", "Sophia", "Blanche", "Dorothy":
+		// Ceus stages require Cadu upgrades and vice versa.
+		first := map[string]int{"Xavira": 216, "Ceus": 221, "Cadu": 225, "Maw": 229, "Yachiyl": 235, "Rose": 242, "Sophia": 247, "Blanche": 252, "Dorothy": 257}
+		stage, err := strconv.Atoi(row.Hero[len(name):])
+		if err != nil {
+			return t, fmt.Errorf("invalid Timelapse hero stage")
+		}
+		if stage > 0 {
+			t.StageUpgrade = first[name] + stage - 1
+		}
+	}
+	return t, nil
+}
+
+func (p *Strategy) estimate(row Row, policy Policy) {
+	zones := row.Zone - row.StartZone
+	b := &BenefitEstimate{
+		Zones: zones, ZonesPerRuby: float64(zones) / float64(row.Rubies),
+		AssumedGilds: int64(estimatedGilds(p.State.LogAscensionStartSouls)),
+	}
+	p.Estimate = b
+	if p.State.Rubies < uint64(row.Rubies) {
+		p.Blocked = append(p.Blocked, "insufficient saved rubies for the first offer")
+	}
+	if !validFloat(policy.MinZonesPerRuby) || policy.MinZonesPerRuby < 0 || policy.MinSavedTime < 0 {
+		p.Blocked = append(p.Blocked, "invalid benefit limits")
+	} else if b.ZonesPerRuby < policy.MinZonesPerRuby {
+		p.Blocked = append(p.Blocked, "poor zones per ruby")
+	}
+	speed := policy.ActiveZonesPerHour
+	if !validFloat(speed) || speed <= 0 {
+		p.Blocked = append(p.Blocked, "measured Active return speed required")
+		return
+	}
+	seconds := float64(zones) / speed * 3600
+	if seconds > (24*365*time.Hour).Seconds() || seconds < time.Nanosecond.Seconds() {
+		p.Blocked = append(p.Blocked, "unsupported active-time estimate")
+		return
+	}
+	b.ActiveZonesPerHour, b.SecondsSaved, b.SecondsPerRuby = speed, seconds, seconds/float64(row.Rubies)
+	if time.Duration(seconds*float64(time.Second)) < policy.MinSavedTime {
+		p.Blocked = append(p.Blocked, "insufficient active time saved")
+	}
+}
+
+func (p *Strategy) checkClickers(e StrategyEvidence) {
+	f := e.Preparation
+	s := p.State
+	age := e.Policy.MaxEvidenceAge
+	if age <= 0 {
+		age = 30 * time.Second
+	}
+	switch {
+	case s.AutoClickers == 0:
+		p.Blocked = append(p.Blocked, "no Auto Clicker owned for Nogardnit")
+	case e.Policy.ProtectedBuild != "" && s.Build != e.Policy.ProtectedBuild:
+		p.Blocked = append(p.Blocked, "Auto Clicker evidence is from an unsupported build")
+	case e.SaveHash != p.Hybrid.SaveHash || f.ProfileID != s.ProfileID || f.AscensionID != s.AscensionID || f.Build != s.Build ||
+		int64(f.Zone) != s.Zone || f.Rubies != s.Rubies || f.Generation == 0 || f.Scene == "" || f.ExportedAt.IsZero() ||
+		f.ObservedAt.Before(f.ExportedAt) || f.ObservedAt.After(e.Now) || e.Now.Sub(f.ExportedAt) > age || e.Now.Sub(f.ObservedAt) > 5*time.Second:
+		p.Blocked = append(p.Blocked, "fresh same-export shared-frame Auto Clicker evidence required")
+	case !f.ClickerReservationActive || f.ClickerPlacementUncertain || f.FreeClickers < 1 || int64(f.FreeClickers) > s.AutoClickers:
+		p.Blocked = append(p.Blocked, "positively recognized reserved free Auto Clicker required")
+	default:
+		p.ObservedFreeClickers = f.FreeClickers
+		if !f.IdleMechanicsVerified {
+			p.Blocked = append(p.Blocked, "native Nogardnit behavior unverified")
+		}
+	}
+}
+
+// ReferenceRevision, js/checkAncients.js. This is a rough lower bound,
+// independent of the affordable purchase plan and its configured reserve.
+func (p *Strategy) checkHybrid(chor int) {
+	for _, a := range p.Hybrid.SummoningRequired {
+		p.Blocked = append(p.Blocked, "summon "+a.Name+" before Hybrid preparation")
+	}
+	if len(p.Hybrid.Plan.Rows) > 0 {
+		p.Blocked = append(p.Blocked, "Hybrid Ancient purchases remain unapplied")
+	}
+	// The Hybrid calculator caps Dogcog at 3743. A lower saved base
+	// level cannot establish maximum discount without equipped relic data.
+	if dogcog, err := ancientcalc.Value(p.State.Ancients["11"]); err != nil || dogcog.Cmp(big.NewFloat(3743)) < 0 {
+		p.Blocked = append(p.Blocked, "saved Dogcog level does not establish the assumed maximum discount")
+	}
+	capital := logSavedValue(p.State.TotalHeroSoulsFromAscensions)
+	if !validFloat(capital) {
+		p.Blocked = append(p.Blocked, "totalHeroSoulsFromAscensions unavailable for the Hybrid reference check")
+		return
+	}
+	base := capital + math.Log10(1/0.95)*float64(chor) - 5
+	for _, a := range []struct {
+		id    int
+		name  string
+		power float64
+	}{
+		{4, "Libertas", 2}, {5, "Siyalatas", 2}, {8, "Mammon", 2}, {9, "Mimzee", 2}, {10, "Pluto", 2},
+		{15, "Bhaal", 2}, {16, "Morgulis", 1}, {19, "Fragsworth", 2}, {28, "Argaiv", 2}, {29, "Juggernaut", 2.5}, {32, "Nogardnit", 2.5},
+	} {
+		// Allow rounding at the logarithmic boundary for very large exponents.
+		if logSavedValue(p.State.Ancients[strconv.Itoa(a.id)]) < base/a.power-1e-10 {
+			p.BelowReference = append(p.BelowReference, ancientcalc.AncientRequirement{ID: a.id, Name: a.name})
+		}
+	}
+	if len(p.BelowReference) > 0 {
+		p.Blocked = append(p.Blocked, "saved Ancient levels fall below the Hybrid reference heuristic")
+	}
+}
+
+func logSavedValue(raw string) float64 {
+	n, err := ancientcalc.Value(raw)
+	if err != nil || n.Sign() == 0 {
+		return math.Inf(-1)
+	}
+	m := new(big.Float)
+	exp := n.MantExp(m)
+	f, _ := m.Float64()
+	return math.Log10(f) + float64(exp)*math.Log10(2)
+}

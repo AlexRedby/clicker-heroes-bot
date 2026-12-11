@@ -33,33 +33,52 @@ type GildHero struct {
 // HeroID/Level describe preparation BEFORE the Timelapse, not its end state.
 // WithTransferZones must include the soul debit and changed gild distribution;
 // WithoutTransferZones is the same forecast without that paid preparation.
+// Leave both at zero for a requirements-only preview with unknown benefit.
 type TimelapseGildForecast struct {
-	SaveHash             string `json:"saveHash"`
-	HeroID               int    `json:"heroID"`
-	Level                int64  `json:"level"`
-	WithoutTransferZones int64  `json:"withoutTransferZones"`
-	WithTransferZones    int64  `json:"withTransferZones"`
+	SaveHash string `json:"saveHash"`
+	HeroID   int    `json:"heroID"`
+	Level    int64  `json:"level"`
+	// StageUpgrade identifies a required catalog upgrade, possibly on a different hero.
+	StageUpgrade         int   `json:"stageUpgrade,omitempty"`
+	WithoutTransferZones int64 `json:"withoutTransferZones"`
+	WithTransferZones    int64 `json:"withTransferZones"`
 }
 
 type GildPlan struct {
-	PreviewOnly           bool       `json:"previewOnly"`
-	Eligible              bool       `json:"eligible"`
-	SaveHash              string     `json:"saveHash"`
-	Ascensions            int64      `json:"ascensions"`
-	Transcensions         int64      `json:"transcensions"`
-	TranscensionTimestamp int64      `json:"transcensionTimestamp"`
-	Target                GildHero   `json:"target"`
-	Heroes                []GildHero `json:"heroes"`
-	TotalGilds            int64      `json:"totalGilds"`
-	MoveGilds             int64      `json:"moveGilds"`
-	UnitCost              int        `json:"unitCost"`
-	Cost                  string     `json:"cost"`
-	Allowance             string     `json:"allowance"`
-	Souls                 string     `json:"souls"`
-	Reserve               string     `json:"reserve"`
-	Remaining             string     `json:"remaining"`
-	MissingUpgrades       []int      `json:"missingUpgrades"`
-	Reasons               []string   `json:"reasons"`
+	PreviewOnly           bool            `json:"previewOnly"`
+	Eligible              bool            `json:"eligible"`
+	SaveHash              string          `json:"saveHash"`
+	Ascensions            int64           `json:"ascensions"`
+	Transcensions         int64           `json:"transcensions"`
+	TranscensionTimestamp int64           `json:"transcensionTimestamp"`
+	Target                GildHero        `json:"target"`
+	Heroes                []GildHero      `json:"heroes"`
+	TotalGilds            int64           `json:"totalGilds"`
+	MoveGilds             int64           `json:"moveGilds"`
+	UnitCost              int             `json:"unitCost"`
+	Cost                  string          `json:"cost"`
+	Allowance             string          `json:"allowance"`
+	Souls                 string          `json:"souls"`
+	Reserve               string          `json:"reserve"`
+	Remaining             string          `json:"remaining"`
+	RequiredLevel         int64           `json:"requiredLevel,omitempty"`
+	UpgradeNeeds          []HeroSetupHero `json:"upgradeNeeds,omitempty"`
+	MissingUpgrades       []int           `json:"missingUpgrades"`
+	Reasons               []string        `json:"reasons"`
+}
+
+const gildsAlreadyOnTarget = "all gilds are already on the target"
+
+// PreparationBlockers omits the no-op reason that prevents a transfer
+// precisely when the desired gild distribution is already in place.
+func (p GildPlan) PreparationBlockers() []string {
+	var blockers []string
+	for _, reason := range p.Reasons {
+		if reason != gildsAlreadyOnTarget {
+			blockers = append(blockers, reason)
+		}
+	}
+	return blockers
 }
 
 type gildSaveHero struct {
@@ -133,7 +152,7 @@ func gildDecimalString(n *big.Rat, places int) string {
 // Eligible means this snapshot fits the policy; live application still needs
 // fresh state, modal ownership and native verification in the shared pipeline.
 func CalculateGilds(ctx context.Context, exported []byte, reserve string) (GildPlan, error) {
-	return calculateGilds(ctx, exported, reserve, 0)
+	return calculateGilds(ctx, exported, reserve, TimelapseGildForecast{})
 }
 
 // CalculateTimelapseGilds checks a forecast-selected hero using current save
@@ -150,21 +169,26 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 	if forecast.HeroID < 1 || forecast.HeroID > 54 || forecast.Level < 1 || forecast.Level > maxGildInteger || forecast.WithoutTransferZones < 0 || forecast.WithoutTransferZones > maxGildInteger || forecast.WithTransferZones < 0 || forecast.WithTransferZones > maxGildInteger {
 		return invalid, errors.New("invalid Timelapse gild forecast")
 	}
-	p, err := calculateGilds(ctx, exported, reserve, forecast.HeroID)
+	p, err := calculateGilds(ctx, exported, reserve, forecast)
 	if err != nil {
 		return p, err
 	}
-	if p.Target.Level < forecast.Level {
+	if p.Target.Level < p.RequiredLevel {
 		p.Reasons = append(p.Reasons, "forecast hero has not reached the required preparation level")
 	}
-	if forecast.WithTransferZones <= forecast.WithoutTransferZones {
+	if forecast.WithTransferZones == 0 && forecast.WithoutTransferZones == 0 {
+		if p.MoveGilds > 0 {
+			p.Reasons = append(p.Reasons, "zone gain after the gild transfer and soul debit is unknown")
+		}
+	} else if forecast.WithTransferZones <= forecast.WithoutTransferZones {
 		p.Reasons = append(p.Reasons, "forecast shows no zone gain from transferring gilds")
 	}
 	p.Eligible = len(p.Reasons) == 0
 	return p, nil
 }
 
-func calculateGilds(ctx context.Context, exported []byte, reserve string, targetID int) (GildPlan, error) {
+func calculateGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast) (GildPlan, error) {
+	targetID := forecast.HeroID
 	p := GildPlan{PreviewOnly: true, UnitCost: 80, Heroes: []GildHero{}, MissingUpgrades: []int{}, Reasons: []string{}}
 	if ctx == nil {
 		ctx = context.Background()
@@ -198,14 +222,7 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, target
 			return p, err
 		}
 	}
-	var definitions []struct {
-		ID       int
-		Name     string
-		Upgrades []struct {
-			ID    int
-			Level int64
-		}
-	}
+	var definitions []gildDefinition
 	if err := json.Unmarshal(gildHeroData, &definitions); err != nil {
 		return p, err
 	}
@@ -264,20 +281,14 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, target
 		if p.Target.Level < 1000 {
 			p.Reasons = append(p.Reasons, label+" has not reached level 1000")
 		}
-		for _, upgrade := range definitions[p.Target.ID-1].Upgrades {
-			bought := save.Upgrades[strconv.Itoa(upgrade.ID)]
-			if upgrade.Level <= p.Target.Level && (bought == nil || !*bought) {
-				p.MissingUpgrades = append(p.MissingUpgrades, upgrade.ID)
-			}
-		}
-		if len(p.MissingUpgrades) > 0 {
-			p.Reasons = append(p.Reasons, "available target upgrades are not purchased")
+		if err := p.checkUpgrades(definitions, save.Upgrades, forecast); err != nil {
+			return p, err
 		}
 	}
 	if p.TotalGilds == 0 {
 		p.Reasons = append(p.Reasons, "no gilds")
 	} else if p.Target.ID != 0 && p.MoveGilds == 0 {
-		p.Reasons = append(p.Reasons, "all gilds are already on the target")
+		p.Reasons = append(p.Reasons, gildsAlreadyOnTarget)
 	}
 	reserve = strings.TrimSpace(reserve)
 	percent := strings.HasSuffix(reserve, "%")
@@ -301,10 +312,90 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, target
 	p.Allowance = new(big.Int).Mul(big.NewInt(p.TotalGilds), big.NewInt(80)).String()
 	p.Souls = string(save.HeroSouls)
 	p.Reserve, p.Remaining = gildDecimalString(protected, places), gildDecimalString(remaining, places)
-	if remaining.Cmp(protected) < 0 {
+	if remaining.Cmp(protected) < 0 && (targetID == 0 || p.MoveGilds > 0) {
 		p.Reasons = append(p.Reasons, "transfer would exceed the wallet or protected reserve")
 	}
 	p.SaveHash = fmt.Sprintf("%x", sha256.Sum256(exported))
 	p.Eligible = len(p.Reasons) == 0
 	return p, ctx.Err()
+}
+
+type gildDefinition struct {
+	ID       int
+	Name     string
+	Upgrades []setupUpgrade
+}
+
+// A stage can depend on another hero. Inspect the catalog thresholds even
+// when the reference rounded the stage's first level down by one.
+func (p *GildPlan) checkUpgrades(defs []gildDefinition, bought map[string]*bool, forecast TimelapseGildForecast) error {
+	p.RequiredLevel = forecast.Level
+	target := defs[p.Target.ID-1]
+	if forecast.HeroID == 0 {
+		for _, up := range target.Upgrades {
+			if b := bought[strconv.Itoa(up.ID)]; up.Level <= p.Target.Level && (b == nil || !*b) {
+				p.MissingUpgrades = append(p.MissingUpgrades, up.ID)
+			}
+		}
+		if len(p.MissingUpgrades) > 0 {
+			p.Reasons = append(p.Reasons, "available target upgrades are not purchased")
+		}
+		return nil
+	}
+
+	owners := make(map[int]int)
+	upgrades := make(map[int]setupUpgrade)
+	for _, def := range defs {
+		for _, up := range def.Upgrades {
+			owners[up.ID], upgrades[up.ID] = def.ID, up
+		}
+	}
+	levels := make(map[int]int64)
+	seen := make(map[int]bool)
+	var require func(int) error
+	require = func(id int) error {
+		if seen[id] {
+			return nil
+		}
+		seen[id] = true
+		up, ok := upgrades[id]
+		if !ok || up.Kind == "reset" || id == 132 {
+			return errors.New("invalid Timelapse upgrade requirement")
+		}
+		if id == forecast.StageUpgrade && owners[id] == p.Target.ID {
+			p.RequiredLevel = max(p.RequiredLevel, up.Level)
+		}
+		if b := bought[strconv.Itoa(id)]; b != nil && *b {
+			return nil
+		}
+		for _, prereq := range up.Prerequisites {
+			if err := require(prereq); err != nil {
+				return err
+			}
+		}
+		p.MissingUpgrades = append(p.MissingUpgrades, id)
+		levels[owners[id]] = max(levels[owners[id]], up.Level)
+		return nil
+	}
+	if forecast.StageUpgrade != 0 {
+		if err := require(forecast.StageUpgrade); err != nil {
+			return err
+		}
+	}
+	for _, up := range target.Upgrades {
+		if up.Level <= max(p.RequiredLevel, p.Target.Level) {
+			if err := require(up.ID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, hero := range p.Heroes {
+		if minimum, ok := levels[hero.ID]; ok {
+			p.UpgradeNeeds = append(p.UpgradeNeeds, HeroSetupHero{ID: hero.ID, Level: hero.Level, RequiredLevel: minimum, NeedsLevels: hero.Level < minimum})
+		}
+	}
+	if len(p.MissingUpgrades) > 0 {
+		p.Reasons = append(p.Reasons, "required preparation upgrades are not purchased")
+	}
+	return nil
 }

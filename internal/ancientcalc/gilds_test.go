@@ -413,3 +413,39 @@ func TestCalculateGildsExactHugeWalletRemaining(t *testing.T) {
 		t.Fatalf("huge wallet remaining = %q, want %q", plan.Remaining, want)
 	}
 }
+
+func TestTimelapseGildStageRequirements(t *testing.T) {
+	f := newGildFixture()
+	setGildHero(f, 46, 254999, 2, false)
+	setGildHero(f, 43, 0, 0, true)
+	f.Upgrades["216"], f.Upgrades["217"] = true, true
+	plan := func(hero int, level int64, upgrade int) (GildPlan, error) {
+		save := f.save(t, false)
+		return CalculateTimelapseGilds(nil, save, "0", TimelapseGildForecast{
+			SaveHash: fmt.Sprintf("%x", sha256.Sum256(save)), HeroID: hero, Level: level, StageUpgrade: upgrade,
+		})
+	}
+	p, err := plan(46, 254999, 218)
+	if err != nil || p.RequiredLevel != 255000 || len(p.MissingUpgrades) != 1 || p.MissingUpgrades[0] != 218 || len(p.UpgradeNeeds) != 1 || !p.UpgradeNeeds[0].NeedsLevels {
+		t.Fatal(err, p.RequiredLevel, p.MissingUpgrades, p.UpgradeNeeds)
+	}
+	setGildHero(f, 46, 255000, 2, false)
+	f.Upgrades["218"] = true
+	p, err = plan(46, 254999, 218)
+	if err != nil || p.Eligible || len(p.PreparationBlockers()) != 0 || p.MoveGilds != 0 {
+		t.Fatal(err, p.Reasons)
+	}
+	// Ceus 2 depends on Cadu's second upgrade (222), in turn gated by Xavira (216).
+	delete(f.Upgrades, "216")
+	setGildHero(f, 48, 180000, 0, false)
+	f.Upgrades["225"] = true
+	p, err = plan(48, 180000, 222)
+	if err != nil || p.Eligible || fmt.Sprint(p.MissingUpgrades) != "[216 222]" || len(p.UpgradeNeeds) != 2 || p.UpgradeNeeds[1].ID != 47 || p.UpgradeNeeds[1].RequiredLevel != 180000 {
+		t.Fatal(err, p.MissingUpgrades, p.UpgradeNeeds)
+	}
+	for _, id := range []int{132, 9999} {
+		if p, err := plan(46, 255000, id); err == nil || p.Eligible {
+			t.Fatal("invalid stage", id)
+		}
+	}
+}

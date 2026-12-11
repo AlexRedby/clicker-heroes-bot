@@ -15,16 +15,17 @@ import (
 // Actual Hybrid, hero/gild preparation and a free-clicker shared frame are
 // separate dependencies; possession of idle Ancients is not optimal allocation.
 type TimelapseState struct {
-	ProfileID              string `json:"profileId"`   // Hash; raw client/account IDs are not returned.
-	AscensionID            string `json:"ascensionId"` // Counter identity; QA increments it without a hero/zone reset. Not a stable QA budget key.
-	Build                  string `json:"build"`
-	Zone, HighestZone      int64
-	Rubies                 uint64
-	AutoClickers           int64
-	LogAscensionStartSouls float64
-	Ancients, Outsiders    map[string]string
-	QuickEffects           QuickAscensionEffects `json:"-"`
-	QuickError             error                 `json:"-"`
+	ProfileID                    string `json:"profileId"`   // Hash; raw client/account IDs are not returned.
+	AscensionID                  string `json:"ascensionId"` // Counter identity; QA increments it without a hero/zone reset. Not a stable QA budget key.
+	Build                        string `json:"build"`
+	Zone, HighestZone            int64
+	Rubies                       uint64
+	AutoClickers                 int64
+	LogAscensionStartSouls       float64
+	TotalHeroSoulsFromAscensions string `json:"totalHeroSoulsFromAscensions,omitempty"`
+	Ancients, Outsiders          map[string]string
+	QuickEffects                 QuickAscensionEffects `json:"-"`
+	QuickError                   error                 `json:"-"`
 }
 
 func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, error) {
@@ -37,6 +38,7 @@ func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, e
 		ancientSave
 		UniqueID                                string `json:"uniqueId"`
 		CurrentZoneHeight, Rubies, Autoclickers json.Number
+		TotalHeroSoulsFromAscensions            json.RawMessage
 		Stats                                   struct {
 			CurrentAscension struct{ HeroSoulsStart json.Number }
 		} `json:"stats"`
@@ -82,6 +84,14 @@ func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, e
 	exponent := souls.MantExp(mantissa)
 	m, _ := mantissa.Float64()
 	out.LogAscensionStartSouls = math.Log10(m) + float64(exponent)*math.Log10(2)
+	// Optional capital for the reference allocation check. A missing or
+	// malformed value must not suppress the independent zone or QA forecasts.
+	var total json.Number
+	if json.Unmarshal(save.TotalHeroSoulsFromAscensions, &total) == nil {
+		if n, err := Value(string(total)); err == nil && n.Sign() > 0 {
+			out.TotalHeroSoulsFromAscensions = string(total)
+		}
+	}
 	out.Ancients = make(map[string]string)
 	out.Outsiders = make(map[string]string)
 	for _, set := range []struct {
