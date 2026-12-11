@@ -169,21 +169,30 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		{image.Rect(420, 180, 605, 198), "", " Ancient Souls", &out.wallet},
 		{image.Rect(445, 200, 605, 220), "Transcend for +", "", &out.gain},
 	} {
-		scale := max(1, 2560/screen.Bounds().Dx())
+		width := screen.Bounds().Dx()
+		scales := []int{max(1, 2560/width)}
 		if field.target == &out.gain {
-			scale = max(1, (5120+screen.Bounds().Dx()-1)/screen.Bounds().Dx())
+			// A trailing zero can disappear or acquire a stray letter at one scale.
+			scales = []int{max(1, (5120+width-1)/width), 4}
+			if scales[0] == 4 {
+				scales[1] = 2
+			}
 		}
-		raw, err := readGameText(ctx, screen, vision.Rect(screen, field.r), scale, 7, 230, chars)
-		raw = strings.TrimSpace(raw)
-		if err != nil {
-			return out, err
-		}
-		label := strings.ReplaceAll(raw, " ", "")
 		prefix, suffix := strings.ReplaceAll(field.prefix, " ", ""), strings.ReplaceAll(field.suffix, " ", "")
-		if !strings.HasPrefix(label, prefix) || !strings.HasSuffix(label, suffix) {
-			return out, fmt.Errorf("unreadable Ancient Souls label %q", raw)
+		for _, scale := range scales {
+			raw, err = readGameText(ctx, screen, vision.Rect(screen, field.r), scale, 7, 230, chars)
+			if err != nil {
+				return out, err
+			}
+			label := strings.ReplaceAll(strings.TrimSpace(raw), " ", "")
+			if !strings.HasPrefix(label, prefix) || !strings.HasSuffix(label, suffix) {
+				return out, fmt.Errorf("unreadable Ancient Souls label %q", strings.TrimSpace(raw))
+			}
+			*field.target, err = parseOutsiderInteger(strings.TrimSuffix(strings.TrimPrefix(label, prefix), suffix))
+			if err == nil {
+				break
+			}
 		}
-		*field.target, err = parseOutsiderInteger(strings.TrimSuffix(strings.TrimPrefix(label, prefix), suffix))
 		if err != nil {
 			return out, err
 		}
@@ -211,6 +220,11 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		return out, fmt.Errorf("unreadable Outsider quantity")
 	}
 	lineScale := max(1, (3840+screen.Bounds().Dx()-1)/screen.Bounds().Dx())
+	// Short outlined prices can need a different scale or raw-line segmentation.
+	priceAttempts := []struct{ scale, mode int }{{6, 7}, {3, 7}, {4, 7}, {lineScale, 13}}
+	if screen.Bounds().Dx() >= 2048 {
+		priceAttempts = priceAttempts[1:]
+	}
 	for _, top := range outsiderCardTops(screen) {
 		nameRegion := image.Rect(238, top+10, 390, top+36)
 		name := ""
@@ -253,12 +267,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		if err != nil {
 			return out, err
 		}
-		scale := 3
-		if screen.Bounds().Dx() < 2048 {
-			scale = 6
-		}
-		// Short outlined prices can need raw-line segmentation instead of word heuristics.
-		for _, attempt := range []struct{ scale, mode int }{{scale, 7}, {3, 7}, {lineScale, 13}} {
+		for _, attempt := range priceAttempts {
 			raw, err := readOutsiderText(ctx, screen, vision.Rect(screen, image.Rect(480, top+94, 530, top+117)), attempt.scale, attempt.mode, "0123456789,xX")
 			if err != nil {
 				return out, err

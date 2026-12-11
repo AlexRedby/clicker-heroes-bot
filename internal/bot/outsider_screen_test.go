@@ -130,7 +130,7 @@ func TestOutsiderScrolledAndClippedCards(t *testing.T) {
 }
 
 func TestOutsiderIntegersRejectAmbiguity(t *testing.T) {
-	for _, raw := range []string{"", "O", "-1", "1e6", "01", "1,23", "1.0", "9007199254740992"} {
+	for _, raw := range []string{"", "O", "Q", "Q0", "-1", "1e6", "01", "1,23", "1.0", "9007199254740992"} {
 		if _, err := parseOutsiderInteger(raw); err == nil {
 			t.Fatal("accepted ambiguous integer", raw)
 		}
@@ -238,7 +238,7 @@ func TestOutsiderFeedingMiddleScreen(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := []outsiderScreenRow{{"Phandoryss", 41, 1, true}, {"Ponyboy", 17, 18, true}}
-			if !out.known || out.wallet != 22 || out.quantity != "x1" || !reflect.DeepEqual(out.rows, want) {
+			if !out.known || out.wallet != 22 || out.gain != 0 || out.quantity != "x1" || !reflect.DeepEqual(out.rows, want) {
 				t.Fatalf("middle rows: %+v", out)
 			}
 		})
