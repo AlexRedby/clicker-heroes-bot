@@ -1,6 +1,7 @@
 package timelapse
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -197,7 +198,9 @@ type Controller struct {
 	latest                  Observation
 	outcome                 Observation
 	lastInput, minimumFrame uint64
-	deadline                time.Time
+	lastAction              Action
+	notBefore, deadline     time.Time
+	confirmationBalance     uint64
 	reservation             string
 	reason                  string
 	// Tests exercise future native stages without turning on production recognition.
@@ -207,13 +210,26 @@ type Controller struct {
 func NewController(policy Policy, native NativeEvidence, budget Budget) *Controller {
 	c := &Controller{policy: policy, native: native, budget: budget, recognition: NativeRecognitionAvailable}
 	if budget != nil {
-		if state, err := budget.Snapshot(); err == nil && state.Pending != nil {
-			c.reserveHeld = true
-			c.stage, c.reservation, c.reason = Uncertain, state.Pending.ID, "pending ruby debit requires explicit reconciliation"
-		}
+		c.checkPending()
 	}
 	return c
 }
+
+// An unreadable ledger may contain a pending debit. Recreate the controller
+// after explicit reconciliation, never clear this hold on a game frame or F8.
+func (c *Controller) checkPending() (rubybudget.Snapshot, bool) {
+	s, err := c.budget.Snapshot()
+	if err == nil && s.Pending == nil {
+		return s, true
+	}
+	c.stage, c.reserveHeld = Uncertain, true
+	c.reason = "pending ruby debit requires explicit reconciliation"
+	if err != nil {
+		c.reason = err.Error()
+	}
+	return s, false
+}
+
 func (c *Controller) Stage() Stage   { return c.stage }
 func (c *Controller) Reason() string { return c.reason }
 
@@ -239,9 +255,8 @@ func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
 		c.reason = "durable ruby allowance required"
 		return Readiness{Reason: c.reason}
 	}
-	s, err := c.budget.Snapshot()
-	if err != nil {
-		c.reason = err.Error()
+	s, ok := c.checkPending()
+	if !ok {
 		return Readiness{Reason: c.reason}
 	}
 	if s.ProfileID != prep.ProfileID || s.Check(uint64(row.Rubies), prep.AscensionID, prep.Rubies) != nil {
@@ -250,6 +265,8 @@ func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
 	}
 	c.reserveHeld = true
 	c.inputCount = 0
+	c.lastAction = NoAction
+	c.notBefore = now
 	c.prep, c.row = prep, row
 	c.stage = AwaitShop
 	c.deadline = now.Add(20 * time.Second)
@@ -263,6 +280,9 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 	}
 	if c.stage != Ordinary && !now.Before(c.deadline) {
 		c.stop("Timelapse stage timeout")
+		if c.stage == Uncertain {
+			return
+		}
 	}
 	if c.stage == Ordinary {
 		if c.reserveHeld {
@@ -271,7 +291,7 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 		}
 		return
 	}
-	if o.Frame <= c.latest.Frame || o.Frame <= c.minimumFrame || o.ObservedAt.IsZero() || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
+	if !c.acceptFrame(now, o) {
 		return
 	}
 	if o.Generation != c.prep.Generation || o.Scene != c.prep.Scene || o.Build != c.prep.Build {
@@ -280,26 +300,44 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 	}
 	c.latest = o
 	if c.stage == AwaitCancellation && o.Frame > c.lastInput && o.Screen == GameScreen {
+		if _, ok := c.checkPending(); !ok {
+			return
+		}
 		c.release(o.Frame)
 		c.reason = "Timelapse offer canceled"
 		return
 	}
-	if c.stage == AwaitOutcome && o.Frame > c.lastInput && o.Screen == ResultScreen && o.ResultKnown && o.ResultZone > c.prep.Zone && o.ResultZone <= c.row.Zone && o.Hours == c.row.Hours && o.Price == uint64(c.row.Rubies) {
-		// A recognized result acknowledges the one-shot payment. A fresh export
-		// still gates another preparation; closing a dialog alone is insufficient.
-		if err := c.budget.ConfirmSpent(c.reservation); err != nil {
-			c.stop(fmt.Sprintf("Timelapse debit acknowledgement failed: %v", err))
+	if c.stage == AwaitOutcome && o.Frame > c.lastInput && o.Screen == ResultScreen && o.ResultKnown {
+		if o.ResultZone <= c.prep.Zone || o.ResultZone > c.row.Zone || o.Hours != c.row.Hours || o.Price != uint64(c.row.Rubies) {
+			c.stop("Timelapse result does not match the confirmed offer")
 			return
 		}
+		// Keep the durable debit pending across an interruption or restart
+		// until the independent export also confirms the outcome.
 		c.stage = AwaitFreshPreparation
 		c.outcome = o
 		c.deadline = now.Add(20 * time.Second)
 		c.reason = "fresh outcome export/preparation required"
 		return
 	}
-	if c.stage == AwaitShop && o.Screen == ConfirmationScreen {
-		c.stop("foreign or unexpected Timelapse confirmation")
+	if c.stage == AwaitShop && (o.Screen == ConfirmationScreen || o.Screen == ShopScreen && c.lastAction != OpenShop) {
+		c.stop("foreign or unexpected Timelapse shop or confirmation")
 	}
+}
+
+func (c *Controller) acceptFrame(now time.Time, o Observation) bool {
+	if o.Frame <= c.minimumFrame {
+		return false
+	}
+	// Even a newer unusable frame invalidates a queued command. Delayed
+	// analysis of a pre-input capture cannot acknowledge that input.
+	c.minimumFrame = o.Frame
+	c.latest = Observation{}
+	if o.ObservedAt.IsZero() || o.ObservedAt.Before(c.notBefore) || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
+		return false
+	}
+	c.notBefore = o.ObservedAt
+	return true
 }
 
 func (c *Controller) Command(now time.Time) Command {
@@ -325,18 +363,30 @@ func (c *Controller) Command(now time.Time) Command {
 				cmd.Action = CancelOffer
 			}
 		}
+	case AwaitCancellation:
+		if c.lastAction == CancelOffer && o.Screen == ShopScreen && o.CloseKnown {
+			cmd.Action = CloseShop
+		}
 	}
 	return cmd
 }
 
 func (c *Controller) Allowed(now time.Time, cmd Command, prep Preparation) bool {
-	if cmd.Action == NoAction || cmd != c.Command(now) || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene {
+	if cmd.Action == NoAction || cmd != c.Command(now) || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene || prep.Build != c.prep.Build {
+		return false
+	}
+	s, err := c.budget.Snapshot()
+	if err != nil || s.Pending != nil || s.ProfileID != prep.ProfileID || s.Run.Current != prep.AscensionID {
 		return false
 	}
 	if cmd.Action == CancelOffer || cmd.Action == CloseShop {
 		return true
 	}
-	return Assess(now, c.policy, prep, c.row).Ready
+	balance := prep.Rubies
+	if cmd.Action == SelectOffer || cmd.Action == ConfirmPurchase {
+		balance = min(balance, c.latest.Balance)
+	}
+	return Assess(now, c.policy, prep, c.row).Ready && s.Check(cmd.Price, prep.AscensionID, balance) == nil
 }
 
 // BeforeInput reserves the debit and advances BEFORE the irreversible click.
@@ -348,15 +398,20 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) e
 		return fmt.Errorf("Timelapse input attempt bound exceeded")
 	}
 	if !c.Allowed(now, cmd, prep) {
+		if c.reserveHeld && c.stage != Uncertain && c.reservation == "" {
+			c.checkPending()
+		}
 		return fmt.Errorf("stale or unready Timelapse command")
 	}
 	if cmd.Action == ConfirmPurchase {
 		r, err := c.budget.Reserve(cmd.Price, prep.AscensionID, c.latest.Balance)
 		if err != nil {
 			c.stop(err.Error())
+			c.checkPending()
 			return err
 		}
 		c.reservation = r.ID
+		c.confirmationBalance = c.latest.Balance
 		c.stage = AwaitOutcome
 	} else if cmd.Action == SelectOffer {
 		c.stage = AwaitConfirmation
@@ -365,6 +420,8 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) e
 	}
 	c.inputCount++
 	c.lastInput = cmd.Frame
+	c.lastAction = cmd.Action
+	c.notBefore = now
 	c.deadline = now.Add(20 * time.Second)
 	return nil
 }
@@ -374,24 +431,39 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) e
 func (c *Controller) Interrupt() { c.stop("Timelapse interrupted") }
 func (c *Controller) stop(reason string) {
 	c.reason = reason
-	if c.reservation != "" || c.stage == AwaitOutcome {
+	if c.reservation != "" || c.stage == AwaitOutcome || c.stage == Uncertain {
 		c.stage = Uncertain
 	} else {
 		c.stage = Ordinary
 	}
-	c.minimumFrame = max(c.minimumFrame, c.latest.Frame)
 	c.latest = Observation{}
 }
 
 // CompletePreparation releases this controller after a newly exported result.
 // The clicker owner may then endIdlePreparation and resume ordinary Active play.
 func (c *Controller) CompletePreparation(now time.Time, prep Preparation) error {
+	if c.stage == AwaitFreshPreparation && !now.Before(c.deadline) {
+		c.stop("Timelapse outcome export timeout")
+		return errors.New(c.reason)
+	}
 	age := c.policy.MaxEvidenceAge
 	if age <= 0 {
 		age = 30 * time.Second
 	}
-	if c.stage != AwaitFreshPreparation || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID || prep.Build != c.prep.Build || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene || !prep.ExportedAt.After(c.outcome.ObservedAt) || prep.ExportedAt.After(now) || now.Sub(prep.ExportedAt) > age || prep.Zone < c.outcome.ResultZone || c.latest.Screen != GameScreen || c.latest.Frame <= c.outcome.Frame || c.latest.ObservedAt.After(now) || now.Sub(c.latest.ObservedAt) > 5*time.Second {
+	if c.stage != AwaitFreshPreparation || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID ||
+		prep.Build != c.prep.Build || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene ||
+		!prep.ExportedAt.After(c.outcome.ObservedAt) || prep.ExportedAt.After(now) || now.Sub(prep.ExportedAt) > age ||
+		prep.Zone < c.outcome.ResultZone || c.latest.Screen != GameScreen || c.latest.Frame <= c.outcome.Frame ||
+		c.latest.ObservedAt.After(now) || now.Sub(c.latest.ObservedAt) > 5*time.Second {
 		return fmt.Errorf("fresh Timelapse outcome export required")
+	}
+	if prep.Rubies != c.confirmationBalance-c.outcome.Price {
+		c.stop("Timelapse wallet change does not match the confirmed offer")
+		return errors.New(c.reason)
+	}
+	if err := c.budget.ConfirmSpent(c.reservation); err != nil {
+		c.stop(fmt.Sprintf("Timelapse debit acknowledgement failed: %v", err))
+		return err
 	}
 	c.release(c.latest.Frame)
 	return nil
@@ -410,8 +482,11 @@ func (c *Controller) release(frame uint64) {
 // after a skipped/canceled preparation only on a newer ordinary game frame.
 // F8 alone never releases the reserve, and pending payment cannot use this path.
 func (c *Controller) ReleaseUnpaidPreparation(now time.Time, o Observation) error {
-	if !c.reserveHeld || c.stage != Ordinary || c.reservation != "" || o.Screen != GameScreen || o.Frame <= c.minimumFrame || o.Frame <= c.lastInput || o.Generation < c.prep.Generation || o.Scene != c.prep.Scene || o.Build != c.prep.Build || o.ObservedAt.IsZero() || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second {
+	if !c.reserveHeld || c.stage != Ordinary || c.reservation != "" || !c.acceptFrame(now, o) || o.Screen != GameScreen || o.Generation < c.prep.Generation || o.Scene != c.prep.Scene || o.Build != c.prep.Build {
 		return fmt.Errorf("new ordinary game frame required to release unpaid preparation")
+	}
+	if _, ok := c.checkPending(); !ok {
+		return errors.New(c.reason)
 	}
 	c.release(o.Frame)
 	return nil

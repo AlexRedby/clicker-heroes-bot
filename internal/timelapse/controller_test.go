@@ -232,14 +232,19 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 		t.Fatal(c.Stage(), c.Reason())
 	}
 	s, _ := c.budget.Snapshot()
-	if s.Spent != 100 || s.Pending != nil {
+	if s.Spent != 0 || s.Pending == nil {
 		t.Fatal(s)
+	}
+	restarted := NewController(c.policy, c.native, c.budget)
+	if restarted.Stage() != Uncertain || !restarted.HoldsInputs() {
+		t.Fatal("restart skipped export verification")
 	}
 	if err := c.CompletePreparation(now, prep); err == nil {
 		t.Fatal("stale outcome export accepted")
 	}
 	prep.ExportedAt = now.Add(time.Second)
 	prep.Zone = row.Zone
+	prep.Rubies -= uint64(row.Rubies)
 	if err := c.CompletePreparation(now.Add(time.Second), prep); err == nil || !c.HoldsInputs() {
 		t.Fatal("result modal released before a new ordinary frame")
 	}
@@ -254,6 +259,9 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 	}
 	if err := c.CompletePreparation(now.Add(time.Second), prep); err != nil {
 		t.Fatal(err)
+	}
+	if s, err := c.budget.Snapshot(); err != nil || s.Spent != 100 || s.Pending != nil {
+		t.Fatal(s, err)
 	}
 	if c.HoldsClickerReserve() || c.HoldsInputs() {
 		t.Fatal("ordinary play did not resume")
@@ -330,7 +338,7 @@ func TestF8BeforePaymentPreservesReserveUntilFreshOrdinaryFrame(t *testing.T) {
 	if err := c.ReleaseUnpaidPreparation(now, observation(now, 2, UnknownScreen, prep, row)); err == nil {
 		t.Fatal("modal/unknown released reserve")
 	}
-	if err := c.ReleaseUnpaidPreparation(now, observation(now, 2, GameScreen, prep, row)); err != nil {
+	if err := c.ReleaseUnpaidPreparation(now, observation(now, 3, GameScreen, prep, row)); err != nil {
 		t.Fatal(err)
 	}
 	if c.HoldsClickerReserve() {
@@ -342,7 +350,11 @@ func TestTimedOutShopCloseWaitsForFreshGameFrame(t *testing.T) {
 	now := time.Now()
 	_, prep, row := prepared(now)
 	c := fixtureController(t, now)
-	o := observation(now, 1, ShopScreen, prep, row)
+	c.Observe(now, observation(now, 1, GameScreen, prep, row))
+	if err := c.BeforeInput(now, c.Command(now), prep); err != nil {
+		t.Fatal(err)
+	}
+	o := observation(now, 2, ShopScreen, prep, row)
 	o.OfferKnown = false
 	c.Observe(now, o)
 	cmd := c.Command(now)
@@ -350,7 +362,7 @@ func TestTimedOutShopCloseWaitsForFreshGameFrame(t *testing.T) {
 		t.Fatal("shop close not submitted")
 	}
 	later := now.Add(21 * time.Second)
-	c.Observe(later, observation(later, 2, UnknownScreen, prep, row))
+	c.Observe(later, observation(later, 3, UnknownScreen, prep, row))
 	prep.ObservedAt, prep.ExportedAt = later, later
 	if !c.HoldsInputs() || c.Begin(later, prep, row).Ready || c.Command(later).Action != NoAction {
 		t.Fatal("timeout released inputs or allowed a second transaction")
@@ -361,12 +373,127 @@ func TestTimedOutShopCloseWaitsForFreshGameFrame(t *testing.T) {
 		t.Fatal("old frame released the shop")
 	}
 	prep.Generation++
-	c.Observe(later, observation(later, 3, GameScreen, prep, row))
+	c.Observe(later, observation(later, 4, GameScreen, prep, row))
 	if c.HoldsInputs() || c.HoldsClickerReserve() || !c.Begin(later, prep, row).Ready {
 		t.Fatal("fresh game frame did not allow recovery")
 	}
-	c.Observe(later, observation(later, 3, GameScreen, prep, row))
+	c.Observe(later, observation(later, 4, GameScreen, prep, row))
 	if c.Command(later).Action != NoAction {
 		t.Fatal("reused the previous transaction's release frame")
+	}
+}
+
+func TestForeignShopAndInvalidNewerFrameSuppressCommands(t *testing.T) {
+	now := time.Now()
+	_, prep, row := prepared(now)
+	for _, screen := range []Screen{ShopScreen, ConfirmationScreen} {
+		c := fixtureController(t, now)
+		c.Observe(now, observation(now, 1, screen, prep, row))
+		if c.Command(now).Action != NoAction || !c.HoldsInputs() {
+			t.Fatal("foreign modal received a command or released input")
+		}
+	}
+	c := fixtureController(t, now)
+	cmd := advanceToConfirmation(t, c, now, prep, row)
+	c.Observe(now, observation(now.Add(-time.Millisecond), 4, ConfirmationScreen, prep, row))
+	c.Observe(now, observation(now, 3, ConfirmationScreen, prep, row))
+	if c.Allowed(now, cmd, prep) || c.Command(now).Action != NoAction {
+		t.Fatal("delayed frame authorized stale confirmation")
+	}
+}
+
+func TestCancelReturnsToOwnedShopOnlyOnce(t *testing.T) {
+	now := time.Now()
+	_, prep, row := prepared(now)
+	c := fixtureController(t, now)
+	advanceToConfirmation(t, c, now, prep, row)
+	o := observation(now, 4, ConfirmationScreen, prep, row)
+	o.Hours++
+	c.Observe(now, o)
+	cmd := c.Command(now)
+	changed := prep
+	changed.Build = "other"
+	later := now.Add(time.Second)
+	if cmd.Action != CancelOffer || c.Allowed(now, cmd, changed) || c.BeforeInput(later, cmd, prep) != nil {
+		t.Fatal("cancel dispatch")
+	}
+	c.Observe(later, observation(now, 5, GameScreen, prep, row))
+	if !c.HoldsInputs() {
+		t.Fatal("pre-cancel capture released input")
+	}
+	c.Observe(later, observation(later, 6, ShopScreen, prep, row))
+	cmd = c.Command(later)
+	if cmd.Action != CloseShop || c.BeforeInput(later, cmd, prep) != nil {
+		t.Fatal("owned close not submitted")
+	}
+	c.Observe(later, observation(later, 7, ShopScreen, prep, row))
+	if !c.HoldsInputs() || c.Command(later).Action != NoAction {
+		t.Fatal("shop close replayed")
+	}
+	c.Observe(later, observation(later, 8, GameScreen, prep, row))
+	if s, err := c.budget.Snapshot(); err != nil || c.HoldsInputs() || s.Spent != 0 || s.Pending != nil {
+		t.Fatal("unpaid cancellation", s, err)
+	}
+}
+
+func TestPendingAtDispatchOrUnreadableBudgetKeepsHold(t *testing.T) {
+	now := time.Now()
+	p, prep, row := prepared(now)
+	c := fixtureController(t, now)
+	cmd := advanceToConfirmation(t, c, now, prep, row)
+	if _, err := c.budget.Reserve(100, prep.AscensionID, prep.Rubies); err != nil {
+		t.Fatal(err)
+	}
+	if c.Allowed(now, cmd, prep) || c.BeforeInput(now, cmd, prep) == nil || c.Stage() != Uncertain {
+		t.Fatal("pending debit at dispatch ignored")
+	}
+	l := ledger(t, 200, 100)
+	l.Close()
+	c = NewController(p, nativeFor(prep), l)
+	c.Interrupt()
+	c.Observe(now, observation(now, 1, GameScreen, prep, row))
+	if c.Stage() != Uncertain || !c.HoldsInputs() || c.Begin(now, prep, row).Ready {
+		t.Fatal("unreadable ledger treated as resolved")
+	}
+}
+
+func TestOutcomeCannotSettleAfterMismatchTimeoutOrInterrupt(t *testing.T) {
+	for _, scenario := range []string{"result", "balance", "timeout", "interrupt"} {
+		t.Run(scenario, func(t *testing.T) {
+			now := time.Now()
+			_, prep, row := prepared(now)
+			c := fixtureController(t, now)
+			cmd := advanceToConfirmation(t, c, now, prep, row)
+			if err := c.BeforeInput(now, cmd, prep); err != nil {
+				t.Fatal(err)
+			}
+			o := observation(now, 4, ResultScreen, prep, row)
+			o.ResultKnown, o.ResultZone = true, row.Zone
+			if scenario == "result" {
+				o.Price++
+			}
+			c.Observe(now, o)
+			later := now.Add(time.Second)
+			prep.Zone, prep.ExportedAt = row.Zone, later
+			prep.Rubies -= uint64(row.Rubies)
+			if scenario == "timeout" {
+				later = now.Add(19 * time.Second)
+			}
+			c.Observe(later, observation(later, 5, GameScreen, prep, row))
+			switch scenario {
+			case "balance":
+				prep.Rubies++
+			case "timeout":
+				later = now.Add(20 * time.Second)
+			case "interrupt":
+				c.Interrupt()
+			}
+			if err := c.CompletePreparation(later, prep); err == nil || c.Stage() != Uncertain || !c.HoldsInputs() {
+				t.Fatal("invalid result released payment")
+			}
+			if s, err := c.budget.Snapshot(); err != nil || s.Pending == nil || s.Spent != 0 {
+				t.Fatal(s, err)
+			}
+		})
 	}
 }
