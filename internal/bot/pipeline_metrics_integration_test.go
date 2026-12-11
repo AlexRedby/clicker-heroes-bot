@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,5 +75,41 @@ func TestOCRCanceledSemaphoreWaitIsRecorded(t *testing.T) {
 	_, err := runTesseract(ctx, nil)
 	if err == nil || wait.Snapshot().Count != 1 || execution.Snapshot().Count != 0 {
 		t.Fatalf("canceled OCR wait samples: err=%v wait=%+v execution=%+v", err, wait.Snapshot(), execution.Snapshot())
+	}
+}
+
+func TestActiveRateExcludesGapsAndResets(t *testing.T) {
+	var r activeReturnRate
+	observe := func(seconds int64, zone int) {
+		r.observe(progressionState{Known: true, Enabled: true, Zone: zone, observedAt: time.Unix(seconds, 0)})
+	}
+	observe(0, 100)
+	observe(20, 120)
+	observe(30, 0) // Mode-only read.
+	observe(40, 140)
+	observe(39, 180) // Stale.
+	if r.summary() != "" {
+		t.Fatal("short sample produced a forecast input")
+	}
+	observe(100, 300)
+	observe(101, 1)
+	observe(121, 21)
+	r.breakSegment()
+	observe(125, 40)
+	r.observe(progressionState{Known: true})
+	observe(135, 60)
+	if got := r.summary(); got != "active-zones-per-hour=3600.0 (60 zones in 1m0s)" {
+		t.Fatalf("unexpected return rate %q", got)
+	}
+}
+
+func TestHeroResponseMeasuresSourceFrameThroughInput(t *testing.T) {
+	frame := testPipelineFrame()
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
+	p.frame, p.layout = frame, frame.layout
+	a := gameAction{kind: buyHero, frame: frame, queuedAt: frame.at.Add(time.Second)}
+	p.actionCompleted(actionResult{action: a, acted: true}, frame.at.Add(1500*time.Millisecond))
+	if stats := p.metrics.String(); !strings.Contains(stats, "hero-buy-frame-to-input={count=1 window=1 p50=1.5s") {
+		t.Fatal(stats)
 	}
 }

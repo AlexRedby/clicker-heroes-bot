@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -26,6 +27,7 @@ func Main() {
 	mode := flag.String("mode", "help", "help, shot, click, run, ancients-plan, relics-plan, transcension-plan, timelapse-plan, or achievements-plan")
 	output := flag.String("out", "artifacts/screenshot.png", "screenshot file for shot or preview JSON for transcension-plan, timelapse-plan or achievements-plan mode")
 	save := flag.String("save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
+	activeZonesPerHour := flag.Float64("active-zones-per-hour", 0, "observed Active return rate from -stats for timelapse-plan (0 omits the time estimate)")
 	achievementGoals := flag.String("achievement-goals", "", "ordered goal state/config JSON for achievements-plan or run (run persists progress)")
 	outsiderShot := flag.String("screenshot", "", "existing Outsiders screenshot to reconcile with -save in transcension-plan mode (read only)")
 	ancientReserve := flag.String("ancient-reserve", "0", "Optional Hero Souls spending floor beyond the calculator soul bank")
@@ -54,6 +56,9 @@ func Main() {
 	if *mode == "help" {
 		flag.Usage()
 		return
+	}
+	if *activeZonesPerHour != 0 && (*mode != "timelapse-plan" || *activeZonesPerHour < 0 || math.IsNaN(*activeZonesPerHour) || math.IsInf(*activeZonesPerHour, 0)) {
+		log.Fatal("-active-zones-per-hour requires timelapse-plan and a positive finite measurement")
 	}
 	if *achievementGoals != "" && *mode != "achievements-plan" && *mode != "run" {
 		log.Fatal("-achievement-goals requires achievements-plan or run mode")
@@ -122,7 +127,7 @@ func Main() {
 		case "achievements-plan":
 			err = previewAchievements(ctx, *save, *achievementGoals, path, os.Stdout)
 		case "timelapse-plan":
-			err = previewTimelapse(ctx, *save, path, os.Stdout, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k})
+			err = previewTimelapse(ctx, *save, path, os.Stdout, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k}, *activeZonesPerHour)
 		case "transcension-plan":
 			if *outsiderShot != "" {
 				err = previewOutsiders(ctx, *save, *outsiderShot, path, os.Stdout)

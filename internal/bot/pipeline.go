@@ -176,6 +176,8 @@ type pipelineOptions struct {
 	fishInterval, clickInterval, gildInterval                           time.Duration
 }
 type pipelineMetrics struct {
+	response                                      responseMetrics
+	returnRate                                    activeReturnRate
 	captures                                      uint64
 	counts                                        [analysisCount]uint64
 	elapsed                                       [analysisCount]time.Duration
@@ -440,6 +442,7 @@ func replaceJob(ch chan analysisJob, job analysisJob) {
 }
 
 func (p *gamePipeline) reset(generation uint64) {
+	p.metrics.returnRate.breakSegment()
 	if generation != p.generation {
 		p.prestige.interrupt()
 		p.prestige.exportsWithoutInput = 0
@@ -734,6 +737,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 					p.ascension.firstRun = false
 				}
 				p.fishTarget = nil
+				p.metrics.response.fishSource = time.Time{}
 				p.ascension.interrupt()
 				if p.relic.active {
 					p.relicFailed("game geometry changed", now)
@@ -1358,6 +1362,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 	}
 	if out.kind == progressionAnalysis {
 		out.progression.observedAt = out.frame.at
+		p.metrics.returnRate.observe(out.progression)
 		if out.progression.Known && out.progression.Zone == 1 && p.progression.lastZone > 2 {
 			p.save = saveSnapshot{}
 			p.ascension.firstRun = false
@@ -1370,6 +1375,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 		if out.found && p.fishTarget == nil {
 			point := out.point
 			p.fishTarget = &point
+			p.metrics.response.fishSource = out.frame.at
 		}
 		if !out.found {
 			p.fish.shouldClick(out.point, false)
@@ -1984,6 +1990,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	p.metrics.actions++
 	p.metrics.inputTime += done.elapsed
 	if a.kind == clickMonster {
+		p.achievementMonsterClicked(a, now)
 		return
 	}
 	p.fishAfter = p.frame.id
@@ -2088,6 +2095,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		delete(p.queue, buyHero)
 		delete(p.queue, scrollHeroes)
 	case collectFish:
+		p.metrics.response.fishCompleted(now)
 		p.fishTarget = nil
 		p.queue = make(map[actionKind]gameAction)
 		invalidate(ancientAnalysis)
@@ -2150,6 +2158,9 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 
 	case buyHero, scrollHeroes, selectQuantity, parkPointer:
 		if a.kind == buyHero {
+			if !a.frame.at.IsZero() {
+				p.metrics.response.hero.Record(now.Sub(a.frame.at))
+			}
 			p.save.rewardDirty = true
 		}
 		if a.unlock {
@@ -2203,6 +2214,10 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 func (m *pipelineMetrics) String() string {
 	parts := []string{fmt.Sprintf("captures=%d capture=%s actions=%d input=%s queue=%s stale=%d", m.captures, m.captureTime, m.actions, m.inputTime, m.queueTime, m.dropped)}
 	parts = append(parts, fmt.Sprintf("timings=capture=%s context=%s action-queue=%s ocr-wait=%s ocr-exec=%s wait-polls={%s}", m.captureSamples.Snapshot(), m.contextTime.Snapshot(), m.actionQueueTime.Snapshot(), m.ocrWaitTime.Snapshot(), m.ocrExecutionTime.Snapshot(), m.waitReasons.String()))
+	parts = append(parts, m.ocrExecutionTime.timeoutRate(), m.response.String())
+	if rate := m.returnRate.summary(); rate != "" {
+		parts = append(parts, rate)
+	}
 	for i, name := range []string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer"} {
 		if summary := m.analysisTime[i].Snapshot(); summary.Window > 0 {
 			parts = append(parts, fmt.Sprintf("%s-time=%s analyzer-queue=%s", name, summary, m.analyzerQueueTime[i].Snapshot()))

@@ -315,7 +315,11 @@ func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
 	}
 	// Allow the shell to start on macOS before testing execution timeout, not startup.
 	ocrTimeout = 500 * time.Millisecond
-	_, err := readHeroGold(context.Background(), screen)
+	var wait, execution timingSamples
+	_, err := readHeroGold(withTimingCollector(context.Background(), &wait, &execution), screen)
+	if got := execution.timeoutRate(); got != "ocr-timeouts=1/1 (100.00%)" {
+		t.Fatal(got)
+	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}

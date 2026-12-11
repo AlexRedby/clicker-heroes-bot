@@ -258,6 +258,9 @@ func TestFishWaitsAcrossCoveringModals(t *testing.T) {
 				t.Fatal("cached fish did not resume on the current tab", a, ok)
 			}
 			p.actionCompleted(actionResult{action: a, acted: true}, p.frame.at)
+			if got := p.metrics.response.fish.Snapshot(); got.Count != 1 || got.P50 != p.frame.at.Sub(source.at) {
+				t.Fatal("lost the original detection time during a modal", got)
+			}
 			if p.fishTarget != nil {
 				t.Fatal("clicked fish position was not cleared")
 			}

@@ -169,3 +169,38 @@ func (p *progressionPlanner) sent(before progressionState, frameID uint64, now t
 	p.pending = &progressionAttempt{before: before, frameID: frameID}
 	p.nextAttempt = now.Add(30 * time.Second)
 }
+
+// Measure Active play from existing zone reads. Never bridge a pause, a
+// reset, disabled progression or a long gap in observations. This diagnostic
+// is not a purchase signal.
+type activeReturnRate struct {
+	lastZone, zones int
+	last            time.Time
+	elapsed         time.Duration
+}
+
+func (r *activeReturnRate) breakSegment() {
+	r.last = time.Time{}
+}
+
+func (r *activeReturnRate) observe(s progressionState) {
+	if !s.Known || !s.Enabled {
+		r.breakSegment()
+		return
+	}
+	if s.Zone <= 0 || !s.observedAt.After(r.last) {
+		return
+	}
+	if gap := s.observedAt.Sub(r.last); !r.last.IsZero() && gap <= 30*time.Second && s.Zone >= r.lastZone {
+		r.elapsed += gap
+		r.zones += s.Zone - r.lastZone
+	}
+	r.lastZone, r.last = s.Zone, s.observedAt
+}
+
+func (r *activeReturnRate) summary() string {
+	if r.elapsed < time.Minute || r.zones == 0 {
+		return ""
+	}
+	return fmt.Sprintf("active-zones-per-hour=%.1f (%d zones in %s)", float64(r.zones)/r.elapsed.Hours(), r.zones, r.elapsed.Round(time.Second))
+}

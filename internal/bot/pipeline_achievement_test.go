@@ -165,3 +165,48 @@ func TestAchievementPriorityRevokedOnResetAndWindowChange(t *testing.T) {
 		})
 	}
 }
+
+func TestAchievementRunUsesOnlyRequestedFeatures(t *testing.T) {
+	for _, tc := range []struct {
+		goals                    []int
+		progression, mercenaries bool
+		wantError                string
+	}{
+		{[]int{5}, true, false, ""},
+		{[]int{140}, false, true, ""},
+		{[]int{5, 140}, true, true, ""},
+		{[]int{5}, false, true, "-progression"},
+		{[]int{140, 5}, true, false, "-mercenaries"},
+		{[]int{5, 140}, false, true, "-progression"},
+	} {
+		goals := &achievementSession{state: achievementgoal.State{Config: achievementgoal.Config{Goals: tc.goals}}}
+		got, err := configureRun(pipelineOptions{
+			progression: tc.progression, mercenaries: tc.mercenaries, achievements: goals,
+			export: &saveExportOptions{dir: t.TempDir()}, ascensionStall: time.Minute,
+			ascensionMinGain: .25, gildInterval: 5 * time.Minute, fishInterval: time.Second,
+		})
+		if tc.wantError != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Errorf("%+v: missing option error, got %v", tc, err)
+			}
+			continue
+		}
+		if err != nil || got.mercenaries != tc.mercenaries || got.progression != tc.progression || got.transcension || got.ascension != tc.progression {
+			t.Errorf("%+v: unexpected run configuration or error %v", tc, err)
+		}
+	}
+}
+
+func TestFailedAchievementReceiptResumesOrdinaryPlay(t *testing.T) {
+	p, save := combatFixture(t, 5, "totalClicks", 998, testPipelineFrame())
+	goals := p.options.achievements
+	p.export.active, p.export.requested, p.export.goalsOnly, p.export.step = true, true, true, exportReadFile
+	p.exportFailed(context.DeadlineExceeded)
+	p.planAchievementRefresh()
+	if goals.combat != nil || goals.dirty || p.export.requested || p.export.active || p.export.goalsOnly {
+		t.Fatal("optional receipt blocked play or kept a stale preference")
+	}
+	if err := goals.acceptSnapshot(&save, nil); err != nil || goals.combat == nil {
+		t.Fatal("fresh shared save did not restore the goal", err)
+	}
+}

@@ -33,7 +33,7 @@ func ordinaryAssist(t *testing.T, p *gamePipeline) bool {
 		t.Fatal("expected ordinary monster assist")
 	}
 	before := p.nextMonster
-	p.achievementMonsterClicked(a, now.Add(60*time.Millisecond))
+	p.actionCompleted(actionResult{action: a, acted: true}, now.Add(60*time.Millisecond))
 	return p.nextMonster.Before(before)
 }
 

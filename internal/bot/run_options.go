@@ -18,8 +18,19 @@ func configureRun(options pipelineOptions) (pipelineOptions, error) {
 		options.heroes, options.skills, options.autoClickers = true, true, true
 		options.gilds, options.ascension = true, true
 	}
-	if options.achievements != nil && (!options.mercenaries || options.export == nil || options.export.dir == "") {
-		return options, errors.New("-achievement-goals in run requires -mercenaries and -export-dir")
+	if goals := options.achievements; goals != nil {
+		if options.export == nil || options.export.dir == "" {
+			return options, errors.New("-achievement-goals in run requires -export-dir")
+		}
+		if !options.mercenaries && goals.state.Config.RequiresMercenaries() {
+			return options, errors.New("quest achievements require -mercenaries")
+		}
+		if !options.progression && goals.state.Config.RequiresProgression() {
+			return options, errors.New("combat achievements require -progression")
+		}
+		if !options.mercenaries && !options.progression {
+			return options, errors.New("-achievement-goals in run requires -progression or -mercenaries")
+		}
 	}
 	if options.ascension && (options.ascensionStall <= 0 || options.ascensionMinGain <= 0 || math.IsNaN(options.ascensionMinGain) || math.IsInf(options.ascensionMinGain, 0)) {
 		return options, errors.New("-ascension-stall must be positive; -ascension-min-gain must be finite and positive")

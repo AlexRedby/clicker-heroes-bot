@@ -51,7 +51,7 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stdout bytes.Buffer
-		if err := previewTimelapse(context.Background(), path, "", &stdout, options); err != nil {
+		if err := previewTimelapse(context.Background(), path, "", &stdout, options, 7200); err != nil {
 			t.Fatal(err)
 		}
 		var preview timelapsePreview
@@ -61,6 +61,14 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 		if !preview.PreviewOnly || len(preview.Blocked) < 4 || len(preview.Forecast.Rows) == 0 || len(preview.Hybrid.SaveHash) != 64 || len(preview.State.ProfileID) != 64 || bytes.Contains(stdout.Bytes(), []byte("synthetic-preview-profile")) || (preview.HybridError != "") != missingBase {
 			t.Fatalf("invalid advisory report: %+v", preview)
 		}
+		first := preview.Forecast.Rows[0]
+		if first.Hours == 0 {
+			if preview.Gilds != nil || preview.Estimate != nil {
+				t.Fatal("ordinary progression step suggested preparing a future purchase")
+			}
+		} else if preview.Estimate == nil || preview.Estimate.ActiveZonesPerHour != 7200 || preview.Estimate.SecondsSaved <= 0 {
+			t.Fatal("missing time estimate for the first offer")
+		}
 		if missingBase {
 			q := preview.QuickAscension
 			if q == nil || !q.Approximate || q.HighestZone != 20000 || q.RewardZone != 20000 || q.HeroSoulsEstimate == "" || preview.QuickAscensionError != "" {
@@ -69,7 +77,7 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 		} else if preview.QuickAscension != nil || preview.QuickAscensionError == "" {
 			t.Fatal("incomplete effects should only suppress the Quick Ascension forecast")
 		}
-		if err := previewTimelapse(context.Background(), path, path, nil, options); err == nil {
+		if err := previewTimelapse(context.Background(), path, path, nil, options, 0); err == nil {
 			t.Fatal("allowed overwriting the save")
 		}
 		unchanged, err := os.ReadFile(path)
@@ -79,7 +87,7 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := previewTimelapse(ctx, path, "", &bytes.Buffer{}, options); err != context.Canceled {
+	if err := previewTimelapse(ctx, path, "", &bytes.Buffer{}, options, 0); err != context.Canceled {
 		t.Fatalf("cancellation lost: %v", err)
 	}
 }

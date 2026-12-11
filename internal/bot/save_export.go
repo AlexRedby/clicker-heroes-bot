@@ -153,6 +153,15 @@ func (p *gamePipeline) exportFailed(err error) {
 	if p.export.status != "" {
 		reason += " (" + p.export.status + ")"
 	}
+	// A failed optional receipt must not make play depend on exporting
+	// the same unreadable save in a loop. A later shared save or F8 retries.
+	if p.export.goalsOnly && p.export.step == exportReadFile && p.options.achievements != nil {
+		p.export.interrupt()
+		p.export.requested, p.export.goalsOnly = false, false
+		p.options.achievements.dirty = false
+		fmt.Println(reason + "; continuing without achievement priorities")
+		return
+	}
 	reason += "; retrying navigation in 5s"
 	p.export.suspend()
 	p.export.nextAction = time.Now().Add(5 * time.Second)

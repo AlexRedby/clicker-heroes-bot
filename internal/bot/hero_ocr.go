@@ -86,10 +86,7 @@ func runTesseract(ctx context.Context, encoded []byte, args ...string) (string, 
 		wait.Record(time.Since(waitStart))
 	}
 	executionStart := time.Now()
-	if execution != nil {
-		defer func() { execution.Record(time.Since(executionStart)) }()
-	}
-	ctx, cancel := context.WithTimeout(ctx, ocrTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, ocrTimeout, errOCRBudget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tesseractExecutable, append([]string{"stdin", "stdout"}, args...)...)
 	// Keep crop OCR from creating competing OpenMP thread pools alongside SIFT.
@@ -99,6 +96,9 @@ func runTesseract(ctx context.Context, encoded []byte, args ...string) (string, 
 	stderr.n = 2048
 	cmd.Stderr = &stderr
 	output, err := cmd.Output()
+	if execution != nil {
+		execution.recordOCR(ctx, time.Since(executionStart), err)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
