@@ -231,6 +231,46 @@ func TestOnlyOwnedResetAdvancesRun(t *testing.T) {
 	}
 }
 
+func TestOwnedTranscensionRetainsOverallAllowance(t *testing.T) {
+	for _, current := range []string{"1/0", "1/1"} {
+		t.Run(current, func(t *testing.T) {
+			c := testConfig(t, 600, 0, 500)
+			l, err := Open(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bindFirst(t, l, c)
+			r, err := l.Reserve(500, "0/1", 600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.ConfirmSpent(r.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, invalid := range []string{"1/2", "2/0"} {
+				if err := l.ConfirmReset(c.ProfileID, "0/1", invalid, 300, 1, true); !errors.Is(err, ErrRun) {
+					t.Fatal(invalid, err)
+				}
+			}
+			if err := l.ConfirmReset(c.ProfileID, "0/1", current, 300, 1, true); err != nil {
+				t.Fatal(err)
+			}
+			l.Close()
+			l, err = Open(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if _, err := l.Reserve(101, current, 1000); !errors.Is(err, ErrNoFunds) {
+				t.Fatal("Transcension replenished allowance", err)
+			}
+			if _, err := l.Reserve(100, current, 1000); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestLegacyRunCannotReplenishCap(t *testing.T) {
 	c := testConfig(t, 700, 0, 500)
 	const legacy = `{"version":1,"profile_id":"profile-1","initial_allowance":700,"per_ascension_cap":500,"spent":500,"spent_by_ascension":`
@@ -436,6 +476,10 @@ func TestUnsupportedPlatformFailsClosedAndZeroPreviewReopens(t *testing.T) {
 	l, err := Open(c)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if second, err := Open(c); !errors.Is(err, ErrLocked) {
+		second.Close()
+		t.Fatal("zero-budget lock", err)
 	}
 	l.Close()
 	l, err = Open(c)

@@ -111,8 +111,12 @@ func (l *Ledger) ConfirmReset(profile, before, after string, beforeZone, resetZo
 	}
 	t, n, ok := counters(before)
 	u, m, valid := counters(after)
+	// A Transcension receipt verifies numAscensionsThisTranscension == 0.
+	// The separate numWorldResets counter can retain the previous total.
+	ascended := u == t && m == n+1
+	transcended := u == t+1 && (m == n || m == 0)
 	if !ownedReset || beforeZone <= 1 || resetZone != 1 || profile != l.st.ProfileID || before != l.st.Run.Current ||
-		!ok || !valid || !(u == t && m == n+1 || u == t+1 && m == 0) {
+		!ok || !valid || !(ascended || transcended) {
 		return ErrRun
 	}
 	l.st.Run = OrdinaryRun{Start: after, Current: after}
