@@ -73,6 +73,8 @@ func TestSIFTFishOnHeroScreens(t *testing.T) {
 		{"../../testdata/hero-panel-max.png", image.Pt(611, 978)},
 		{"../../testdata/hero-owned-disabled.png", image.Pt(1143, 671)},
 		{"../../testdata/fish-over-scrollbar.png", image.Pt(1211, 575)},
+		// Only the right edge of the fish is visible beside the reward dialog.
+		{"../../testdata/gild-chest-first-zone.png", image.Pt(1976, 373)},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			screen := loadTestImage(t, test.path)

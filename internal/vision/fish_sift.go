@@ -35,7 +35,8 @@ func NewFishDetector() (*FishDetector, error) {
 		return nil, fmt.Errorf("fish image must have an alpha channel")
 	}
 
-	contrast, sigma := 0.002, 0.8
+	// Higher contrast thresholds can lose the fish beside the reward dialog.
+	contrast, sigma := 0.006, 0.8
 	detector := &FishDetector{
 		sift:    gocv.NewSIFTWithParams(nil, nil, &contrast, nil, &sigma),
 		matcher: gocv.NewBFMatcherWithParams(gocv.NormL2, false),
