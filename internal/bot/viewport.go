@@ -39,17 +39,30 @@ func desktopPoint(point image.Point, pixels, desktop image.Rectangle) (image.Poi
 	return desktop.Min.Add(image.Pt((point.X-pixels.Min.X)*desktop.Dx()/pixels.Dx(), (point.Y-pixels.Min.Y)*desktop.Dy()/pixels.Dy())), nil
 }
 
+func (g viewportGeometry) valid() bool {
+	window, err := windowPixels(g.Scene, g.Capture)
+	return err == nil && !g.ROI.Empty() && g.ROI.In(window)
+}
+
 func (g viewportGeometry) point(p image.Point) (image.Point, error) {
-	if g.Scene.Window == "" || g.ROI.Empty() || !g.ROI.In(g.Capture) || !p.In(image.Rectangle{Max: g.ROI.Size()}) {
+	if !g.valid() || !p.In(image.Rectangle{Max: g.ROI.Size()}) {
 		return image.Point{}, fmt.Errorf("invalid viewport coordinate %v", p)
 	}
-	return desktopPoint(p.Add(g.ROI.Min), g.Capture, g.Scene.Desktop)
+	target, err := desktopPoint(p.Add(g.ROI.Min), g.Capture, g.Scene.Desktop)
+	// The crop rounds outwards, but input must stay inside the client.
+	if err != nil || !target.In(g.Scene.Bounds) {
+		return image.Point{}, fmt.Errorf("viewport coordinate %v maps outside the game window", p)
+	}
+	return target, nil
 }
 
 // Convert both edges with outward rounding; a partially offscreen window is unsupported.
 func windowPixels(scene nativeScene, pixels image.Rectangle) (image.Rectangle, error) {
 	b, d := scene.Bounds, scene.Desktop
-	if b.Empty() || d.Empty() || pixels.Empty() || !b.In(d) {
+	if scene.Window == "" || scene.Window == "!outside-game" || scene.Display == 0 || pixels.Empty() || pixels.Size() != scene.Pixels {
+		return image.Rectangle{}, fmt.Errorf("unverified display capture %v (expected %v)", pixels, scene.Pixels)
+	}
+	if b.Empty() || d.Empty() || !b.In(d) {
 		return image.Rectangle{}, fmt.Errorf("game window is clipped or spans displays")
 	}
 	x0, y0 := b.Min.X-d.Min.X, b.Min.Y-d.Min.Y

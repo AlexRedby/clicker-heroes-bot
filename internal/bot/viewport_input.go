@@ -11,12 +11,16 @@ import (
 
 // Each transaction gets closures bound to its immutable frame, never the latest capture.
 func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) heroInput {
+	valid := g.valid()
 	guard := func() error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if !valid {
+			return errInputContext
+		}
 		scene, err := readNativeScene()
-		if err != nil || scene != g.Scene || g.ROI.Empty() {
+		if err != nil || scene != g.Scene {
 			return errInputContext
 		}
 		return nil
@@ -57,6 +61,9 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 		if absDiff(actual.X, want.X) > 1 || absDiff(actual.Y, want.Y) > 1 {
 			return fmt.Errorf("native cursor %v did not reach %v", actual, want)
 		}
+		if actual != want && (!actual.In(g.Scene.Bounds) || !nativeTargetVisible(g.Scene, actual)) {
+			return errInputContext
+		}
 		return nil
 	}
 	settle := func(p image.Point, delay time.Duration) error {
@@ -76,7 +83,7 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 		}
 		return clickLeft(ctx, func(args ...interface{}) error {
 			if len(args) > 1 && args[1] == "down" {
-				if _, err := argument(p); err != nil {
+				if err := verify(p); err != nil {
 					return err
 				}
 			}

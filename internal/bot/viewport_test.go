@@ -11,8 +11,9 @@ func TestViewportGeometry(t *testing.T) {
 		for _, origin := range []image.Point{{0, 0}, {-1000, -600}, {400, -600}} {
 			capture := image.Rect(7, 9, 7+1000*scale.pixels, 9+600*scale.pixels)
 			desktop := image.Rectangle{Min: origin, Max: origin.Add(image.Pt(1000*scale.points, 600*scale.points))}
-			g := viewportGeometry{Scene: nativeScene{Window: "game", Desktop: desktop}, Capture: capture,
+			g := viewportGeometry{Scene: nativeScene{Window: "game", Display: 1, Desktop: desktop, Pixels: capture.Size()}, Capture: capture,
 				ROI: image.Rect(7+100*scale.pixels, 9+50*scale.pixels, 7+900*scale.pixels, 9+550*scale.pixels)}
+			g.Scene.Bounds = image.Rectangle{Min: origin.Add(image.Pt(100*scale.points, 50*scale.points)), Max: origin.Add(image.Pt(900*scale.points, 550*scale.points))}
 			point := image.Pt(300*scale.pixels, 200*scale.pixels)
 			got, err := g.point(point)
 			want := origin.Add(image.Pt(400*scale.points, 250*scale.points))
@@ -24,7 +25,6 @@ func TestViewportGeometry(t *testing.T) {
 					t.Fatalf("accepted outside %v", p)
 				}
 			}
-			g.Scene.Bounds = image.Rectangle{Min: origin.Add(image.Pt(100*scale.points, 50*scale.points)), Max: origin.Add(image.Pt(900*scale.points, 550*scale.points))}
 			roi, err := windowPixels(g.Scene, capture)
 			if err != nil || roi != g.ROI {
 				t.Fatalf("ROI=%v want=%v err=%v", roi, g.ROI, err)
@@ -40,6 +40,31 @@ func TestViewportGeometry(t *testing.T) {
 	}
 	if _, err := windowPixels(nativeScene{}, image.Rect(0, 0, 10, 10)); err == nil {
 		t.Fatal("empty desktop accepted")
+	}
+}
+
+func TestViewportRejectsUntrustedGeometry(t *testing.T) {
+	scene := nativeScene{Window: "game", Display: 1, Desktop: image.Rect(-800, -600, 0, 0),
+		Bounds: image.Rect(-799, -599, -101, -101), Pixels: image.Pt(1000, 750)}
+	capture := image.Rect(7, 9, 1007, 759)
+	window, err := windowPixels(scene, capture)
+	if err != nil || window != image.Rect(8, 10, 881, 633) {
+		t.Fatal(window, err)
+	}
+	g := viewportGeometry{Scene: scene, Capture: capture, ROI: window}
+	// The outward-rounded first pixel maps one desktop unit outside the window.
+	if _, err := g.point(image.Point{}); err == nil {
+		t.Fatal("accepted a pointer outside the native window")
+	}
+	if p, err := g.point(image.Pt(1, 1)); err != nil || p != scene.Bounds.Min {
+		t.Fatal(p, err)
+	}
+	if _, err := windowPixels(scene, capture.Inset(1)); err == nil {
+		t.Fatal("treated a partial capture as a scaled display")
+	}
+	g.ROI = window.Add(image.Pt(1, 0))
+	if _, err := g.point(image.Pt(100, 100)); err == nil {
+		t.Fatal("accepted a viewport extending past the client")
 	}
 }
 

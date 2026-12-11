@@ -24,17 +24,30 @@ func viewportRecognized(screen image.Image) bool {
 	if screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return false
 	}
-	if viewportHUD(screen) {
-		return true
-	}
 	c, err := recognizedGame(screen)
-	return err == nil && c.known && (c.saveMenu || c.ancientDialog || c.ascension || c.relicJunk || c.questDialog || c.mercenaryDialog || c.modal != noGildModal)
+	if err != nil || !c.known {
+		return false
+	}
+	// These dialogs are identified by their title alone. Require a second
+	// independent anchor before using their geometry for recovery.
+	if c.transcension || c.ancientSummon {
+		step := navigationTranscension
+		if c.ancientSummon {
+			step = navigationSummon
+		}
+		_, found, err := navigationControl(gameFrame{image: screen, context: c}, step)
+		return err == nil && found
+	}
+	return !gameScreenVisible(c) || viewportHUD(screen)
 }
 
 func findViewport(screen image.Image, window image.Rectangle) (image.Rectangle, error) {
+	if window.Empty() || !window.In(screen.Bounds()) {
+		return image.Rectangle{}, fmt.Errorf("game window outside captured display")
+	}
 	var found image.Rectangle
 	for _, candidate := range viewportCandidates(window) {
-		if !candidate.In(screen.Bounds()) || !viewportRecognized(compactCrop(screen, candidate)) {
+		if !viewportRecognized(compactCrop(screen, candidate)) {
 			continue
 		}
 		if !found.Empty() {
@@ -51,6 +64,7 @@ func findViewport(screen image.Image, window image.Rectangle) (image.Rectangle, 
 func (v *windowCapture) capture() (image.Image, error) {
 	currentScene := nativeScene{Window: "!outside-game"}
 	unavailable := func(reason string) (image.Image, error) {
+		v.geometry = viewportGeometry{}
 		return &viewportImage{Image: image.NewRGBA(image.Rect(0, 0, 1, 1)), reason: reason,
 			geometry: viewportGeometry{Scene: currentScene}}, nil
 	}
@@ -84,13 +98,8 @@ func (v *windowCapture) capture() (image.Image, error) {
 		}
 	}
 	crop := compactCrop(screen, geometry.ROI)
-	c, err := recognizedGame(crop)
-	if err != nil || !c.known {
+	if !viewportRecognized(crop) {
 		return unavailable("game viewport context not recognized")
-	}
-	// A normal HUD must keep its anchors; existing modals may dim them.
-	if !c.saveMenu && !c.ancientDialog && !c.ascension && !c.questDialog && !c.mercenaryDialog && !c.relicJunk && c.modal == noGildModal && !viewportHUD(crop) {
-		return unavailable("game viewport anchors changed")
 	}
 	if geometry != v.geometry {
 		fmt.Printf("viewport: window=%s display=%d desktop=%v capture=%v ROI=%v DPI=%d\n", scene.Window, scene.Display, scene.Desktop, geometry.Capture, geometry.ROI, scene.DPI)

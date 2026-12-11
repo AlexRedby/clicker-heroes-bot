@@ -15,11 +15,12 @@ func TestViewportNativeGuardAndRelease(t *testing.T) {
 	defer cancel()
 	var calls int
 	base := heroInput{keyTap: func(string) error { calls++; return nil }, keyToggle: func(string, string) error { calls++; return nil }, typeText: func(string) error { calls++; return nil }}
-	// This identity can never match the native PID/window-number format.
+	// Incomplete geometry must fail before any native query or input.
 	input := bindViewportInput(ctx, base, viewportGeometry{Scene: nativeScene{Window: "fixture-only"}, ROI: image.Rect(0, 0, 100, 100)})
 	for _, action := range []func() error{
 		func() error { return input.move(image.Pt(5, 5)) }, func() error { return input.click(image.Pt(5, 5)) },
 		func() error { return input.drag(image.Pt(5, 5), image.Pt(10, 10)) }, func() error { return input.keyTap("a") },
+		func() error { return input.scroll(image.Pt(5, 5), 1) },
 		func() error { return input.keyToggle("q", "down") }, func() error { return input.typeText("1") },
 	} {
 		if err := action(); !errors.Is(err, errInputContext) {
@@ -40,6 +41,9 @@ func TestViewportNativeGuardAndRelease(t *testing.T) {
 
 func TestViewportHUDAndDecorations(t *testing.T) {
 	game := exportFixture(t, "hero-panel-max.png", 1280)
+	if _, err := findViewport(game, image.Rect(0, -22, 1280, 720)); err == nil {
+		t.Fatal("visible HUD inside a clipped window established a viewport")
+	}
 	for _, frame := range []image.Rectangle{image.Rect(40, 60, 1320, 780), image.Rect(40, 38, 1320, 780), image.Rect(40, 38, 1320, 802)} {
 		desktop := image.NewRGBA(image.Rect(0, 0, 1500, 900))
 		draw.Draw(desktop, desktop.Bounds(), image.NewUniform(color.RGBA{30, 30, 30, 255}), image.Point{}, draw.Src)
@@ -67,6 +71,47 @@ func TestViewportHUDAndDecorations(t *testing.T) {
 	modal := exportFixture(t, "ancient-quantity.png", 1280)
 	if got, err := findViewport(modal, modal.Bounds()); err != nil || got != modal.Bounds() {
 		t.Fatal("verified modal failed to establish a recovery viewport", got, err)
+	}
+}
+
+func TestViewportRecoveryDialogs(t *testing.T) {
+	for _, tc := range []struct {
+		file string
+		step navigationStep
+		want image.Point
+	}{
+		{"ancient-summon-offers.png", navigationSummon, image.Pt(1049, 53)},
+		{"transcension-confirm.png", navigationTranscension, image.Pt(816, 540)},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			for _, width := range []int{1280, 2560} {
+				im := exportFixture(t, tc.file, width)
+				c, err := recognizedGame(im)
+				if err != nil || !c.known || gameScreenVisible(c) {
+					t.Fatalf("unexpected dialog context %+v, %v", c, err)
+				}
+				p, found, err := navigationControl(gameFrame{image: im, context: c}, tc.step)
+				if err != nil || !found {
+					t.Fatal("missing cancel control", err)
+				}
+				roi, err := findViewport(im, im.Bounds())
+				if err != nil || roi != im.Bounds() {
+					t.Fatalf("width %d: %v, %v", width, roi, err)
+				}
+				desktop := image.Rect(-1280, -720, 0, 0)
+				g := viewportGeometry{Scene: nativeScene{Window: "game", Display: 2, Pixels: im.Bounds().Size(),
+					Desktop: desktop, Bounds: desktop}, Capture: im.Bounds(), ROI: roi}
+				if got, err := g.point(p); err != nil || got != desktop.Min.Add(tc.want) {
+					t.Fatalf("width %d: cancel mapped to %v, %v", width, got, err)
+				}
+				covered := compactCrop(im, im.Bounds())
+				r := image.Rectangle{Min: p, Max: p}.Inset(-width / 20)
+				draw.Draw(covered, r, image.NewUniform(color.Black), image.Point{}, draw.Src)
+				if _, err := findViewport(covered, covered.Bounds()); err == nil {
+					t.Fatal("dialog title alone established a viewport")
+				}
+			}
+		})
 	}
 }
 
@@ -112,7 +157,9 @@ func TestViewportHUDAt640(t *testing.T) {
 func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{windowed: true, fishInterval: time.Second})
 	screen := image.NewRGBA(image.Rect(0, 0, 100, 100))
-	g := viewportGeometry{Scene: nativeScene{Window: "game", Display: 1, Bounds: image.Rect(20, 30, 120, 130), Desktop: image.Rect(0, 0, 500, 500)}, Capture: image.Rect(0, 0, 500, 500), ROI: image.Rect(20, 30, 120, 130)}
+	g := viewportGeometry{Scene: nativeScene{Window: "game", Display: 1, DPI: 96, Pixels: image.Pt(500, 500),
+		Bounds: image.Rect(20, 30, 120, 130), Desktop: image.Rect(0, 0, 500, 500)},
+		Capture: image.Rect(0, 0, 500, 500), ROI: image.Rect(20, 30, 120, 130)}
 	p.input.capture = func() (image.Image, error) { return &viewportImage{Image: screen, geometry: g}, nil }
 	p.readers.window = func() string { return "game" }
 	p.readers.context = func(image.Image) (gameContext, error) { return gameContext{known: true, bounds: screen.Bounds()}, nil }
@@ -140,9 +187,18 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 	if p.state[fishAnalysis].found {
 		t.Fatal("stale fish survived movement")
 	}
+	old = p.frame
+	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
+	g.Scene.DPI = 144
+	if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+		t.Fatal(err)
+	}
+	if p.layout == old.layout || len(p.queue) != 0 || p.frame.context.geometry != g {
+		t.Fatal("DPI change retained old decisions")
+	}
 	// A second native identity check after capture must reject a focus race.
 	p.readers.window = func() string { return "other" }
-	if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(3*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	if p.controls.isPaused() || p.frame.context.known || len(p.queue) != 0 {
@@ -151,7 +207,9 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 }
 
 func TestViewportInputBinding(t *testing.T) {
-	g := viewportGeometry{Scene: nativeScene{Window: "game", Desktop: image.Rect(-500, -300, 0, 200)}, Capture: image.Rect(0, 0, 500, 500), ROI: image.Rect(100, 50, 200, 150)}
+	g := viewportGeometry{Scene: nativeScene{Window: "game", Display: 1, Pixels: image.Pt(500, 500),
+		Desktop: image.Rect(-500, -300, 0, 200), Bounds: image.Rect(-400, -250, -300, -150)},
+		Capture: image.Rect(0, 0, 500, 500), ROI: image.Rect(100, 50, 200, 150)}
 	f := testPipelineFrame()
 	f.context.geometry = g
 	for _, tc := range []struct {

@@ -207,7 +207,7 @@ func nativeTargetVisible(scene nativeScene, point image.Point) bool {
 	got, _, _ := windowFromPoint.Call(*(*uintptr)(unsafe.Pointer(&p)))
 	root, _, _ := getAncestor.Call(got, gaRoot)
 	target, _, _ := getAncestor.Call(uintptr(hwnd), gaRoot)
-	return got != 0 && root == target
+	return got != 0 && root != 0 && root == target
 }
 
 func focusNativeWindow(key string) error {

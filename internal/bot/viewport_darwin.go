@@ -23,6 +23,15 @@ static bool r7_same_rect(CGRect a, CGRect b) {
 		&& fabs(a.size.width-b.size.width) < 1 && fabs(a.size.height-b.size.height) < 1;
 }
 
+// RobotGo accepts signed 32-bit coordinates. Rounding fractional AX bounds
+// outwards could include a point outside the focused window.
+static bool r7_integral_rect(CGRect r) {
+	return r.size.width > 0 && r.size.height > 0 && r.size.width <= INT32_MAX && r.size.height <= INT32_MAX
+		&& r.origin.x >= INT32_MIN && r.origin.y >= INT32_MIN
+		&& CGRectGetMaxX(r) <= INT32_MAX && CGRectGetMaxY(r) <= INT32_MAX
+		&& CGRectEqualToRect(r, CGRectIntegral(r));
+}
+
 typedef struct { int pid; unsigned int window, display; CGRect bounds, desktop; size_t pw, ph; char title[1024]; } R7Scene;
 
 static int r7_scene(R7Scene *out) {
@@ -58,9 +67,13 @@ static int r7_scene(R7Scene *out) {
 		if (!CGRectContainsRect(desktop,out->bounds)) continue;
 		if (out->display) { out->display=0; break; }
 		out->display=displays[i]; out->desktop=desktop;
-		out->pw=CGDisplayPixelsWide(displays[i]); out->ph=CGDisplayPixelsHigh(displays[i]);
+		// Match RobotGo's backing pixel scale, including scaled Retina modes.
+		CGDisplayModeRef mode=CGDisplayCopyDisplayMode(displays[i]);
+		if (!mode) goto done;
+		out->pw=CGDisplayModeGetPixelWidth(mode); out->ph=CGDisplayModeGetPixelHeight(mode);
+		CGDisplayModeRelease(mode);
 	}
-	if (out->display && out->pw && out->ph) status=0;
+	if (out->display && out->pw && out->ph && r7_integral_rect(out->desktop) && r7_integral_rect(out->bounds)) status=0;
 done:
 	if (title) CFRelease(title);
 	if (win) CFRelease(win);
@@ -145,8 +158,7 @@ func windowedPreflight() error {
 }
 
 func cgRectangle(r C.CGRect) image.Rectangle {
-	return image.Rect(int(math.Floor(float64(r.origin.x))), int(math.Floor(float64(r.origin.y))),
-		int(math.Ceil(float64(r.origin.x+r.size.width))), int(math.Ceil(float64(r.origin.y+r.size.height))))
+	return image.Rect(int(r.origin.x), int(r.origin.y), int(r.origin.x+r.size.width), int(r.origin.y+r.size.height))
 }
 
 func windowedHookPreflight() error {
