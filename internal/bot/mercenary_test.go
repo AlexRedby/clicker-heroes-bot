@@ -42,7 +42,7 @@ func TestMercenaryAchievementQuestPriority(t *testing.T) {
 		{"empty offers", nil, achievementgoal.QuestPriority{GoalID: 113, Reward: "gold"}, -1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := chooseMercenaryQuestForGoal(test.quests, test.priority); got != test.want {
+			if got := chooseMercenaryQuestForGoal(test.quests, test.priority, true); got != test.want {
 				t.Fatalf("selected=%d want=%d", got, test.want)
 			}
 		})

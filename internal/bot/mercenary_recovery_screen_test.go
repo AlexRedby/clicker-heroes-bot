@@ -101,3 +101,35 @@ func TestMercenaryRecoveryTraitsRequireKnownBonus(t *testing.T) {
 		}
 	}
 }
+
+func TestMercenaryRecoveryUnreadableDeadTraitsRemainDeferred(t *testing.T) {
+	if os.Getenv("REQUIRE_OCR_TESTS") == "" {
+		t.Skip("set REQUIRE_OCR_TESTS=1")
+	}
+	for _, divisor := range []int{1, 2, 4} {
+		dead := mercenaryScaled(t, "../../testdata/mercenary-dead.png", divisor)
+		row := mercenaryRows(dead)[1]
+		if divisor != 4 {
+			// An obscured bonus must not be interpreted as a card without ruby
+			// bonuses or remaining lives, even when its level is readable.
+			obscured := image.NewRGBA(dead.Bounds())
+			draw.Draw(obscured, obscured.Bounds(), dead, dead.Bounds().Min, draw.Src)
+			w, h := dead.Bounds().Dx(), dead.Bounds().Dy()
+			region := image.Rect(w*92/1000, row.Y+h*20/1000, w*220/1000, row.Y+h*60/1000)
+			draw.Draw(obscured, region, image.NewUniform(color.Black), image.Point{}, draw.Src)
+			dead = obscured
+		}
+		// At 640x360, accept only the true traits or a safe refusal; do not
+		// require OCR to keep failing if recognition improves.
+		card, err := readMercenaryDeadCard(context.Background(), dead, row)
+		if divisor == 4 && err == nil {
+			if card.traits != (mercenaryRecoveryTraits{Known: true, Level: 10, RubyBonusPercent: 8}) {
+				t.Fatalf("misread small dead card=%+v", card)
+			}
+			continue
+		}
+		if err == nil || card.traits.Known || card.revive != (image.Point{}) || card.bury != (image.Point{}) {
+			t.Fatalf("scale 1/%d ambiguous dead card=%+v err=%v", divisor, card, err)
+		}
+	}
+}

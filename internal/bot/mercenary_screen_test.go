@@ -304,7 +304,7 @@ func TestMercenaryParsingRejectsAmbiguity(t *testing.T) {
 			t.Fatalf("accepted ambiguous duration %q", raw)
 		}
 	}
-	for _, raw := range []string{"Revive: 30 rubies", "Reroll 30 rubies", "Reward: unknown"} {
+	for _, raw := range []string{"Revive: 30 rubies", "Reroll 30 rubies", "Reward: unknown", "Reward: Mercenary", "Reward: Hire New Mercenary for 400 Rubies"} {
 		if _, ok := parseMercenaryReward(raw); ok {
 			t.Fatalf("accepted unsafe reward %q", raw)
 		}

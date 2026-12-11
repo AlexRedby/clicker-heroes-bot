@@ -162,6 +162,51 @@ func mercenaryDead(screen image.Image, row image.Point) bool {
 	return mercenaryTemplate(screen, region, "mercenaries/tombstone.png", image.Pt(127, 151))
 }
 
+// The wide Hire button below the last card is evidence of a vacancy only.
+// Its own confirmation costs rubies. Never return it as a click target.
+func mercenaryVacancy(ctx context.Context, screen image.Image, last image.Point) (vacant, clipped bool) {
+	b := screen.Bounds()
+	w, h := b.Dx(), b.Dy()
+	y := last.Y + h*105/1000
+	if y >= b.Max.Y {
+		return false, false
+	}
+	for _, x := range []int{140, 342} {
+		r, g, blue := rgb(screen.At(b.Min.X+w*x/1000, y))
+		if g < 185 || g-r < 55 || g-blue < 55 {
+			return false, false
+		}
+	}
+	region := image.Rect(b.Min.X+w*148/1000, last.Y+h*95/1000, b.Min.X+w*335/1000, last.Y+h*154/1000)
+	if !region.In(b) {
+		return false, true
+	}
+	raw, err := readMercenaryButtons(ctx, screen, region, max(2, 4096/w), 7)
+	return err == nil && strings.EqualFold(strings.Join(strings.Fields(raw), ""), "HireNewMercenary"), false
+}
+
+// The +1 New Mercenary reward shows a yellow plume over a teal helmet.
+// Inspect only the reward icon, away from portraits and recruitment speed text.
+func mercenaryRecruitIcon(screen image.Image, row image.Point) bool {
+	b := screen.Bounds()
+	w, h := b.Dx(), b.Dy()
+	icon := image.Rect(b.Min.X+w*384/1000, row.Y-h*35/1000, b.Min.X+w*425/1000, row.Y+h*35/1000)
+	plume, helmet := 0, 0
+	for y := icon.Min.Y; y < icon.Max.Y; y++ {
+		for x := icon.Min.X; x < icon.Max.X; x++ {
+			r, g, blue := rgb(screen.At(x, y))
+			if y < row.Y && r > 165 && g > 145 && blue < 110 {
+				plume++
+			}
+			if blue > r+50 && g > r+40 && blue >= g && blue-g < 50 {
+				helmet++
+			}
+		}
+	}
+	area := icon.Dx() * icon.Dy()
+	return area > 0 && plume*100 >= 4*area && helmet*5 >= area
+}
+
 func readMercenaryButtons(ctx context.Context, screen image.Image, region image.Rectangle, scale, psm int, formats ...string) (string, error) {
 	if scale >= 6 {
 		// At 640px, thresholding first destroys the small rounded glyph strokes.
@@ -211,6 +256,12 @@ func parseMercenaryReward(raw string) (string, bool) {
 	if match == nil {
 		return "", false
 	}
+	if strings.Contains(match[1], "mercenary") {
+		if match[1] == "+1 new mercenary" {
+			return "recruitment", true
+		}
+		return "", false
+	}
 	words := strings.FieldsFunc(match[1], func(r rune) bool { return r < 'a' || r > 'z' })
 	for _, word := range words {
 		switch word {
@@ -224,8 +275,6 @@ func parseMercenaryReward(raw string) (string, bool) {
 			return "hero souls", true
 		case "skill", "skills":
 			return "skills", true
-		case "mercenary":
-			return "recruitment", true
 		}
 	}
 	return "", false
@@ -259,6 +308,7 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 		if len(rows) == 0 {
 			return out, fmt.Errorf("mercenary roster cards not recognized")
 		}
+		out.vacancy, out.clippedHire = mercenaryVacancy(ctx, screen, rows[len(rows)-1])
 		living := rows[:0]
 		for _, point := range rows {
 			if mercenaryDead(screen, point) {
@@ -319,11 +369,18 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 			compact := strings.ToLower(strings.Join(strings.Fields(label), ""))
 			switch {
 			case compact == "collect":
-				out.collect = append(out.collect, point)
+				if mercenaryRecruitIcon(screen, point) {
+					out.recruitReward = point
+				} else {
+					out.collect = append(out.collect, point)
+				}
 			case compact == "startquest":
 				out.start = append(out.start, point)
 			case mercenaryTimer.MatchString(label):
 				out.running = append(out.running, point)
+				if mercenaryRecruitIcon(screen, point) {
+					out.recruiting = true
+				}
 			case strings.Contains(compact, "revive") || strings.Contains(compact, "bury"): // Never spend rubies or remove a mercenary.
 			default:
 				return out, fmt.Errorf("unreadable mercenary row button at (%d, %d): %q", point.X, point.Y, label)

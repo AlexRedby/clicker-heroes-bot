@@ -18,6 +18,9 @@ type mercenaryObservation struct {
 	frame                   gameFrame
 	notify                  bool
 	collect, start, running []image.Point
+	vacancy, clippedHire    bool
+	recruiting              bool
+	recruitReward           image.Point
 	dead                    []image.Point
 	deadCards               []mercenaryDeadCard
 	recovery                *mercenaryRecoveryPrompt
@@ -49,6 +52,7 @@ const (
 type mercenaryCommand struct {
 	step     mercenaryStep
 	quest    int
+	recruit  bool
 	recovery mercenaryRecoveryMethod
 }
 
@@ -72,6 +76,8 @@ type mercenaryPlanner struct {
 	bottomVisited         bool
 	aborting              bool
 	collectOnly           bool
+	vacancy, recruiting   bool
+	recruitClaimed        bool
 	questRow              image.Point
 	questPriority         achievementgoal.QuestPriority
 	deathLogged           bool
@@ -117,15 +123,15 @@ func mercenaryQuestRank(q mercenaryQuest) int {
 }
 
 func chooseMercenaryQuest(quests []mercenaryQuest) int {
-	return chooseMercenaryQuestForGoal(quests, achievementgoal.QuestPriority{})
+	return chooseMercenaryQuestForGoal(quests, achievementgoal.QuestPriority{}, true)
 }
 
-func chooseMercenaryQuestForGoal(quests []mercenaryQuest, priority achievementgoal.QuestPriority) int {
+func chooseMercenaryQuestForGoal(quests []mercenaryQuest, priority achievementgoal.QuestPriority, allowRecruit bool) int {
 	// Keep recruitment first, then shortest matching goals, then ordinary ranking.
 	best, group, rank := -1, 3, int(^uint(0)>>1)
 	for i, q := range quests {
 		r := mercenaryQuestRank(q)
-		if r < 0 {
+		if r < 0 || r == 0 && !allowRecruit {
 			continue
 		}
 		g := 2
@@ -199,7 +205,7 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 		case openMercenaries:
 			confirmed = mainRoster
 		case claimMercenaryReward:
-			confirmed = mainRoster
+			confirmed = mainRoster && (!a.mercenary.recruit || o.readable && o.recruitReward == (image.Point{}))
 		case openMercenaryQuest, claimAndOpenMercenaryQuest:
 			confirmed = o.frame.context.questDialog
 		case selectMercenaryQuest:
@@ -243,6 +249,7 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 				p.returnHeroes = false
 				p.questRow = image.Point{}
 				p.roster = nil
+				p.vacancy, p.recruiting, p.recruitClaimed = false, false, false
 				p.deathLogged = false
 				p.recoveryRow = nil
 				p.recoverySubmitted = false
@@ -261,6 +268,7 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 				// Recovery can reorder every row. Only its confirmed closure retires
 				// the old click plan; a fresh roster read supplies the new positions.
 				p.roster = nil
+				p.vacancy = false
 				p.topVisited, p.bottomVisited = false, false
 				p.recoveryRow = nil
 				p.recoverySubmitted = false
@@ -287,6 +295,8 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 		p.deathLogged = true
 	}
 	if p.roster == nil && o.readable && o.frame.context.mercenaries && !o.frame.context.questDialog && !o.frame.context.mercenaryDialog {
+		p.vacancy = p.vacancy || o.vacancy
+		p.recruiting = p.recruiting || o.recruiting || o.recruitReward != (image.Point{})
 		roster := o
 		roster.collect = append([]image.Point(nil), o.collect...)
 		roster.start = append([]image.Point(nil), o.start...)
@@ -382,8 +392,8 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 		} else if o.selected >= 0 {
 			p.aborting = true
 			return p.action(now)
-		} else if index := chooseMercenaryQuestForGoal(o.quests, p.questPriority); index >= 0 {
-			a.mercenary = mercenaryCommand{step: selectMercenaryQuest, quest: index}
+		} else if index := chooseMercenaryQuestForGoal(o.quests, p.questPriority, p.vacancy && !p.recruiting); index >= 0 {
+			a.mercenary = mercenaryCommand{step: selectMercenaryQuest, quest: index, recruit: o.quests[index].reward == "recruitment"}
 			a.point = o.quests[index].point
 		} else {
 			p.aborting = true
@@ -400,12 +410,24 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 		p.collectOnly = false
 	}
 	if !p.aborting || p.collectOnly {
+		if o.clippedHire && o.thumbFound && o.top && !o.bottom && !p.bottomVisited && !p.recruiting && !p.vacancy {
+			// Reveal a clipped footer before assigning all visible workers.
+			a.mercenary.step, a.point = scrollMercenariesBottom, o.thumb
+			a.target = mercenaryPoint(c.bounds, 458, 964)
+			return a, true
+		}
 		if !p.topVisited && o.thumbFound && !o.top {
 			a.mercenary.step, a.point = scrollMercenariesTop, o.thumb
 			a.target = mercenaryPoint(c.bounds, 458, 387)
 			return a, true
 		}
 		p.topVisited = true
+		if o.recruitReward != (image.Point{}) && !p.recruitClaimed {
+			// A new card can shift the list. Never pair this Collect with Start.
+			a.mercenary = mercenaryCommand{step: claimMercenaryReward, recruit: true}
+			a.point = o.recruitReward
+			return a, true
+		}
 		if len(o.collect) > 0 {
 			a.mercenary.step, a.point = claimMercenaryReward, o.collect[0]
 			if !p.aborting {
@@ -482,8 +504,18 @@ func (p *mercenaryPlanner) sent(a gameAction, now time.Time) {
 		// Accepted clicks consume the plan; the game applies them without another row read.
 		p.consumeRow(a.point)
 	case selectMercenaryQuest:
+		if a.mercenary.recruit {
+			p.recruiting = true
+		}
 		fmt.Println("mercenary quest sent")
 	case claimMercenaryReward:
+		if a.mercenary.recruit {
+			p.recruitClaimed = true
+			p.vacancy = false
+			p.roster = nil
+			p.topVisited, p.bottomVisited = false, false
+			break
+		}
 		p.consumeRow(a.point)
 	case scrollMercenariesTop, scrollMercenariesBottom:
 		p.roster = nil
