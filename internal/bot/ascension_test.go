@@ -252,6 +252,7 @@ func TestAscensionPipelineIsolationAndPause(t *testing.T) {
 	if err := p.accept(context.Background(), observation{kind: fishAnalysis, frame: p.frame, found: true}, now); err != nil || len(p.queue) != 0 {
 		t.Fatal("late fish observation escaped modal isolation")
 	}
+	t.Chdir(t.TempDir())
 	reset := p.frame
 	reset.id++
 	reset.context = gameContext{known: true, heroes: true, bounds: screen.Bounds()}

@@ -75,6 +75,7 @@ func TestAutoClickerNativePool(t *testing.T) {
 
 func TestAutoClickerPlacementAndAcknowledgement(t *testing.T) {
 	s := loadTestImage(t, "../../testdata/hero-startup-zero.png")
+	t.Chdir(t.TempDir())
 	now := time.Now()
 	f := gameFrame{id: 1, generation: 2, layout: 3, at: now, image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}
 	monster := image.Pt(s.Bounds().Dx()*3/4, s.Bounds().Dy()/2)
@@ -169,6 +170,7 @@ func TestAutoClickerPlacementAndAcknowledgement(t *testing.T) {
 
 func TestAutoClickerNoReplayAndInputGuards(t *testing.T) {
 	s := loadTestImage(t, "../../testdata/hero-startup-zero.png")
+	t.Chdir(t.TempDir())
 	now := time.Now()
 	f := gameFrame{id: 1, generation: 2, layout: 3, at: now, image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}
 	point := image.Pt(s.Bounds().Dx()*3/4, s.Bounds().Dy()/2)

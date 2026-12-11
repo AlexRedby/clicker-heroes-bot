@@ -276,6 +276,7 @@ func TestAscensionFirstRunOwnedDialogRetriesThenConfirms(t *testing.T) {
 		t.Fatal("confirmation not submitted exactly once", clicks, p.ascension.step)
 	}
 	screen = loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
+	t.Chdir(t.TempDir())
 	at := now.Add(3 * time.Second)
 	if err := p.capture(context.Background(), at, jobs); err != nil {
 		t.Fatal(err)

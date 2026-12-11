@@ -107,6 +107,7 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 			ctx := context.Background()
 			now := time.Now()
 			screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
+			t.Chdir(t.TempDir())
 			c := gameContext{known: true, heroes: true, bounds: screen.Bounds(), window: "game"}
 			available := 1
 			p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{
@@ -446,5 +447,62 @@ func TestAutoClickerVisibleFooterBeforeHeroSetup(t *testing.T) {
 	a, ok = p.nextAction(now)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerMonster {
 		t.Fatalf("last remaining clicker left unused: %+v %t", a, ok)
+	}
+}
+
+func TestAutoClickerReserveRevalidatesQueuedPlacements(t *testing.T) {
+	f := clickerPreparationFrame(t)
+	footer, found, err := readHeroUpgradeButton(context.Background(), f.image)
+	if err != nil || !found {
+		t.Fatal("native footer missing", found, err)
+	}
+	monster := image.Pt(f.context.bounds.Dx()*3/4, f.context.bounds.Dy()/2)
+	for _, target := range []autoClickerTarget{autoClickerMonster, autoClickerUpgrades} {
+		for _, available := range []int{1, 2} {
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
+			p.frame, p.generation, p.layout = f, f.generation, f.layout
+			p.startup, p.startupCheck = noStartup, false
+			point := footer
+			if target == autoClickerMonster {
+				point = monster
+				p.clickers.footerAttempted = true
+			}
+			pool := autoClickerPool{known: true, available: available, total: 3}
+			a, ok := p.clickers.command(f, pool, target, point)
+			if !ok {
+				t.Fatal("ordinary assignment was not planned", target, available)
+			}
+			p.enqueue(gameAction{kind: placeOwnedClicker, frame: f, point: point, clicker: a}, f.at)
+			p.clickers.beginIdlePreparation(f)
+			if _, ok := p.clickers.command(f, pool, target, point); ok != (available > 1) {
+				t.Fatal("newly planned input did not honor the reserve", target, available, ok)
+			}
+			if _, ok := p.nextAction(f.at); ok != (available > 1) {
+				t.Fatal("queued input did not honor the newly activated reserve", target, available, ok)
+			}
+			if _, exists := p.queue[placeOwnedClicker]; exists {
+				t.Fatal("submitted or rejected placement remained queued")
+			}
+		}
+	}
+}
+
+func TestAutoClickerPlanningRejectsStalePoolContext(t *testing.T) {
+	f := clickerPreparationFrame(t)
+	for _, mutation := range []func(*gameFrame){
+		func(f *gameFrame) { f.generation++ },
+		func(f *gameFrame) { f.layout++ },
+		func(f *gameFrame) { f.id++ },
+		func(f *gameFrame) { f.context.window = "another window" },
+	} {
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{autoClickers: true})
+		p.frame = f
+		before := f
+		mutation(&before)
+		p.state[autoClickerAnalysis] = observation{frame: before, clickerPool: autoClickerPool{known: true, available: 3, total: 3}}
+		p.planAutoClickers(f.at)
+		if _, exists := p.queue[placeOwnedClicker]; exists {
+			t.Fatal("pool OCR from another frame context authorized placement")
+		}
 	}
 }

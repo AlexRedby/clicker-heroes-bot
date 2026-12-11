@@ -81,11 +81,14 @@ type autoClickerPlanner struct {
 	blocked         bool // An uncertain monster placement blocks only monster replay.
 	lastPool        autoClickerPool
 	lastPoolFrame   gameFrame
+	reserveIdle     bool
+	reserveAfter    uint64
+	uncertainFooter bool // Idle preparation must reconcile ambiguous footer input too.
 }
 
 func (p *autoClickerPlanner) command(frame gameFrame, pool autoClickerPool, target autoClickerTarget, point image.Point) (autoClickerCommand, bool) {
 	a := autoClickerCommand{frame: frame, pool: pool, target: target, point: point}
-	if p.pending != nil || p.blocked && target == autoClickerMonster || !pool.known || pool.available <= 0 || !autoClickerTargetValid(a) {
+	if p.pending != nil || p.blocked && target == autoClickerMonster || !pool.known || pool.available <= 0 || !autoClickerTargetValid(a) || !p.commandAllowed(a) {
 		return a, false
 	}
 	if target == autoClickerUpgrades && (p.footerAttempted || p.footerPasses > 0 || pool.total == 1) {
@@ -132,7 +135,8 @@ func (p *autoClickerPlanner) observe(frame gameFrame, pool autoClickerPool, now 
 }
 
 func (p *autoClickerPlanner) rememberPool(frame gameFrame, pool autoClickerPool) {
-	if !pool.known || frame.image == nil || frame.id <= p.lastPoolFrame.id {
+	// An unreadable newer observation invalidates earlier readiness too.
+	if frame.id <= p.lastPoolFrame.id {
 		return
 	}
 	p.lastPool, p.lastPoolFrame = pool, frame
@@ -152,6 +156,7 @@ func (p *autoClickerPlanner) recover(frame gameFrame, pool autoClickerPool) bool
 	p.blocked = false
 	p.footerAttempted = false
 	p.footerPasses = 0
+	p.uncertainFooter = false
 	return changed
 }
 
@@ -192,7 +197,7 @@ func (p *autoClickerPlanner) unconfirmed(frame gameFrame, pool autoClickerPool) 
 	if target == autoClickerUpgrades {
 		// An occupied footer is a native no-op. Retry only during a later recovery cycle.
 		p.footerAttempted = true
-		p.pending = nil
+		p.uncertainFooter = true
 		fmt.Println("Auto Clicker footer placement unconfirmed; retaining ordinary upgrade clicks")
 		return
 	}
@@ -221,12 +226,13 @@ func autoClickerTargetValid(a autoClickerCommand) bool {
 }
 
 func autoClickerCommandStable(a autoClickerCommand, current gameFrame) bool {
-	if !a.pool.known || a.pool.available <= 0 || !autoClickerTargetValid(a) || !bootstrapHeroes(current.context) ||
-		current.generation != a.frame.generation || current.layout != a.frame.layout || current.id < a.frame.id ||
-		current.context != a.frame.context || current.image == nil || current.image.Bounds() != a.frame.image.Bounds() {
-		return false
-	}
-	return autoClickerPoolStable(a.frame.image, current.image) && (a.target != autoClickerUpgrades || heroUpgradeButtonStable(a.frame.image, current.image, a.point))
+	return a.pool.known && a.pool.available > 0 && autoClickerTargetValid(a) && autoClickerPoolFrameStable(a.frame, current) &&
+		(a.target != autoClickerUpgrades || heroUpgradeButtonStable(a.frame.image, current.image, a.point))
+}
+
+func autoClickerPoolFrameStable(before, current gameFrame) bool {
+	return bootstrapHeroes(current.context) && current.generation == before.generation && current.layout == before.layout &&
+		current.id >= before.id && current.context == before.context && autoClickerPoolStable(before.image, current.image)
 }
 
 // Reconcile pool OCR with a newer shared footer/capture frame without another OCR call.

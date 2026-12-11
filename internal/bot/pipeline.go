@@ -1654,7 +1654,7 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 			p.hero.nextScan = now
 			continue
 		}
-		if kind == placeOwnedClicker && (p.clickers.pending != nil || p.clickers.blocked && action.clicker.target == autoClickerMonster || !autoClickerCommandStable(action.clicker, p.frame)) {
+		if kind == placeOwnedClicker && (p.clickers.pending != nil || p.clickers.blocked && action.clicker.target == autoClickerMonster || !p.clickers.commandAllowed(action.clicker) || !autoClickerCommandStable(action.clicker, p.frame)) {
 			delete(p.queue, kind)
 			continue
 		}

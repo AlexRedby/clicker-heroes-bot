@@ -28,6 +28,7 @@ func TestAutoClickerRecoveryRequiresFreshRecognizedPool(t *testing.T) {
 
 func TestAutoClickerFailedMonsterCanRecoverAndRetry(t *testing.T) {
 	s := loadTestImage(t, "../../testdata/hero-startup-zero.png")
+	t.Chdir(t.TempDir())
 	now := time.Now()
 	frame := gameFrame{id: 40, generation: 2, layout: 3, at: now, image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}
 	point := image.Pt(s.Bounds().Dx()*3/4, s.Bounds().Dy()/2)

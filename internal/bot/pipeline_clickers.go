@@ -11,7 +11,7 @@ func (p *gamePipeline) planAutoClickers(now time.Time) {
 		return
 	}
 	out := p.state[autoClickerAnalysis]
-	if out.frame.id == 0 || !out.clickerPool.known || out.clickerPool.available == 0 || !autoClickerPoolStable(out.frame.image, p.frame.image) {
+	if out.frame.id == 0 || !out.clickerPool.known || out.clickerPool.available == 0 || !autoClickerPoolFrameStable(out.frame, p.frame) {
 		return
 	}
 	if !p.clickerFooterUntil.IsZero() && !now.Before(p.clickerFooterUntil) && !p.startupFooterGrace(now) {
