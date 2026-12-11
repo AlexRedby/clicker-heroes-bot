@@ -5,16 +5,21 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"clicker-heroes-bot/internal/achievementgoal"
 	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 type achievementSession struct {
-	path     string
-	state    achievementgoal.State
-	priority achievementgoal.QuestPriority
-	dirty    bool
+	path        string
+	state       achievementgoal.State
+	priority    achievementgoal.QuestPriority
+	combat      *achievementgoal.CombatPriority
+	remaining   int64
+	until       time.Time
+	lastAttempt *achievementgoal.CombatPriority
+	dirty       bool
 }
 
 func loadAchievementSession(path string) (*achievementSession, error) {
@@ -35,6 +40,7 @@ func (s *achievementSession) acceptSnapshot(save *ancientcalc.AchievementState, 
 		return nil
 	}
 	s.priority, s.dirty = achievementgoal.QuestPriority{}, true
+	s.combat = nil
 	if readErr != nil {
 		return readErr
 	}
@@ -52,6 +58,17 @@ func (s *achievementSession) acceptSnapshot(save *ancientcalc.AchievementState, 
 		return err
 	}
 	s.state, s.priority, s.dirty = next, report.QuestPriority, false
+	// A repeated export (including a quest receipt) cannot refill a burst
+	// without evidence that the assisted counter actually advanced.
+	if goal := report.CombatPriority; goal != nil && (s.lastAttempt == nil ||
+		goal.GoalID != s.lastAttempt.GoalID || goal.Current > s.lastAttempt.Current) {
+		s.combat = goal
+		s.remaining = 300
+		if goal.Counter == "totalClicks" {
+			s.remaining = min(s.remaining, goal.Target-goal.Current)
+		}
+		s.until = time.Now().Add(2 * time.Minute)
+	}
 	return nil
 }
 

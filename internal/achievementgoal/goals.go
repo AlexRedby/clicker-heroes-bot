@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -44,6 +45,31 @@ func Catalog() []Definition {
 type Config struct {
 	// Order resolves competing priorities. Unknown IDs remain reportable.
 	Goals []int `json:"goals"`
+}
+
+func (c Config) RequiresMercenaries() bool {
+	return c.includes(func(d Definition) bool { return questPriority(d).GoalID != 0 })
+}
+
+func (c Config) RequiresProgression() bool {
+	return c.includes(combatGoal)
+}
+
+func combatGoal(d Definition) bool {
+	switch d.Counter {
+	case "totalClicks", "totalBossKills", "totalHeroLevels", "highestFinishedZone", "transcendentHighestFinishedZone":
+		return true
+	}
+	return false
+}
+
+func (c Config) includes(match func(Definition) bool) bool {
+	for _, d := range Catalog() {
+		if d.Live && slices.Contains(c.Goals, d.ID) && match(d) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c Config) Validate() error {
@@ -144,11 +170,21 @@ func (p QuestPriority) Matches(reward string, duration time.Duration) bool {
 }
 
 type Report struct {
-	Build           string        `json:"build"`
-	OwnershipKnown  bool          `json:"ownershipKnown"`
-	OwnershipReason string        `json:"ownershipReason,omitempty"`
-	Goals           []Progress    `json:"goals"`
-	QuestPriority   QuestPriority `json:"questPriority"`
+	Build           string          `json:"build"`
+	OwnershipKnown  bool            `json:"ownershipKnown"`
+	OwnershipReason string          `json:"ownershipReason,omitempty"`
+	Goals           []Progress      `json:"goals"`
+	QuestPriority   QuestPriority   `json:"questPriority"`
+	CombatPriority  *CombatPriority `json:"combatPriority,omitempty"`
+}
+
+// Combat and free quest selection do not compete for the same decisions.
+// Each follows the configured order independently.
+type CombatPriority struct {
+	GoalID  int    `json:"goalId"`
+	Counter string `json:"counter"`
+	Current int64  `json:"current"`
+	Target  int64  `json:"target"`
 }
 
 // Evaluate uses one fresh snapshot. Missing/unknown counters never activate a
@@ -215,34 +251,25 @@ func (s *State) Evaluate(save ancientcalc.AchievementState) (Report, error) {
 			if p.Reason == "" {
 				p.Reason = "unknown counter"
 			}
-		} else {
-			priority := questPriority(d)
-			if priority.GoalID == 0 {
-				p.Status, p.Reason = "awaiting_native", strategyGate(d.Counter)
-			} else if out.QuestPriority.GoalID != 0 {
+		} else if combatGoal(d) && err == nil {
+			if out.CombatPriority != nil {
+				p.Status, p.Reason = "queued", fmt.Sprintf("waiting for goal %d", out.CombatPriority.GoalID)
+			} else {
+				p.Status = "active"
+				out.CombatPriority = &CombatPriority{GoalID: id, Counter: d.Counter, Current: p.Current, Target: target}
+			}
+		} else if priority := questPriority(d); priority.GoalID != 0 {
+			if out.QuestPriority.GoalID != 0 {
 				p.Status, p.Reason = "queued", fmt.Sprintf("waiting for goal %d", out.QuestPriority.GoalID)
 			} else {
 				p.Status, out.QuestPriority = "active", priority
 			}
+		} else {
+			p.Status, p.Reason = "awaiting_native", "execution strategy requires native control evidence"
 		}
 		out.Goals = append(out.Goals, p)
 	}
 	return out, nil
-}
-
-func strategyGate(counter string) string {
-	switch counter {
-	case "totalClicks":
-		return "requires verified bounded monster input and owned Auto Clicker placement"
-	case "totalBossKills":
-		return "requires verified boss selection, repeat kills and return to progression"
-	case "totalHeroLevels":
-		return "requires verified early-hero level purchases and restoration of latest-hero progression"
-	case "highestFinishedZone", "transcendentHighestFinishedZone":
-		return "requires verified bounded zone/progression controls; no reset solely for a goal"
-	default:
-		return "execution strategy requires native control evidence"
-	}
 }
 
 func questPriority(d Definition) QuestPriority {

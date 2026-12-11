@@ -75,9 +75,12 @@ func TestUnsupportedAndNativeGates(t *testing.T) {
 			t.Fatalf("unsupported %d: %+v", i, r.Goals[i])
 		}
 	}
-	for _, p := range r.Goals[4:] {
-		if p.Status != "awaiting_native" || !p.CounterKnown || p.Current != 0 || p.Reason == "" {
-			t.Fatalf("native gate: %+v", p)
+	if r.CombatPriority == nil || r.CombatPriority.GoalID != 5 || r.Goals[4].Status != "active" {
+		t.Fatalf("combat priority lost alongside quests: %+v", r)
+	}
+	for _, p := range r.Goals[5:] {
+		if p.Status != "queued" || !p.CounterKnown || p.Current != 0 || p.Reason == "" {
+			t.Fatalf("combat order: %+v", p)
 		}
 	}
 	s.Config.Goals = []int{113}
@@ -90,6 +93,48 @@ func TestUnsupportedAndNativeGates(t *testing.T) {
 	r, err = s.Evaluate(save)
 	if err != nil || len(r.Goals) != 0 || r.QuestPriority != (QuestPriority{}) {
 		t.Fatalf("no goal: %+v %v", r, err)
+	}
+}
+
+func TestCombatPrioritiesAdvanceOnlyWithSaveEvidence(t *testing.T) {
+	s := State{Config: Config{Goals: []int{5, 21, 29, 1, 153}}}
+	for _, id := range s.Config.Goals {
+		if !(Config{Goals: []int{113, id}}).RequiresProgression() {
+			t.Fatalf("missing progression requirement for %d", id)
+		}
+	}
+	if (Config{Goals: []int{113, 9, 999, 112, 143}}).RequiresProgression() {
+		t.Fatal("quest, inactive or unknown IDs required progression")
+	}
+	if s.Config.RequiresMercenaries() || (Config{Goals: []int{999, 112, 143}}).RequiresMercenaries() ||
+		!(Config{Goals: []int{5, 138}}).RequiresMercenaries() || !(Config{Goals: []int{113}}).RequiresMercenaries() {
+		t.Fatal("only free quest goals require Mercenaries")
+	}
+	save := snapshot()
+	save.Counters["transcendentHighestFinishedZone"] = ancientcalc.AchievementCounter{Known: true}
+	for i, target := range []int64{1000, 10, 100, 10, 4000} {
+		r, err := s.Evaluate(save)
+		c := r.CombatPriority
+		if err != nil || c == nil || c.GoalID != s.Config.Goals[i] || c.Current != 0 || c.Target != target || r.QuestPriority.GoalID != 0 {
+			t.Fatalf("goal %d: %+v %v", i, r, err)
+		}
+		save.Counters[c.Counter] = ancientcalc.AchievementCounter{Known: true, Value: target}
+	}
+	if r, err := s.Evaluate(save); err != nil || r.CombatPriority != nil || len(s.Completed) != len(s.Config.Goals) {
+		t.Fatalf("ordinary mode: %+v %v", r, err)
+	}
+	s.Completed = nil
+	save.Build = "unknown"
+	if r, err := s.Evaluate(save); err != nil || r.CombatPriority != nil || len(s.Completed) != 0 {
+		t.Fatalf("unknown build: %+v %v", r, err)
+	}
+	save = snapshot()
+	delete(save.Counters, "totalClicks")
+	save.Counters["totalBossKills"] = ancientcalc.AchievementCounter{Known: true, Value: -1}
+	save.Counters["totalHeroLevels"] = ancientcalc.AchievementCounter{}
+	save.Earned[1] = true
+	if r, err := s.Evaluate(save); err != nil || r.CombatPriority != nil {
+		t.Fatalf("unknown, malformed or earned counters activated combat: %+v %v", r, err)
 	}
 }
 

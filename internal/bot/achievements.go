@@ -68,10 +68,13 @@ func readAchievementGoals(path string) (achievementgoal.State, error) {
 	return achievementgoal.ParseState(data)
 }
 
-// Reuse an already requested export. Otherwise refresh once after collection,
+// Reuse an already requested export. Otherwise refresh once after collection or combat,
 // when the roster visit has returned to Heroes and no other transaction owns UI.
 func (p *gamePipeline) planAchievementRefresh() {
 	goals := p.options.achievements
+	if goals != nil && goals.combat != nil && goals.lastAttempt == goals.combat && !p.frame.at.Before(goals.until) {
+		goals.dirty = true
+	}
 	if goals == nil || !goals.dirty || p.export.requested || p.startup != noStartup || p.startupCheck || !p.frame.context.heroes || !p.frame.context.known {
 		return
 	}
@@ -80,6 +83,9 @@ func (p *gamePipeline) planAchievementRefresh() {
 	}
 	if p.hero.pending != nil || p.skill.pending != nil || p.progression.pending != nil || p.clickers.pending != nil {
 		return
+	}
+	if goals.combat != nil && goals.lastAttempt == goals.combat {
+		p.export.reason = "achievement combat progress"
 	}
 	p.invalidateAchievementGoals()
 	p.export.requested, p.export.goalsOnly, p.export.relicsOnly = true, true, false
