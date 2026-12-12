@@ -28,21 +28,33 @@ type TimelapseState struct {
 	QuickError                   error                 `json:"-"`
 }
 
+type timelapseSave struct {
+	ancientSave
+	UniqueID                                string `json:"uniqueId"`
+	CurrentZoneHeight, Rubies, Autoclickers json.Number
+	TotalHeroSoulsFromAscensions            json.RawMessage
+	Stats                                   struct {
+		CurrentAscension struct{ HeroSoulsStart json.Number }
+	} `json:"stats"`
+}
+
+// ReadRubyState also works immediately after Transcension, when there is no
+// starting soul capital for a forecast. It never grants spending permission.
+func ReadRubyState(ctx context.Context, exported []byte) (TimelapseState, error) {
+	return readTimelapseSave(ctx, exported, true)
+}
+
 func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, error) {
+	return readTimelapseSave(ctx, exported, false)
+}
+
+func readTimelapseSave(ctx context.Context, exported []byte, walletOnly bool) (TimelapseState, error) {
 	var out TimelapseState
 	payload, err := decodeSavePayload(ctx, exported)
 	if err != nil {
 		return out, err
 	}
-	var save struct {
-		ancientSave
-		UniqueID                                string `json:"uniqueId"`
-		CurrentZoneHeight, Rubies, Autoclickers json.Number
-		TotalHeroSoulsFromAscensions            json.RawMessage
-		Stats                                   struct {
-			CurrentAscension struct{ HeroSoulsStart json.Number }
-		} `json:"stats"`
-	}
+	var save timelapseSave
 	if err := json.Unmarshal(payload, &save); err != nil {
 		return out, fmt.Errorf("invalid Timelapse save")
 	}
@@ -76,6 +88,9 @@ func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, e
 		return TimelapseState{}, fmt.Errorf("unsupported Timelapse zone/clicker state")
 	}
 	out.AscensionID = fmt.Sprintf("%d/%d", trans, resets)
+	if walletOnly {
+		return out, nil
+	}
 	souls, err := Value(string(save.Stats.CurrentAscension.HeroSoulsStart))
 	if err != nil || souls.Sign() <= 0 {
 		return TimelapseState{}, fmt.Errorf("Ascension-start soul capital unavailable")

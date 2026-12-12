@@ -111,6 +111,9 @@ func (p *gamePipeline) acceptPrestigeSave(ctx context.Context, out exportResult,
 			return err
 		}
 	}
+	if before == transcension.AwaitResetReceipt && s.State.Transcensions == t.snapshot.State.Transcensions+1 && s.State.CurrentZone != nil && *s.State.CurrentZone == 1 {
+		p.timelapseReset()
+	}
 	t.outsider, t.confirmation = outsiderObservation{}, transcensionObservation{}
 	if t.stage() != transcension.Ordinary && (t.snapshot.State.ProfileID == "" || s.State.Transcensions > t.snapshot.State.Transcensions) {
 		p.ancient = ancientPlanner{}

@@ -93,6 +93,7 @@ type exportCommand struct {
 	before exportSnapshot
 }
 type exportJob struct {
+	timelapse                            bool
 	ctx                                  context.Context
 	options                              saveExportOptions
 	before                               exportSnapshot
@@ -105,6 +106,7 @@ type exportJob struct {
 	generation                           uint64
 }
 type exportResult struct {
+	forecast            *timelapseSource
 	ascension           *ancientcalc.AscensionState
 	ascensionErr        error
 	at                  time.Time
@@ -215,6 +217,7 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		return true
 	}
 	if !e.active {
+		p.cancelTimelapseCheck()
 		if e.before != nil && e.step == exportCloseMenu {
 			e.active = true
 		} else if !p.frame.context.known || (!p.frame.context.heroes && !p.frame.context.ancients && !p.frame.context.outsiders && !p.frame.context.saveMenu) {
@@ -424,6 +427,16 @@ func readExport(job exportJob) (exportResult, error) {
 func finishExport(job exportJob, path string, data []byte, result exportResult) (exportResult, error) {
 	if err := job.ctx.Err(); err != nil {
 		return exportResult{}, err
+	}
+	if job.timelapse {
+		wallet, err := ancientcalc.ReadRubyState(job.ctx, data)
+		src := &timelapseSource{wallet: wallet, err: err}
+		// Transfer the existing bytes to the forecast worker only on gameplay
+		// exports. Transaction receipts still reconcile the ruby wallet.
+		if err == nil && !job.goalsOnly && !job.relicsOnly && !job.prestigeOnly && !job.restoreAllocation {
+			src.data = data
+		}
+		result.forecast = src
 	}
 	if removed, err := removeGeneratedExport(job.ctx, path, job.before, data); err != nil {
 		fmt.Printf("save export: cleanup failed for %q: %v\n", path, err)

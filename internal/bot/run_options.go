@@ -8,6 +8,9 @@ import (
 // Progression is one complete gameplay cycle; individual pipeline switches remain
 // internal so analyzers and transactions can be tested independently.
 func configureRun(options pipelineOptions) (pipelineOptions, error) {
+	if options.timelapse != nil && !options.progression {
+		return options, errors.New("-timelapse requires -progression")
+	}
 	if options.transcension && !options.progression {
 		return options, errors.New("-transcension requires -progression")
 	}

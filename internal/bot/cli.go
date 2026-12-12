@@ -41,6 +41,10 @@ func Main() {
 	interval := flag.Duration("interval", 100*time.Millisecond, "time between optional monster clicks in run mode")
 	fishInterval := flag.Duration("fish-interval", time.Second, "time between fish scans in run mode")
 	progression := flag.Bool("progression", false, "automate heroes, skills, owned Auto Clickers, gild gifts, boss progression, Ascension and Ancients; requires -export-dir")
+	prepare := flag.Bool("timelapse", false, "assess Timelapse preparation on shared progression exports without shop input")
+	allowance := flag.Uint64("ruby-budget", 0, "total ruby allowance for offer checks across restarts (0 means preview only)")
+	protected := flag.Uint64("ruby-reserve", 0, "minimum ruby balance to retain when evaluating offers")
+	capPerRun := flag.Uint64("ruby-per-ascension", 0, "ruby limit between verified resets (defaults to the total allowance)")
 	transcension := flag.Bool("transcension", false, "enable automatic Transcension and fixed-quantity Outsider purchases with recognized controls and fresh-save receipts; no respec")
 	gildInterval := flag.Duration("gild-interval", 5*time.Minute, "time between earned gild gift checks")
 	ascensionMinGain := flag.Float64("ascension-min-gain", 0.25, "minimum Ascension reward as a fraction of soul capital (0.25 means 25%)")
@@ -56,6 +60,10 @@ func Main() {
 	if *mode == "help" {
 		flag.Usage()
 		return
+	}
+	tl, tlErr := configureTimelapse(*mode, *prepare, *allowance, *protected, *capPerRun, *ancientPlanOutput, *achievementGoals)
+	if tlErr != nil {
+		log.Fatal(tlErr)
 	}
 	if *activeZonesPerHour != 0 && (*mode != "timelapse-plan" || *activeZonesPerHour < 0 || math.IsNaN(*activeZonesPerHour) || math.IsInf(*activeZonesPerHour, 0)) {
 		log.Fatal("-active-zones-per-hour requires timelapse-plan and a positive finite measurement")
@@ -205,7 +213,7 @@ func Main() {
 			progression: *progression, transcension: *transcension, mercenaries: *mercenaries, monster: hasX,
 			monsterPoint: image.Pt(*x, *y), clickInterval: *interval, fishInterval: *fishInterval,
 			gildInterval: *gildInterval, ascensionStall: *ascensionStall, ascensionMinGain: *ascensionMinGain,
-			export: export, windowed: *windowed, achievements: goals,
+			export: export, windowed: *windowed, achievements: goals, timelapse: tl,
 		})
 		if e != nil {
 			err = e

@@ -13,7 +13,8 @@ import (
 	"clicker-heroes-bot/internal/ancientcalc"
 )
 
-func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
+func timelapseFixture(t *testing.T) map[string]any {
+	t.Helper()
 	reference, err := os.ReadFile("../ancientcalc/testdata/hybrid-reference.json")
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,11 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 	save["rubies"], save["autoclickers"] = 3303, 3
 	save["numWorldResets"], save["numberOfTranscensions"] = 93, 4
 	save["stats"] = map[string]any{"currentAscension": map[string]any{"heroSoulsStart": "2.339e58"}}
+	return save
+}
+
+func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
+	save := timelapseFixture(t)
 	options := ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, SkillRate: 1}
 	path := filepath.Join(t.TempDir(), "save.txt")
 	for _, missingBase := range []bool{false, true} {

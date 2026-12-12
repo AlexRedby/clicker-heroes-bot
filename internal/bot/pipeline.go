@@ -31,6 +31,7 @@ const (
 	relicAnalysis
 	transcensionAnalysis
 	gildRedistributionAnalysis
+	timelapseAnalysis
 	analysisCount
 )
 
@@ -79,6 +80,7 @@ type gameFrame struct {
 	context                gameContext
 }
 type analysisJob struct {
+	forecast      *timelapseJob
 	frame         gameFrame
 	queuedAt      time.Time
 	export        *exportJob
@@ -98,6 +100,7 @@ type analysisJob struct {
 	gildTarget    ancientcalc.GildHero
 }
 type observation struct {
+	forecast      *timelapsePreview
 	unlock        bool
 	unlockHero    ascensionUnlockObservation
 	kind          analysisKind
@@ -167,6 +170,7 @@ type pipelineReaders struct {
 	window       func() string
 }
 type pipelineOptions struct {
+	timelapse                                                           *timelapseRun
 	windowed, autoClickers                                              bool
 	heroes, skills, progression, mercenaries, monster, gilds, ascension bool
 	transcension                                                        bool
@@ -416,6 +420,8 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 		} else {
 			out.ancient, out.err = p.readers.ancients(ctx, job.frame)
 		}
+	case timelapseAnalysis:
+		out.forecast, out.err = job.forecast.calculate(ctx)
 	case exportAnalysis:
 		out.export, out.err = readExport(*job.export)
 	case transcensionAnalysis:
@@ -456,6 +462,7 @@ func replaceJob(ch chan analysisJob, job analysisJob) {
 func (p *gamePipeline) reset(generation uint64) {
 	p.metrics.returnRate.breakSegment()
 	if generation != p.generation {
+		p.interruptTimelapse()
 		p.prestige.interrupt()
 		p.prestige.exportsWithoutInput = 0
 		p.gildMove.interrupt()
@@ -512,6 +519,14 @@ func (p *gamePipeline) run(ctx context.Context) error {
 	workerCtx, cancel := context.WithCancel(ctx)
 	workerCtx = withTimingCollector(workerCtx, &p.metrics.ocrWaitTime, &p.metrics.ocrExecutionTime)
 	var wg sync.WaitGroup
+	if t := p.options.timelapse; t != nil {
+		defer func() {
+			p.interruptTimelapse()
+			if err := t.budget.close(); err != nil {
+				fmt.Println("Timelapse budget close failed:", err)
+			}
+		}()
+	}
 	defer func() { cancel(); p.export.interrupt(); close(p.diagnostics); wg.Wait(); p.prestige.close() }()
 	wg.Add(1)
 	go func() {
@@ -527,7 +542,13 @@ func (p *gamePipeline) run(ctx context.Context) error {
 	results := make(chan observation, 8)
 	jobs := make([]chan analysisJob, analysisCount)
 	for kind := analysisKind(0); kind < analysisCount; kind++ {
+		if kind == timelapseAnalysis && p.options.timelapse == nil {
+			continue
+		}
 		jobs[kind] = make(chan analysisJob, 1)
+		if kind == timelapseAnalysis {
+			p.options.timelapse.jobs = jobs[kind]
+		}
 		wg.Add(1)
 		go func(kind analysisKind) {
 			defer wg.Done()
@@ -742,6 +763,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 				p.invalidateAchievementGoals()
 			}
 			if geometryChanged && !exportFocus {
+				p.interruptTimelapse()
 				if old.known && c.known && old.window != c.window {
 					p.save = saveSnapshot{}
 					p.ascension.firstRun = false
@@ -763,6 +785,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.prestige.jobFrame, p.prestige.nextRead = 0, time.Time{}
 			p.gildJobFrame, p.nextGildRead = 0, time.Time{}
 			p.outsiderJobFrame = 0
+			p.clickerJobFrame = 0
 			p.nextOutsider = time.Time{}
 			p.outsiderMessage = ""
 			p.mercenaryJobFrame = 0
@@ -863,7 +886,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			if p.export.active && p.export.step == exportReadFile && p.export.jobFrame == 0 && c.window == p.export.window && c.known && !c.saveMenu {
 				jobCtx, cancel := context.WithDeadline(ctx, p.export.deadline)
 				p.export.cancel, p.export.jobFrame = cancel, p.frame.id
-				replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: &exportJob{ctx: jobCtx, options: *p.options.export, before: p.export.before, relicsOnly: p.export.relicsOnly, goalsOnly: p.export.goalsOnly, progression: p.options.progression, gildsOnly: p.export.gildsOnly, achievements: p.options.achievements != nil, initialSetup: p.export.initialSetup, prestige: p.options.transcension, prestigeOnly: p.export.prestigeOnly || p.prestige.holdAncients(), restoreAllocation: p.prestige.stage() != transcension.Ordinary, generation: p.generation}})
+				replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: &exportJob{ctx: jobCtx, timelapse: p.options.timelapse != nil, options: *p.options.export, before: p.export.before, relicsOnly: p.export.relicsOnly, goalsOnly: p.export.goalsOnly, progression: p.options.progression, gildsOnly: p.export.gildsOnly, achievements: p.options.achievements != nil, initialSetup: p.export.initialSetup, prestige: p.options.transcension, prestigeOnly: p.export.prestigeOnly || p.prestige.holdAncients(), restoreAllocation: p.prestige.stage() != transcension.Ordinary, generation: p.generation}})
 			}
 			return nil
 		}
@@ -999,11 +1022,16 @@ func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Tim
 }
 
 func (p *gamePipeline) applyObservation(ctx context.Context, out observation, now time.Time) error {
+	if out.kind == timelapseAnalysis {
+		p.acceptTimelapseForecast(out, now)
+		return nil
+	}
 	if out.kind == exportAnalysis {
 		if !p.export.active || p.export.step != exportReadFile || out.frame.id != p.export.jobFrame {
 			p.metrics.dropped++
 			return nil
 		}
+		p.cancelTimelapseCheck()
 		p.export.jobFrame = 0
 		if p.export.relicsOnly && out.err == nil && (out.export.relics == nil || out.export.relicErr != nil || out.export.plan != nil) {
 			out.err = errors.New("read-only export returned no valid relic preview")
@@ -1032,6 +1060,8 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			p.controls.pauseLocked("Transcension receipt rejected: "+err.Error(), false)
 			return nil
 		}
+		p.acceptTimelapseSave(out.export, out.frame, now)
+		out.export.forecast = nil // Never retain raw export bytes in the snapshot cache.
 		if !p.export.goalsOnly || p.options.progression {
 			p.acceptProgressionSnapshot(out.export, now)
 		}
@@ -1181,6 +1211,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			return nil
 		}
 		if out.err != nil {
+			p.checkTimelapsePool(out, now)
 			fmt.Printf("Auto Clicker pool unreadable: %v; retrying later\n", out.err)
 			return nil
 		}
@@ -1220,6 +1251,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			}
 		}
 		p.state[autoClickerAnalysis] = out
+		p.checkTimelapsePool(out, now)
 		if out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked && p.clickers.pending == nil) {
 			p.nextClickerRead = now.Add(5 * time.Minute)
 		}
@@ -1264,6 +1296,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 	}
 	if out.kind == ascensionAnalysis {
 		if p.ascension.observe(out.ascension, out.err, now) {
+			p.timelapseReset()
 			p.save = saveSnapshot{}
 			if out.frame.image != nil {
 				path := fmt.Sprintf("artifacts/ascension-start-%s.png", now.Format("20060102-150405.000"))
@@ -1505,6 +1538,7 @@ func gameScreenVisible(c gameContext) bool {
 }
 
 func (p *gamePipeline) plan(now time.Time) {
+	p.expireTimelapseCheck(now)
 	if now.Before(p.settleUntil) {
 		return
 	}
@@ -2231,6 +2265,8 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	p.nextCapture = time.Time{}
 }
 
+var pipelineAnalyzerNames = [...]string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer", "timelapse"}
+
 func (m *pipelineMetrics) String() string {
 	parts := []string{fmt.Sprintf("captures=%d capture=%s actions=%d input=%s queue=%s stale=%d", m.captures, m.captureTime, m.actions, m.inputTime, m.queueTime, m.dropped)}
 	parts = append(parts, fmt.Sprintf("timings=capture=%s context=%s action-queue=%s ocr-wait=%s ocr-exec=%s wait-polls={%s}", m.captureSamples.Snapshot(), m.contextTime.Snapshot(), m.actionQueueTime.Snapshot(), m.ocrWaitTime.Snapshot(), m.ocrExecutionTime.Snapshot(), m.waitReasons.String()))
@@ -2238,12 +2274,12 @@ func (m *pipelineMetrics) String() string {
 	if rate := m.returnRate.summary(); rate != "" {
 		parts = append(parts, rate)
 	}
-	for i, name := range []string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer"} {
+	for i, name := range pipelineAnalyzerNames {
 		if summary := m.analysisTime[i].Snapshot(); summary.Window > 0 {
 			parts = append(parts, fmt.Sprintf("%s-time=%s analyzer-queue=%s", name, summary, m.analyzerQueueTime[i].Snapshot()))
 		}
 	}
-	for i, name := range []string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer"} {
+	for i, name := range pipelineAnalyzerNames {
 		parts = append(parts, fmt.Sprintf("%s=%d/%s", name, m.counts[i], m.elapsed[i]))
 	}
 	return strings.Join(parts, " ")

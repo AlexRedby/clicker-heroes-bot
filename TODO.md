@@ -22,8 +22,8 @@
 
 - Calibrate the Ruby Shop entry on the target build. For an intended purchase of each kind, establish whether a priced button charges immediately or opens a separate confirmation. Capture any confirmation, cancellation and result. Compare the projected Timelapse gain and Quick Ascension reward with paired exports before enabling paid input. Reserve the budget before the first possible debit.
 - Verify Windows ledger locking and replacement after an interrupted write on Windows. Keep positive allowances disabled there until durability is demonstrated.
-- Connect the shared ledger to fresh save identities and verified reset receipts. Use the existing navigation and input queue, one-shot submission and a post-purchase export. Never replay an uncertain debit. Require an explicit finite allowance for paid acceptance.
-- For Timelapse, compare the gain with and without the gild transfer cost. Apply the forecast-selected hero, upgrade and Hybrid preparation, including missing Ancient summons. Verify Nogardnit and the free Auto Clicker reservation on a shared frame, then release the reservation on verified cancellation or completion.
+- After native payment verification, connect the shared ledger to one-shot shop submission through the existing navigation and input queue. Require an explicit finite allowance, reconcile a fresh post-purchase export and never replay an uncertain debit.
+- Extend the gild comparison to unsupported hero stages and equipped relic effects before acting on partial estimates. For an affordable Timelapse, apply the selected hero, upgrade and Hybrid preparation, including missing Ancient summons. Verify native Nogardnit behavior. Hold the free Auto Clicker through a real purchase and release it only on verified cancellation or completion.
 - For Quick Ascension, verify the offer, debit, soul gain and unchanged run before applying the refreshed Ancient plan. Resume ordinary play when an offer is unavailable or uneconomic.
 
 ## Windowed platform support

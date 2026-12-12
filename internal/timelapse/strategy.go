@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ type Strategy struct {
 	BelowReference       []ancientcalc.AncientRequirement `json:"belowReference,omitempty"`
 	Forecast             Forecast                         `json:"forecast"`
 	Gilds                *ancientcalc.GildPlan            `json:"gilds,omitempty"`
+	GildEconomics        *GildEconomics                   `json:"gildEconomics,omitempty"`
 	GildError            string                           `json:"gildError,omitempty"`
 	ObservedFreeClickers int                              `json:"observedFreeClickers,omitempty"`
 	Estimate             *BenefitEstimate                 `json:"estimate,omitempty"`
@@ -97,9 +99,9 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 		}
 		p.HybridError = err.Error()
 	}
-	p.checkHybrid(in.Chorgorloth)
 	p.checkClickers(evidence)
 	if len(p.Forecast.Rows) == 0 || p.Forecast.Rows[0].Hours == 0 {
+		p.checkHybrid(in.Chorgorloth)
 		p.Blocked = append(p.Blocked, "ordinary progression first, refresh the export before planning a purchase")
 		return p, ctx.Err()
 	}
@@ -107,30 +109,41 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	p.estimate(row, evidence.Policy)
 	if p.State.Build != "1.0e12-6144" {
 		p.GildError = "unsupported hero catalog for this build"
-	} else if err := p.checkHero(ctx, exported, options.Reserve, row); err != nil {
+	} else if err := p.checkHero(ctx, exported, options, in, row); err != nil {
 		p.GildError = err.Error()
 	}
+	p.checkHybrid(in.Chorgorloth)
 	if p.GildError != "" {
 		p.Blocked = append(p.Blocked, "hero and gild preparation unavailable: "+p.GildError)
 	}
 	return p, ctx.Err()
 }
 
-func (p *Strategy) checkHero(ctx context.Context, exported []byte, reserve string, row Row) error {
+func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row) error {
 	target, err := preparationTarget(row, p.Hybrid.SaveHash)
 	if err != nil {
 		return err
 	}
-	plan, err := ancientcalc.CalculateTimelapseGilds(ctx, exported, reserve, target)
+	plan, err := ancientcalc.CalculateTimelapseGilds(ctx, exported, options.Reserve, target)
 	if err != nil {
 		return err
 	}
 	p.Gilds = &plan
-	p.Blocked = append(p.Blocked, plan.PreparationBlockers()...)
+	p.compareGildPreparation(ctx, exported, options, in, row, target)
+	p.Blocked = append(p.Blocked, p.Gilds.PreparationBlockers()...)
 	if plan.TotalGilds < p.Estimate.AssumedGilds {
 		p.Blocked = append(p.Blocked, "saved gild count is below the forecast assumption")
 	}
 	return nil
+}
+
+var referenceHeroNames = [...]string{
+	6: "BettyClicker", 7: "Samurai", 16: "KingMidas",
+	28: "Atlas", 29: "Terra", 30: "Phthalo", 31: "Orntchya", 32: "Lilin",
+	33: "Cadmia", 34: "Alabaster", 35: "Astrea", 36: "Chiron", 37: "Moloch",
+	38: "BomberMax", 39: "Gog", 40: "Wepwawet", 41: "Tsuchi", 42: "Skogur",
+	43: "Moeru", 44: "Zilar", 45: "Madzi", 46: "Xavira", 47: "Cadu", 48: "Ceus",
+	49: "Maw", 50: "Yachiyl", 51: "Rose", 52: "Sophia", 53: "Blanche", 54: "Dorothy",
 }
 
 // Match only exact reference keys. Catalog names include titles, spaces
@@ -138,15 +151,8 @@ func (p *Strategy) checkHero(ctx context.Context, exported []byte, reserve strin
 func preparationTarget(row Row, hash string) (ancientcalc.TimelapseGildForecast, error) {
 	t := ancientcalc.TimelapseGildForecast{SaveHash: hash, Level: int64(row.Level)}
 	name := strings.TrimRight(row.Hero, "0123456789")
-	t.HeroID = map[string]int{
-		"BettyClicker": 6, "Samurai": 7, "KingMidas": 16,
-		"Atlas": 28, "Terra": 29, "Phthalo": 30, "Orntchya": 31, "Lilin": 32,
-		"Cadmia": 33, "Alabaster": 34, "Astrea": 35, "Chiron": 36, "Moloch": 37,
-		"BomberMax": 38, "Gog": 39, "Wepwawet": 40, "Tsuchi": 41, "Skogur": 42,
-		"Moeru": 43, "Zilar": 44, "Madzi": 45, "Xavira": 46, "Cadu": 47, "Ceus": 48,
-		"Maw": 49, "Yachiyl": 50, "Rose": 51, "Sophia": 52, "Blanche": 53, "Dorothy": 54,
-	}[name]
-	if _, ok := tables.Costs[row.Hero]; !ok || t.HeroID == 0 {
+	t.HeroID = slices.Index(referenceHeroNames[:], name)
+	if _, ok := tables.Costs[row.Hero]; !ok || t.HeroID <= 0 {
 		return t, fmt.Errorf("unknown Timelapse hero stage")
 	}
 	switch name {

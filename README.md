@@ -149,6 +149,18 @@ Keep the configuration file across restarts. The bot saves completion for the cu
 
 Combat goals shorten the requested interval between ordinary monster clicks from 100 to 75 ms when the relevant screen is visible. Boss assistance requires a recognized boss zone. Hero assistance helps earn gold while saving for the next hero. The normal buying policy and explicit `-x/-y` click interval are unchanged. Each burst ends after at most 300 clicks or two minutes. A fresh export must show progress before another burst for that goal. The bot checks quest progress after collecting rewards and reuses shared exports when available. Missing evidence restores ordinary play. Goals never authorize spending rubies, burying a mercenary or resetting progress.
 
+### Timelapse checks during progression
+
+```sh
+go run . -mode run -progression -export-dir "path/to/export" -timelapse -stats
+```
+
+`-timelapse` evaluates the first forecast step in the background using existing gameplay exports. It reports the target hero, missing upgrades, Hybrid purchases and the estimated Active time when enough progression data is available. The bot keeps playing Active. It does not open the shop, spend rubies, switch builds or move gilds for this estimate. A temporary hold protects the last free Auto Clicker for one new shared Heroes observation, for at most five seconds. The check never detaches a clicker and never requests an extra save. F8 or a changed screen cancels the check.
+
+By default no spending allowance is created. To test affordability on a supported platform, add `-ruby-budget 300 -ruby-reserve 500 -ruby-per-ascension 100`. This example limits the total to 300 rubies, protects a balance of 500 and caps each ordinary Ascension at 100. Omitting the last option sets the cap to the total. These checks cover Timelapse and Quick Ascension offers only. `-mercenaries` can spend rubies independently on revivals.
+
+A positive budget uses `artifacts/ruby-budget.json` and its lock file. Keep the same working directory, profile and limits across restarts. A counter increment alone never renews the cap. A new cap requires an observed reset and a matching fresh export. A pending debit or invalid ledger blocks the offer check. Windows supports the default preview only until durable budget storage has been verified there.
+
 ### Timelapse preparation preview
 
 ```sh
@@ -156,6 +168,8 @@ go run . -mode timelapse-plan -save "path/to/fresh-save.txt" -out artifacts/time
 ```
 
 The preview checks the next forecast step against the saved hero, level, upgrades, gilds, Hybrid Ancients, Outsiders and ruby balance. If the next step is ordinary play, the report defers purchase preparation. Otherwise `estimate` gives projected zones per ruby. To estimate saved time, pass `-active-zones-per-hour` with the value reported by `run -stats` during a comparable climb. The rate requires a minute of observed progression and excludes pauses, resets and observation gaps over 30 seconds. A save alone cannot confirm a free Auto Clicker. Omit `-out` to print JSON. For transcendent saves from build `1.0e12-6144`, `quickAscension` estimates the reward using the highest completed zone, current bonuses and equipped relics. If the estimate is unavailable, `quickAscensionError` explains why. Missing Ancients are reported without summoning them. Paid Timelapse and Quick Ascension input remain disabled until their native controls and outcome are verified. The normal run keeps its Active strategy.
+
+`gildEconomics` compares the same duration with and without moving gilds. Each scenario uses its own Hybrid allocation. The transfer cost is deducted first and a percentage reserve is fixed against the original wallet. If some hero or relic effects are unsupported, `conditionalEstimate` covers only the modeled Atlas-Madzi heroes. An incomplete comparison cannot recommend a transfer.
 
 To read a saved English Ruby Shop or Timelapse selector screenshot offline, use Tesseract with English data and a full game window image.
 

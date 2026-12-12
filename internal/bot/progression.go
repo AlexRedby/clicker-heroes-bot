@@ -198,9 +198,16 @@ func (r *activeReturnRate) observe(s progressionState) {
 	r.lastZone, r.last = s.Zone, s.observedAt
 }
 
-func (r *activeReturnRate) summary() string {
+func (r *activeReturnRate) zonesPerHour() float64 {
 	if r.elapsed < time.Minute || r.zones == 0 {
+		return 0
+	}
+	return float64(r.zones) / r.elapsed.Hours()
+}
+
+func (r *activeReturnRate) summary() string {
+	if r.zonesPerHour() == 0 {
 		return ""
 	}
-	return fmt.Sprintf("active-zones-per-hour=%.1f (%d zones in %s)", float64(r.zones)/r.elapsed.Hours(), r.zones, r.elapsed.Round(time.Second))
+	return fmt.Sprintf("active-zones-per-hour=%.1f (%d zones in %s)", r.zonesPerHour(), r.zones, r.elapsed.Round(time.Second))
 }

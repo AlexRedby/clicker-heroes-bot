@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -58,6 +59,12 @@ type BuildPlan struct {
 // If the base Ancient is absent, metadata includes the summoning dependency but
 // the returned error means no purchase plan is available.
 func CalculateBuild(ctx context.Context, exported []byte, options BuildOptions) (BuildPlan, error) {
+	return calculateBuild(ctx, exported, options, "")
+}
+
+// The post-transfer wallet is hypothetical. Keep the original export identity
+// and replace only the decoded spendable balance before allocating levels.
+func calculateBuild(ctx context.Context, exported []byte, options BuildOptions, postTransfer string) (BuildPlan, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -89,6 +96,9 @@ func CalculateBuild(ctx context.Context, exported []byte, options BuildOptions) 
 	save, err := decodeAncientSave(ctx, exported)
 	if err != nil {
 		return out, err
+	}
+	if postTransfer != "" {
+		save.HeroSouls = json.Number(postTransfer)
 	}
 	digest := sha256.Sum256(exported)
 	out.SaveHash = hex.EncodeToString(digest[:])

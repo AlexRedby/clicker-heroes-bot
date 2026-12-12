@@ -40,12 +40,15 @@ type TimelapseGildForecast struct {
 	Level    int64  `json:"level"`
 	// StageUpgrade identifies a required catalog upgrade, possibly on a different hero.
 	StageUpgrade         int   `json:"stageUpgrade,omitempty"`
+	ComparisonKnown      bool  `json:"comparisonKnown,omitempty"`
 	WithoutTransferZones int64 `json:"withoutTransferZones"`
 	WithTransferZones    int64 `json:"withTransferZones"`
 }
 
 type GildPlan struct {
 	PreviewOnly           bool            `json:"previewOnly"`
+	PreparationReady      bool            `json:"preparationReady,omitempty"`
+	PreparationReasons    []string        `json:"preparationReasons,omitempty"`
 	Eligible              bool            `json:"eligible"`
 	SaveHash              string          `json:"saveHash"`
 	Ascensions            int64           `json:"ascensions"`
@@ -63,6 +66,7 @@ type GildPlan struct {
 	Remaining             string          `json:"remaining"`
 	RequiredLevel         int64           `json:"requiredLevel,omitempty"`
 	UpgradeNeeds          []HeroSetupHero `json:"upgradeNeeds,omitempty"`
+	IncompleteHeroes      []int           `json:"incompleteHeroes,omitempty"`
 	MissingUpgrades       []int           `json:"missingUpgrades"`
 	Reasons               []string        `json:"reasons"`
 }
@@ -176,11 +180,13 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 	if p.Target.Level < p.RequiredLevel {
 		p.Reasons = append(p.Reasons, "forecast hero has not reached the required preparation level")
 	}
-	if forecast.WithTransferZones == 0 && forecast.WithoutTransferZones == 0 {
+	p.PreparationReasons = p.PreparationBlockers()
+	p.PreparationReady = len(p.PreparationReasons) == 0
+	if !forecast.ComparisonKnown && forecast.WithTransferZones == 0 && forecast.WithoutTransferZones == 0 {
 		if p.MoveGilds > 0 {
 			p.Reasons = append(p.Reasons, "zone gain after the gild transfer and soul debit is unknown")
 		}
-	} else if forecast.WithTransferZones <= forecast.WithoutTransferZones {
+	} else if p.MoveGilds > 0 && forecast.WithTransferZones <= forecast.WithoutTransferZones {
 		p.Reasons = append(p.Reasons, "forecast shows no zone gain from transferring gilds")
 	}
 	p.Eligible = len(p.Reasons) == 0
@@ -258,6 +264,15 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			return p, errors.New("mismatched gild hero identity or ownership")
 		}
 		row := GildHero{def.ID, def.Name, level, gilds, *hero.Locked}
+		if targetID != 0 && row.Level > 0 {
+			for _, up := range def.Upgrades {
+				bought := save.Upgrades[strconv.Itoa(up.ID)]
+				if up.Level <= row.Level && (bought == nil || !*bought) {
+					p.IncompleteHeroes = append(p.IncompleteHeroes, row.ID)
+					break
+				}
+			}
+		}
 		p.Heroes = append(p.Heroes, row)
 		p.TotalGilds += gilds
 		if (targetID == 0 && !row.Locked && row.Level > 0) || targetID == def.ID {
