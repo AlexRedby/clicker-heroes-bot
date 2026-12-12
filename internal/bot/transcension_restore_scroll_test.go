@@ -87,9 +87,17 @@ func TestRestoredTranscensionScrollsNativeOutsiders(t *testing.T) {
 				click: func(image.Point) error { clicks++; return nil },
 			}, pipelineReaders{}, pipelineOptions{transcension: true, heroes: true, export: &saveExportOptions{dir: dir, planOutput: filepath.Join(dir, "plan.json"), skillRate: 1}})
 			defer p.prestige.close()
+			// Decode the static fixture before starting the replay clock. Cover
+			// stale and fresh observations explicitly, independent of OCR speed.
+			frame := gameFrame{id: 10, generation: 1, layout: 1, image: screen, context: c}
+			ui, err := readOutsiderObservation(ctx, frame)
+			if err != nil {
+				t.Fatal(err)
+			}
 			now := time.Now()
 			p.generation, p.layout, p.startup, p.startupCheck = 1, 1, startupSave, false
-			p.frame = gameFrame{id: 10, generation: 1, layout: 1, at: now, image: screen, context: c}
+			frame.at = now
+			p.frame = frame
 			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: p.frame.id, window: c.window}
 			fresh := after
 			fresh.ExportedAt = now
@@ -99,13 +107,19 @@ func TestRestoredTranscensionScrollsNativeOutsiders(t *testing.T) {
 			if p.prestige.stage() != transcension.SpendOutsiders || p.startup != startupHeroes || p.controls.isPaused() {
 				t.Fatal("initial setup lost recovered restoration", p.prestige.stage(), p.startup)
 			}
-			ui, err := readOutsiderObservation(ctx, p.frame)
-			if err != nil {
-				t.Fatal(err)
+			stale := p.frame
+			stale.at = now.Add(-6 * time.Second)
+			ui.frame = stale
+			p.prestigeFrame(stale, ui, transcensionObservation{})
+			if cmd := p.prestige.controller.Next(now); cmd.Action != transcension.NoAction {
+				t.Fatalf("expired Outsiders frame allowed %+v", cmd)
 			}
+			p.frame.id++
+			p.frame.at = time.Now()
+			ui.frame = p.frame
 			p.prestigeFrame(p.frame, ui, transcensionObservation{})
-			p.plan(time.Now())
-			a, ok := p.nextAction(time.Now())
+			p.plan(p.frame.at)
+			a, ok := p.nextAction(p.frame.at)
 			if !ok || a.kind != handleTranscension || a.prestige.Action != transcension.ScrollOutsidersDown {
 				t.Fatalf("restored Outsiders did not queue downward scroll: available=%t kind=%d command=%+v", ok, a.kind, a.prestige)
 			}
