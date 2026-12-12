@@ -29,10 +29,10 @@ func gildFixture(t *testing.T, name string) image.Image {
 func TestGildScreenshotWorkflow(t *testing.T) {
 	cases := []struct {
 		name  string
-		modal gildModal
+		modal giftModal
 		point image.Point
 	}{
-		{"hud", noGildModal, image.Pt(1217, 581)},
+		{"hud", noGiftModal, image.Pt(1217, 581)},
 		{"chest", gildChestModal, image.Pt(640, 349)},
 		{"chest-first-zone", gildChestModal, image.Pt(640, 349)},
 		{"reward", gildRewardModal, image.Pt(937, 556)},
@@ -46,7 +46,7 @@ func TestGildScreenshotWorkflow(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if c.modal != tc.modal || !c.known || (tc.modal != noGildModal && c.heroes) {
+				if c.modal != tc.modal || !c.known || (tc.modal != noGiftModal && c.heroes) {
 					t.Fatalf("context=%+v", c)
 				}
 				point, found, err := gildActionPoint(gameFrame{image: img, context: c})
@@ -80,7 +80,7 @@ func TestGildScreenshotWorkflow(t *testing.T) {
 	draw.Draw(unknown, unknown.Bounds(), hud, image.Point{}, draw.Src)
 	draw.Draw(unknown, image.Rect(280, 128, 1000, 591), image.NewUniform(color.RGBA{255, 252, 213, 255}), image.Point{}, draw.Src)
 	c, err := recognizedGame(unknown)
-	if err != nil || c.modal != unknownGildModal || c.known {
+	if err != nil || c.modal != unknownGiftModal || c.known {
 		t.Fatalf("unknown modal=%+v err=%v", c, err)
 	}
 	// If Open All is absent (a single reward), use only a recognized X.
@@ -97,7 +97,7 @@ func TestGildScreenshotWorkflow(t *testing.T) {
 func TestGildDialogsIgnoreChangingTitle(t *testing.T) {
 	for _, test := range []struct {
 		name  string
-		modal gildModal
+		modal giftModal
 	}{
 		{"chest", gildChestModal},
 		{"reward", gildRewardModal},
@@ -151,7 +151,7 @@ func TestGildChestArtworkDoesNotAffectRecognition(t *testing.T) {
 			prompt := image.Rect(555*width/1280, 500*width/1280, 725*width/1280, 535*width/1280)
 			draw.Draw(changed, prompt, image.NewUniform(color.RGBA{255, 252, 213, 255}), image.Point{}, draw.Src)
 			c, err = recognizedGame(changed)
-			if err != nil || c.known || c.modal != unknownGildModal {
+			if err != nil || c.known || c.modal != unknownGiftModal {
 				t.Fatalf("%s width=%d missing prompt context=%+v err=%v", name, width, c, err)
 			}
 		}
@@ -183,7 +183,7 @@ func TestGildGiftIgnoresAnimatedNotification(t *testing.T) {
 					img = enlarged
 				}
 				c, err := recognizedGame(img)
-				if err != nil || !c.known || c.modal != noGildModal {
+				if err != nil || !c.known || c.modal != noGiftModal {
 					t.Fatalf("context=%+v err=%v", c, err)
 				}
 				point, found, err := gildActionPoint(gameFrame{image: img, context: c})
@@ -391,7 +391,7 @@ func TestGildUnknownTransitionKeepsObserving(t *testing.T) {
 	control := &pauseControl{}
 	p := newGamePipeline(control, heroInput{}, pipelineReaders{}, pipelineOptions{gilds: true})
 	p.gild = gildCollector{active: true, deadline: now}
-	p.frame.context = gameContext{modal: unknownGildModal}
+	p.frame.context = gameContext{modal: unknownGiftModal}
 	p.plan(now.Add(time.Second))
 	if control.isPaused() || len(p.queue) != 0 {
 		t.Fatal("unknown active transaction sent input or stopped observation")

@@ -163,7 +163,7 @@ func (p *mercenaryPlanner) expects(c gameContext, now time.Time) bool {
 		// A delayed or missed input may leave the original screen visible.
 		return true
 	}
-	if !c.known && c.modal == noGildModal && (p.active || p.pending != nil) {
+	if !c.known && c.modal == noGiftModal && (p.active || p.pending != nil) {
 		// A transient HUD miss during an input must not restart the roster sweep.
 		if p.contextUntil.IsZero() {
 			p.contextUntil = now.Add(5 * time.Second)

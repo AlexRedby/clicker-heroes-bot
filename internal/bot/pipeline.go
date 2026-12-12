@@ -67,7 +67,7 @@ type gameContext struct {
 	overlayClose                                                                                     image.Point
 	known, heroes, mercenaries, questDialog, ascension, ancients, ancientDialog, saveMenu, outsiders bool
 	ancientSummon, mercenaryDialog, relicJunk, relics, transcension                                  bool
-	modal                                                                                            gildModal
+	modal                                                                                            giftModal
 	window                                                                                           string
 	bounds                                                                                           image.Rectangle
 	geometry                                                                                         viewportGeometry
@@ -240,7 +240,8 @@ type gamePipeline struct {
 	nextOutsider                                        time.Time
 	mercenary                                           mercenaryPlanner
 	fish, bauble                                        pickupClickTracker
-	treeActive                                          bool
+	treeActive, presentsVisible                         bool
+	nextPresentCheck                                    time.Time
 	gild                                                gildCollector
 	gildMove                                            gildRedistribution
 	gildMoving                                          bool
@@ -334,10 +335,10 @@ func recognizedGame(screen image.Image) (gameContext, error) {
 		c.known, c.mercenaries, c.questDialog = true, true, true
 		return c, nil
 	}
-	modal, err := readGildModal(screen)
+	modal, err := readGiftModal(screen)
 	c.modal = modal
-	if err != nil || modal != noGildModal {
-		c.known = modal != unknownGildModal
+	if err != nil || modal != noGiftModal {
+		c.known = modal != unknownGiftModal
 		return c, err
 	}
 	if dimmedHUD(screen) {
@@ -833,7 +834,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.nextFish = now.Add(p.options.fishInterval)
 		}
 		p.observeTree(now)
-		if c.overlayOpen() || p.treeActive {
+		if c.overlayOpen() || p.treeActive || c.modal == clickmasPresentModal {
 			return nil
 		}
 		if p.startupCheck && bootstrapHeroes(c) {
@@ -951,7 +952,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		if c.ancientDialog || p.ancient.active || (p.ancient.plan != nil && !p.ancient.finished && !p.ancient.blocked && !p.firstAscensionRequired()) {
 			return nil
 		}
-		if c.ascension || p.ascension.active || !c.known || c.modal != noGildModal || p.gild.active {
+		if c.ascension || p.ascension.active || !c.known || c.modal != noGiftModal || p.gild.active {
 			return nil
 		}
 		if c.outsiders && p.readers.outsiders != nil && p.outsiderJobFrame == 0 && !now.Before(p.nextOutsider) {
@@ -1289,7 +1290,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 		p.metrics.dropped++
 		return nil
 	}
-	if (out.kind != fishAnalysis && (out.frame.layout != p.layout || p.frame.context.modal != noGildModal || p.gild.active)) || (out.kind == fishAnalysis && (out.frame.context.bounds != p.frame.context.bounds || out.frame.context.geometry != p.frame.context.geometry || (out.frame.context.window != p.frame.context.window && !(p.export.active && out.frame.context.window == p.export.window && p.frame.context.window == "!outside-game")))) || out.frame.id < p.barriers[out.kind] || out.frame.id <= p.state[out.kind].frame.id {
+	if (out.kind != fishAnalysis && (out.frame.layout != p.layout || p.frame.context.modal != noGiftModal || p.gild.active)) || (out.kind == fishAnalysis && (out.frame.context.bounds != p.frame.context.bounds || out.frame.context.geometry != p.frame.context.geometry || (out.frame.context.window != p.frame.context.window && !(p.export.active && out.frame.context.window == p.export.window && p.frame.context.window == "!outside-game")))) || out.frame.id < p.barriers[out.kind] || out.frame.id <= p.state[out.kind].frame.id {
 		p.metrics.dropped++
 		return nil
 	}
@@ -1543,7 +1544,7 @@ func (p *gamePipeline) waitReason(now time.Time) actionWaitReason {
 	if !p.frame.context.known {
 		return waitUnknownContext
 	}
-	if p.frame.context.ancientSummon || p.frame.context.transcension || p.frame.context.questDialog || p.frame.context.mercenaryDialog || p.frame.context.relicJunk || p.frame.context.saveMenu || p.frame.context.ancientDialog || p.frame.context.ascension || p.frame.context.modal != noGildModal {
+	if p.frame.context.ancientSummon || p.frame.context.transcension || p.frame.context.questDialog || p.frame.context.mercenaryDialog || p.frame.context.relicJunk || p.frame.context.saveMenu || p.frame.context.ancientDialog || p.frame.context.ascension || p.frame.context.modal != noGiftModal {
 		return waitCoveringModal
 	}
 	if p.hero.pending != nil || p.clickers.pending != nil || p.skill.pending != nil || p.mercenary.pending != nil || p.ascension.active || p.ancient.pending != nil || p.progression.pending != nil {
@@ -1552,12 +1553,16 @@ func (p *gamePipeline) waitReason(now time.Time) actionWaitReason {
 	return waitNoDueAction
 }
 func gameScreenVisible(c gameContext) bool {
-	return c.known && c.window != "!outside-game" && !c.overlayOpen() && !c.ancientSummon && !c.transcension && !c.ancientDialog && !c.ascension && !c.saveMenu && !c.questDialog && !c.mercenaryDialog && !c.relicJunk && c.modal == noGildModal
+	return c.known && c.window != "!outside-game" && !c.overlayOpen() && !c.ancientSummon && !c.transcension && !c.ancientDialog && !c.ascension && !c.saveMenu && !c.questDialog && !c.mercenaryDialog && !c.relicJunk && c.modal == noGiftModal
 }
 
 func (p *gamePipeline) plan(now time.Time) {
 	p.expireTimelapseCheck(now)
 	if p.treeActive || now.Before(p.settleUntil) {
+		return
+	}
+	if p.frame.context.modal == clickmasPresentModal {
+		p.navigation.report("Clickmas presents are ready to open manually")
 		return
 	}
 	if p.frame.context.overlayOpen() {
@@ -1640,7 +1645,7 @@ func (p *gamePipeline) plan(now time.Time) {
 }
 
 func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
-	if now.Before(p.settleUntil) {
+	if p.frame.context.modal == clickmasPresentModal || now.Before(p.settleUntil) {
 		return gameAction{}, false
 	}
 	if p.treeActive {
@@ -1715,7 +1720,7 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 			delete(p.queue, kind)
 			continue
 		}
-		if action.frame.layout != p.layout || action.frame.generation != p.generation || (!p.frame.context.known && !(kind == handleExport && action.export.step == exportRestoreGame)) || ((p.frame.context.modal != noGildModal || p.gild.active) && kind != collectGilds && kind != collectFish) {
+		if action.frame.layout != p.layout || action.frame.generation != p.generation || (!p.frame.context.known && !(kind == handleExport && action.export.step == exportRestoreGame)) || ((p.frame.context.modal != noGiftModal || p.gild.active) && kind != collectGilds && kind != collectFish) {
 			delete(p.queue, kind)
 			continue
 		}
@@ -1884,6 +1889,9 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 	}
 	acted, err := p.controls.runClick(ctx, a.frame.generation, func() error {
 		if !a.restoresFocus() && p.readers.window != nil && p.readers.window() != a.frame.context.window {
+			return errInputContext
+		}
+		if p.frame.context.modal == clickmasPresentModal || a.frame.context.modal == clickmasPresentModal {
 			return errInputContext
 		}
 		if (p.frame.context.overlayOpen() || a.frame.context.overlayOpen()) && (a.kind != navigateGame || a.navigation != navigationOverlay || !p.navigationStable(a)) {
@@ -2148,7 +2156,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	case collectGilds:
 		p.gildRefreshDue = now
 		p.gild.active = true
-		p.gild.opening = a.frame.context.modal == noGildModal
+		p.gild.opening = a.frame.context.modal == noGiftModal
 		if a.point == p.gild.lastPoint {
 			p.gild.attempts++
 		} else {
@@ -2332,14 +2340,14 @@ func (p *gamePipeline) planGilds(now time.Time) bool {
 		return false
 	}
 	// Finish a mercenary visit before opening another transaction's window.
-	if p.mercenary.active && modal == noGildModal && !p.gild.active {
+	if p.mercenary.active && modal == noGiftModal && !p.gild.active {
 		delete(p.queue, collectGilds)
 		return false
 	}
 	if !p.options.gilds {
-		return modal != noGildModal
+		return modal != noGiftModal
 	}
-	if p.gild.active && p.frame.context.known && modal == noGildModal && !p.gild.opening && !now.Before(p.gild.nextAction) {
+	if p.gild.active && p.frame.context.known && modal == noGiftModal && !p.gild.opening && !now.Before(p.gild.nextAction) {
 		p.gild.active = false
 		p.gild.deadline = time.Time{}
 		p.gild.nextCheck = now.Add(p.options.gildInterval)
@@ -2351,8 +2359,8 @@ func (p *gamePipeline) planGilds(now time.Time) bool {
 		}
 		fmt.Println("finished opening earned gild gifts")
 	}
-	exclusive := p.gild.active || modal != noGildModal
-	if !p.gild.active && modal != noGildModal && modal != gildChestModal && modal != gildRewardModal {
+	exclusive := p.gild.active || modal != noGiftModal
+	if !p.gild.active && modal != noGiftModal && modal != gildChestModal && modal != gildRewardModal {
 		return true
 	}
 	if exclusive && p.gild.deadline.IsZero() {
@@ -2379,7 +2387,7 @@ func (p *gamePipeline) planGilds(now time.Time) bool {
 	if found {
 		p.enqueue(gameAction{kind: collectGilds, frame: p.frame, point: point}, now)
 	}
-	if modal != noGildModal {
+	if modal != noGiftModal {
 		p.gild.opening = false
 	}
 	return exclusive

@@ -472,7 +472,7 @@ func (p *ancientPlanner) observe(out ancientObservation, err error, now time.Tim
 		p.quantityEntered = true
 	case confirmAncientQuantity:
 		c, owner := out.frame.context, a.frame.context
-		if !owner.known || !owner.ancientDialog || !c.known || !c.ancients || c.ancientDialog || c.heroes || c.mercenaries || c.saveMenu || c.ascension || c.questDialog || c.modal != noGildModal || c.window == "!outside-game" || c.window != owner.window || c.bounds != owner.bounds || c.geometry != owner.geometry || out.frame.generation != a.frame.generation {
+		if !owner.known || !owner.ancientDialog || !c.known || !c.ancients || c.ancientDialog || c.heroes || c.mercenaries || c.saveMenu || c.ascension || c.questDialog || c.modal != noGiftModal || c.window == "!outside-game" || c.window != owner.window || c.bounds != owner.bounds || c.geometry != owner.geometry || out.frame.generation != a.frame.generation {
 			return
 		}
 		if p.plan == nil || p.selected < 0 || p.selected >= len(p.plan.Rows) {
@@ -511,7 +511,7 @@ func (p *ancientPlanner) action(frame gameFrame, now time.Time) (gameAction, boo
 			fmt.Println("Ancient plan has no purchases; continuing on Heroes")
 			return gameAction{}, false
 		}
-		if frame.context.ancients && frame.context.known && !frame.context.ancientDialog && !frame.context.saveMenu && frame.context.modal == noGildModal {
+		if frame.context.ancients && frame.context.known && !frame.context.ancientDialog && !frame.context.saveMenu && frame.context.modal == noGiftModal {
 			p.active, p.started = true, true
 			return makeAction(returnAncientHeroes, ancientTabPoint(frame.image, true))
 		}

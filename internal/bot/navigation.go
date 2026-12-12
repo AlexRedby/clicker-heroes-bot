@@ -189,7 +189,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 	if !c.heroes {
 		p.startupDeadline = time.Time{}
 	}
-	if p.gild.active && c.known && c.modal == noGildModal && (!p.gild.deadline.IsZero() && now.After(p.gild.deadline) || p.gild.attempts >= 3) {
+	if p.gild.active && c.known && c.modal == noGiftModal && (!p.gild.deadline.IsZero() && now.After(p.gild.deadline) || p.gild.attempts >= 3) {
 		p.gild = gildCollector{nextCheck: now.Add(time.Minute)}
 	}
 	step := navigationHeroes
@@ -254,7 +254,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		if c.mercenaryDialog {
 			step = navigationRecovery
 		}
-	case c.modal != noGildModal:
+	case c.modal != noGiftModal:
 		if p.gildMoving && p.gildMove.active && c.modal == gildRosterModal {
 			return false
 		}

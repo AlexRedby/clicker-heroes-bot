@@ -1099,7 +1099,7 @@ func TestAncientSubmissionRejectsUnownedFrames(t *testing.T) {
 			case "mercenaries":
 				bad.context.mercenaries = true
 			case "gild":
-				bad.context.modal = unknownGildModal
+				bad.context.modal = unknownGiftModal
 			case "save":
 				bad.context.saveMenu = true
 			case "quest":

@@ -241,7 +241,7 @@ func TestInitialSaveF8RetainsPurposeAndRejectsOldPlan(t *testing.T) {
 	if !ok || a.kind != handleExport || a.export.step != exportOpenMenu {
 		t.Fatal("F8 did not restart the owned initial export", a.kind, ok)
 	}
-	p.frame.context.modal = unknownGildModal
+	p.frame.context.modal = unknownGiftModal
 	p.enqueue(a, f.at)
 	if _, ok := p.nextAction(f.at); ok {
 		t.Fatal("initial export input reached a covering modal")

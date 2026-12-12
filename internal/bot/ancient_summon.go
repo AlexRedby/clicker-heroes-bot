@@ -20,7 +20,7 @@ func ancientSummonDialog(screen image.Image) bool {
 func nativeAncientSummonObservation(frame gameFrame) transcension.SummonObservation {
 	out := transcension.SummonObservation{Frame: frame.id, Generation: frame.generation, Layout: frame.layout, At: frame.at}
 	c := frame.context
-	if frame.image == nil || !c.known || c.ancientSummon || c.saveMenu || c.ancientDialog || c.ascension || c.relicJunk || c.questDialog || c.mercenaryDialog || c.modal != noGildModal {
+	if frame.image == nil || !c.known || c.ancientSummon || c.saveMenu || c.ancientDialog || c.ascension || c.relicJunk || c.questDialog || c.mercenaryDialog || c.modal != noGiftModal {
 		return out
 	}
 	if c.heroes && heroTabSelected(frame.image) {

@@ -205,14 +205,14 @@ func TestOutsiderPipelineReadOnlyAndContextOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	job = <-jobs[outsiderAnalysis]
-	current.modal = unknownGildModal
+	current.modal = unknownGiftModal
 	if err := p.capture(ctx, now.Add(12*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.accept(ctx, p.analyze(ctx, outsiderAnalysis, job), now); err != nil || p.state[outsiderAnalysis].outsider.known || len(jobs[outsiderAnalysis]) != 0 {
 		t.Fatal("modal accepted or scheduled Outsider OCR", err)
 	}
-	current.modal = noGildModal
+	current.modal = noGiftModal
 	if err := p.capture(ctx, now.Add(13*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}

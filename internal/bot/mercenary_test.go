@@ -183,7 +183,7 @@ func TestMercenaryVisitDefersGildBatch(t *testing.T) {
 	now := time.Now()
 	screen := gildFixture(t, "hud")
 	c, err := recognizedGame(screen)
-	if err != nil || !c.known || c.questDialog || c.modal != noGildModal {
+	if err != nil || !c.known || c.questDialog || c.modal != noGiftModal {
 		t.Fatalf("gift HUD context=%+v err=%v", c, err)
 	}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{gilds: true, mercenaries: true, gildInterval: 5 * time.Minute})

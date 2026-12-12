@@ -7,19 +7,20 @@ import (
 	"clicker-heroes-bot/internal/vision"
 )
 
-type gildModal uint8
+type giftModal uint8
 
 const (
-	noGildModal gildModal = iota
+	noGiftModal giftModal = iota
 	gildChestModal
 	gildRewardModal
 	gildRosterModal
-	unknownGildModal
+	clickmasPresentModal
+	unknownGiftModal
 )
 
-func readGildModal(screen image.Image) (gildModal, error) {
-	if screen.Bounds().Dx() < 500 || screen.Bounds().Dy() < 500 {
-		return noGildModal, nil
+func readGiftModal(screen image.Image) (giftModal, error) {
+	if screen.Bounds().Dx() < 500 || screen.Bounds().Dy() < 360 {
+		return noGiftModal, nil
 	}
 	// Check each modal's empty corners before running local template matches.
 	cream := func(points []image.Point) bool {
@@ -35,7 +36,15 @@ func readGildModal(screen image.Image) (gildModal, error) {
 	giftPanel := cream([]image.Point{{400, 250}, {880, 250}, {400, 500}, {880, 500}})
 	rosterPanel := cream([]image.Point{{135, 120}, {1145, 120}, {135, 650}, {1145, 650}})
 	if !giftPanel && !rosterPanel {
-		return noGildModal, nil
+		return noGiftModal, nil
+	}
+	if giftPanel {
+		if modal, err := clickmasPresentDialog(screen); modal != noGiftModal || err != nil {
+			return modal, err
+		}
+	}
+	if screen.Bounds().Dy() < 500 {
+		return noGiftModal, nil
 	}
 	if giftPanel {
 		// The title wraps differently and the chest animates; use the fixed prompt.
@@ -52,14 +61,14 @@ func readGildModal(screen image.Image) (gildModal, error) {
 	if found {
 		return gildRosterModal, err
 	}
-	return unknownGildModal, err
+	return unknownGiftModal, err
 }
 
 func gildActionPoint(frame gameFrame) (image.Point, bool, error) {
 	var region image.Rectangle
 	var name string
 	switch frame.context.modal {
-	case noGildModal:
+	case noGiftModal:
 		// Stay inside the left bow: scenery changes and the notification bounces on the right.
 		region, name = image.Rect(1207, 573, 1227, 590), "gilds/gift.png"
 	case gildChestModal:
