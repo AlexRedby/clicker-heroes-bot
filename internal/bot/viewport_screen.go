@@ -41,6 +41,30 @@ func viewportRecognized(screen image.Image) bool {
 	return !gameScreenVisible(c) || viewportHUD(screen)
 }
 
+// A title bar above a letterboxed game shifts the playable area below the
+// window center. The bottom band ends exactly at the game's lower edge.
+func letterboxedViewport(screen image.Image, window image.Rectangle) image.Rectangle {
+	height := window.Dx() * 9 / 16
+	extra := window.Dy() - height
+	if extra < 2 || height < 360 {
+		return image.Rectangle{}
+	}
+	r, g, b := rgb(screen.At(window.Min.X+window.Dx()/2, window.Max.Y-1))
+	for rows := 0; rows <= extra/2; rows++ {
+		y := window.Max.Y - 1 - rows
+		for i := 1; i <= 7; i++ {
+			rr, gg, bb := rgb(screen.At(window.Min.X+window.Dx()*i/8, y))
+			if r != rr || g != gg || b != bb {
+				if rows < 2 {
+					return image.Rectangle{}
+				}
+				return image.Rect(window.Min.X, y+1-height, window.Max.X, y+1)
+			}
+		}
+	}
+	return image.Rectangle{}
+}
+
 func findViewport(screen image.Image, window image.Rectangle) (image.Rectangle, error) {
 	if window.Empty() || !window.In(screen.Bounds()) {
 		return image.Rectangle{}, fmt.Errorf("game window outside captured display")
@@ -56,6 +80,9 @@ func findViewport(screen image.Image, window image.Rectangle) (image.Rectangle, 
 		found = candidate
 	}
 	if found.Empty() {
+		if roi := letterboxedViewport(screen, window); !roi.Empty() && viewportRecognized(compactCrop(screen, roi)) {
+			return roi, nil
+		}
 		return found, fmt.Errorf("game viewport HUD not recognized; show an unobscured HUD")
 	}
 	return found, nil

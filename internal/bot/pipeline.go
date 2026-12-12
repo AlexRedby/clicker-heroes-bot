@@ -42,6 +42,7 @@ const (
 	collectFish actionKind = iota
 	clickTree
 	navigateGame
+	collectPresents
 	collectGilds
 	handleGildRedistribution
 	castSkill
@@ -240,8 +241,8 @@ type gamePipeline struct {
 	nextOutsider                                        time.Time
 	mercenary                                           mercenaryPlanner
 	fish, bauble                                        pickupClickTracker
-	treeActive, presentsVisible                         bool
-	nextPresentCheck                                    time.Time
+	treeActive                                          bool
+	presents                                            clickmasCollector
 	gild                                                gildCollector
 	gildMove                                            gildRedistribution
 	gildMoving                                          bool
@@ -472,6 +473,7 @@ func replaceJob(ch chan analysisJob, job analysisJob) {
 func (p *gamePipeline) reset(generation uint64) {
 	p.metrics.returnRate.breakSegment()
 	if generation != p.generation {
+		p.presents = clickmasCollector{}
 		p.interruptTimelapse()
 		p.prestige.interrupt()
 		p.prestige.exportsWithoutInput = 0
@@ -777,6 +779,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 				p.invalidateAchievementGoals()
 			}
 			if geometryChanged && !exportFocus {
+				p.presents = clickmasCollector{}
 				p.interruptTimelapse()
 				if old.known && c.known && old.window != c.window {
 					p.save = saveSnapshot{}
@@ -1561,8 +1564,9 @@ func (p *gamePipeline) plan(now time.Time) {
 	if p.treeActive || now.Before(p.settleUntil) {
 		return
 	}
+	delete(p.queue, collectPresents)
 	if p.frame.context.modal == clickmasPresentModal {
-		p.navigation.report("Clickmas presents are ready to open manually")
+		p.planPresents(now)
 		return
 	}
 	if p.frame.context.overlayOpen() {
@@ -1617,7 +1621,7 @@ func (p *gamePipeline) plan(now time.Time) {
 	if p.planTranscension(now) || p.planStartup(now) || p.planExport(now) || p.planAncients(now) || p.planRelics(now) || p.planAscension(now) || p.planGilds(now) || p.planGildRedistribution(now) || !p.frame.context.known {
 		return
 	}
-	if p.retrySkillSetup(now) {
+	if p.planPresents(now) || p.retrySkillSetup(now) {
 		return
 	}
 	if p.options.mercenaries {
@@ -1645,7 +1649,7 @@ func (p *gamePipeline) plan(now time.Time) {
 }
 
 func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
-	if p.frame.context.modal == clickmasPresentModal || now.Before(p.settleUntil) {
+	if now.Before(p.settleUntil) {
 		return gameAction{}, false
 	}
 	if p.treeActive {
@@ -1669,6 +1673,16 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 	for kind := collectFish; kind <= clickMonster; kind++ {
 		action, ok := p.queue[kind]
 		if !ok {
+			continue
+		}
+		if kind == collectPresents {
+			delete(p.queue, kind)
+			if p.presentActionCurrent(action) && now.Sub(action.frame.at) <= 3*time.Second {
+				return action, true
+			}
+			continue
+		}
+		if p.frame.context.modal == clickmasPresentModal {
 			continue
 		}
 		if kind == navigateGame {
@@ -1890,6 +1904,12 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 	acted, err := p.controls.runClick(ctx, a.frame.generation, func() error {
 		if !a.restoresFocus() && p.readers.window != nil && p.readers.window() != a.frame.context.window {
 			return errInputContext
+		}
+		if a.kind == collectPresents {
+			if !p.presentActionCurrent(a) {
+				return errInputContext
+			}
+			return input.click(a.point)
 		}
 		if p.frame.context.modal == clickmasPresentModal || a.frame.context.modal == clickmasPresentModal {
 			return errInputContext
@@ -2153,6 +2173,8 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		p.ascension = ascension
 		p.frame.context = gameContext{bounds: a.frame.context.bounds, window: a.frame.context.window, geometry: a.frame.context.geometry}
 		fmt.Printf("Ascension %s at (%d, %d)\n", [...]string{"dialog opened", "confirmed", "cancelled", "waiting for reset", "junk salvaged", "waiting for junk"}[a.ascension], a.point.X, a.point.Y)
+	case collectPresents:
+		p.presentSubmitted(a, now)
 	case collectGilds:
 		p.gildRefreshDue = now
 		p.gild.active = true
@@ -2298,7 +2320,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		}
 	}
 	p.settleUntil = now.Add(150 * time.Millisecond)
-	if a.kind == handleExport || a.kind == navigateGame {
+	if a.kind == handleExport || a.kind == navigateGame || a.kind == collectPresents {
 		p.settleUntil = now.Add(500 * time.Millisecond)
 	}
 	if a.kind == buyHero || a.kind == buyHeroUpgrades || a.kind == scrollHeroes || a.kind == parkPointer || a.kind == handleMercenary {

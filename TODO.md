@@ -1,10 +1,5 @@
 # TODO
 
-## Clickmas presents
-
-- Once opening the pending batch is authorized, capture the Clickmas reward screen and its dismissal control.
-- Collect earned presents in the shared input queue. Verify the return to gameplay and stop if a reward screen is missing or the gift has already been claimed.
-
 ## Performance
 
 - Use the Windows `-stats` summary from a slow run to separate real capture, OCR execution and wait, fish and purchase response, and queue latency. Include resolution and any non-default fish interval or OCR timeout. Address the dominant measured delay.

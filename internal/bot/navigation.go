@@ -29,7 +29,7 @@ const (
 )
 
 func (s navigationStep) String() string {
-	return [...]string{"restore game focus", "close Settings", "cancel Ancient quantity", "cancel Ascension", "cancel junk salvage", "close quest selection", "cancel Mercenary recovery", "open earned gild chest", "close gild reward", "close gild roster", "return to Heroes", "cancel Transcension", "close Ancient offers", "close shop or welcome dialog"}[s]
+	return [...]string{"restore game focus", "close Settings", "cancel Ancient quantity", "cancel Ascension", "cancel junk salvage", "close quest selection", "cancel Mercenary recovery", "open earned gild chest", "close gild reward", "close gild roster", "return to Heroes", "cancel Transcension", "close Ancient offers", "close game overlay"}[s]
 }
 
 type gameNavigation struct {
@@ -67,6 +67,14 @@ func overlayClosePoint(screen image.Image) (image.Point, bool) {
 	}
 	if shop, ok := rubyShopControls(screen); ok {
 		return shop.Close, true
+	}
+
+	// The Clickmas reward count changes the position of "Opened!".
+	if point, active := activeClosePoint(screen, 994, 128); active {
+		_, opened, err := vision.FindControl(screen, image.Rect(660, 169, 865, 216), image.Pt(100, 30), "clickmas/opened.png")
+		if err == nil && opened {
+			return point, true
+		}
 	}
 
 	// Welcome Back has a two-line purple heading above a scrollable notes panel.

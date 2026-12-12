@@ -22,18 +22,9 @@ func (p *gamePipeline) observeTree(now time.Time) {
 		if active {
 			fmt.Println("Clickmas: clicking the tree")
 		} else {
-			p.nextPresentCheck = time.Time{}
+			p.presents = clickmasCollector{}
 		}
 	}
-	if active || now.Before(p.nextPresentCheck) || !gameScreenVisible(p.frame.context) {
-		return
-	}
-	visible := clickmasPresentVisible(p.frame)
-	if visible && !p.presentsVisible {
-		fmt.Println("Clickmas: unopened presents available on the right")
-	}
-	p.presentsVisible = visible
-	p.nextPresentCheck = now.Add(time.Minute)
 }
 
 func (p *gamePipeline) treeAction(now time.Time) (gameAction, bool) {
@@ -53,17 +44,28 @@ func clickmasPresentVisible(frame gameFrame) bool {
 	if !gameScreenVisible(frame.context) || frame.image == nil || frame.image.Bounds().Dy() < 360 {
 		return false
 	}
-	found, err := vision.MatchControl(frame.image, clickmasPresentRegion, "clickmas/present.png")
+	found, err := findClickmasBox(frame.image, clickmasPresentRegion.Inset(-12))
 	return err == nil && found
+}
+
+func findClickmasBox(screen image.Image, area image.Rectangle) (bool, error) {
+	// The package rocks from side to side. Both samples exclude the scenery.
+	for _, name := range []string{"clickmas/present.png", "clickmas/present-tilted.png"} {
+		_, found, err := vision.FindControl(screen, area, clickmasPresentRegion.Size(), name)
+		if found || err != nil {
+			return found, err
+		}
+	}
+	return false, nil
 }
 
 // The generic "Click to open!" prompt also appears on gild chests.
 func clickmasPresentDialog(screen image.Image) (giftModal, error) {
-	title, err := vision.MatchControl(screen, image.Rect(634, 178, 844, 207), "clickmas/presents-title.png")
+	_, title, err := vision.FindControl(screen, image.Rect(610, 169, 880, 215), image.Pt(185, 29), "clickmas/presents-title.png")
 	if err != nil {
 		return unknownGiftModal, err
 	}
-	_, present, err := vision.FindControl(screen, image.Rect(580, 301, 700, 438), clickmasPresentRegion.Size(), "clickmas/present.png")
+	present, err := findClickmasBox(screen, image.Rect(580, 301, 700, 438))
 	switch {
 	case err != nil || title != present:
 		// During the transition a single anchor rules out a gild chest.
@@ -73,4 +75,76 @@ func clickmasPresentDialog(screen image.Image) (giftModal, error) {
 	default:
 		return noGiftModal, nil
 	}
+}
+
+type clickmasCollector struct {
+	nextCheck, retryAt time.Time
+	lastStep           giftModal
+	attempts           int
+}
+
+// The dialog is itself evidence of a pending batch, including after F8.
+// From the HUD, wait for the other planners to finish their transactions.
+func (p *gamePipeline) planPresents(now time.Time) bool {
+	c, g := p.frame.context, &p.presents
+	dialog := c.modal == clickmasPresentModal
+	if p.frame.id <= p.fishAfter || p.frame.layout != p.layout || p.frame.generation != p.generation {
+		return false
+	}
+	if g.lastStep == c.modal && now.Before(g.retryAt) {
+		return false
+	}
+	var point image.Point
+	if dialog {
+		r := vision.Rect(p.frame.image, image.Rect(604, 332, 676, 412))
+		point = r.Min.Add(r.Size().Div(2))
+	} else {
+		if now.Before(g.nextCheck) || !gameScreenVisible(c) || p.startupCheck || p.startup != noStartup ||
+			p.mercenary.active || p.mercenary.pending != nil || p.gild.active || p.gildMoving || p.relic.active ||
+			p.export.requested || p.ancient.active || p.ascension.active || p.prestige.exclusive() ||
+			p.hero.pending != nil || p.skill.pending != nil || p.progression.pending != nil || p.clickers.pending != nil {
+			return false
+		}
+		if !clickmasPresentVisible(p.frame) {
+			*g = clickmasCollector{nextCheck: now.Add(time.Minute)}
+			if now.Sub(p.bauble.lastClickAt) < 25*time.Second {
+				g.nextCheck = now.Add(time.Second)
+			}
+			return false
+		}
+		r := vision.Rect(p.frame.image, clickmasPresentRegion)
+		point = r.Min.Add(r.Size().Div(2))
+	}
+	p.enqueue(gameAction{kind: collectPresents, frame: p.frame, point: point}, now)
+	return true
+}
+
+func (p *gamePipeline) presentActionCurrent(a gameAction) bool {
+	return !p.treeActive && a.frame.id == p.frame.id && a.frame.id > p.fishAfter &&
+		a.frame.layout == p.layout && a.frame.generation == p.generation && a.frame.context == p.frame.context &&
+		(gameScreenVisible(p.frame.context) || p.frame.context.modal == clickmasPresentModal)
+}
+
+func (p *gamePipeline) presentSubmitted(a gameAction, now time.Time) {
+	clear(p.queue)
+	g := &p.presents
+	if g.lastStep != a.frame.context.modal {
+		g.lastStep, g.attempts = a.frame.context.modal, 0
+	}
+	g.attempts++
+	g.retryAt = now.Add(2 * time.Second)
+	if g.attempts >= 3 {
+		g.retryAt = now.Add(time.Minute)
+		g.attempts = 0
+	}
+	if g.lastStep == noGiftModal {
+		fmt.Println("Clickmas: selected the right-side present")
+		return
+	}
+	fmt.Println("Clickmas: submitted free present opening")
+	g.nextCheck = now.Add(time.Minute)
+	p.save.rewardDirty, p.save.relicsDirty, p.save.relicAlertHandled = true, true, false
+	p.ascension.invalidate()
+	p.cancelTimelapseCheck()
+	p.invalidateAchievementGoals()
 }

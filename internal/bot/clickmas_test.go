@@ -51,43 +51,175 @@ func TestClickmasPresentArtwork(t *testing.T) {
 	}
 }
 
+func clickmasScreen(t *testing.T, name string, width int) image.Image {
+	t.Helper()
+	hud := exportFixture(t, "gild-hud.png", width)
+	img := compactCrop(hud, hud.Bounds())
+	region := map[string]image.Rectangle{
+		"right":         image.Rect(1180, 437, 1280, 570),
+		"right-shifted": image.Rect(1180, 437, 1280, 570),
+		"panel":         image.Rect(278, 124, 1002, 596),
+		"reward":        image.Rect(278, 100, 1022, 596),
+	}[name]
+	if !region.Empty() {
+		src := loadTestImage(t, "../../testdata/clickmas-"+name+".png")
+		xdraw.CatmullRom.Scale(img, vision.Rect(img, region), src, src.Bounds(), draw.Src, nil)
+	}
+	return img
+}
+
 func TestClickmasPresentsAfterTree(t *testing.T) {
+	ctx := context.Background()
+	var screen image.Image
+	var hits []image.Point
 	now := time.Now()
-	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{gilds: true})
-	p.frame = testPipelineFrame()
-	p.layout = p.frame.layout
-	screen := image.NewRGBA(image.Rect(0, 0, 1280, 720))
-	p.frame.image, p.frame.context.bounds = screen, screen.Bounds()
-	p.observeTree(now)
-	if p.presentsVisible || !p.nextPresentCheck.After(now) {
-		t.Fatal("expected an empty HUD and a delayed recheck")
+	p := newGamePipeline(&pauseControl{}, heroInput{
+		capture: func() (image.Image, error) { return screen, nil },
+		click:   func(pt image.Point) error { hits = append(hits, pt); return nil },
+	}, pipelineReaders{context: recognizedGame}, pipelineOptions{fishInterval: time.Second})
+	jobs := make([]chan analysisJob, analysisCount)
+	for i := range jobs {
+		jobs[i] = make(chan analysisJob, 1)
 	}
-	draw.Draw(screen, image.Rect(1180, 437, 1280, 570), loadTestImage(t, "../../testdata/clickmas-right.png"), image.Point{}, draw.Src)
+	frame := func(name string, wait time.Duration) (gameAction, bool) {
+		t.Helper()
+		now = now.Add(wait)
+		screen = clickmasScreen(t, name, 1280)
+		if err := p.capture(ctx, now, jobs); err != nil {
+			t.Fatal(err)
+		}
+		p.plan(now)
+		return p.nextAction(now)
+	}
+	submit := func(a gameAction, want image.Point) {
+		t.Helper()
+		acted, err := p.execute(ctx, a)
+		if err != nil || !acted || len(hits) == 0 || hits[len(hits)-1] != want {
+			t.Fatalf("expected click %v, got %v, acted=%t err=%v", want, hits, acted, err)
+		}
+		p.actionCompleted(actionResult{action: a, acted: true}, now)
+	}
+	if _, ok := frame("", time.Second); ok || !p.presents.nextCheck.After(now) {
+		t.Fatal("empty HUD triggered a gift action or continuous polling")
+	}
 	p.treeActive = true
-	p.frame.context.saveMenu = true
-	p.observeTree(now.Add(time.Second))
-	if p.presentsVisible {
-		t.Fatal("reported a present underneath a menu")
+	p.bauble.lastClickAt = now.Add(-16 * time.Second)
+	if a, ok := frame("", time.Second); ok {
+		t.Fatalf("clicked before the present appeared kind=%v pt=%v tree=%v", a.kind, a.point, p.treeActive)
 	}
-	p.frame.context.saveMenu = false
-	p.observeTree(now.Add(2 * time.Second))
-	if !p.presentsVisible {
-		t.Fatal("missed the present on the first visible HUD after the round")
+	a, ok := frame("right-shifted", time.Second)
+	if !ok || a.kind != collectPresents {
+		t.Fatal("missed delayed present after tree")
 	}
-	queued := gameAction{kind: collectGilds, frame: p.frame}
-	p.enqueue(queued, now)
+	submit(a, image.Pt(1238, 501))
+	if _, ok := frame("right", time.Second); ok {
+		t.Fatal("repeated click during transition")
+	}
+	if acted, _ := p.execute(ctx, a); acted {
+		t.Fatal("replayed stale icon click")
+	}
+	a, ok = frame("right", 2*time.Second)
+	if !ok || a.kind != collectPresents {
+		t.Fatal("missed icon click never retried")
+	}
+	submit(a, image.Pt(1238, 501))
 	target := image.Pt(10, 10)
 	p.fishTarget = &target
-	p.frame.context.modal = clickmasPresentModal
-	p.plan(now)
-	if _, ok := p.nextAction(now); ok {
-		t.Fatal("queued an action over the Clickmas dialog")
+	a, ok = frame("panel", time.Second)
+	if !ok || a.kind != collectPresents {
+		t.Fatal("covered fish took priority over present")
 	}
-	if acted, err := p.execute(context.Background(), queued); acted || err != nil {
-		t.Fatal("stale gild click reached the Clickmas dialog")
+	if acted, _ := p.execute(ctx, gameAction{kind: collectGilds, frame: p.frame}); acted {
+		t.Fatal("gild action reached Clickmas")
 	}
-	p.frame.context.modal = noGiftModal
-	if a, ok := p.nextAction(now); !ok || a.kind != collectFish || a.point != target {
+	p.controls.toggle()
+	if acted, _ := p.execute(ctx, a); acted {
+		t.Fatal("clicked while paused")
+	}
+	p.controls.toggle()
+	p.reset(p.controls.snapshot())
+	if acted, _ := p.execute(ctx, a); acted {
+		t.Fatal("replayed stale dialog click after F8")
+	}
+	a, ok = frame("panel", time.Second)
+	if !ok || a.kind != collectPresents {
+		t.Fatal("could not resume in the dialog")
+	}
+	p.options.timelapse = &timelapseRun{check: &timelapseCheck{waitingForPool: true}}
+	p.clickers.reserveIdle = true
+	p.save.relicAlertHandled = true
+	p.ascension.relicsChecked = true
+	submit(a, image.Pt(640, 372))
+	if !p.save.rewardDirty || !p.save.relicsDirty || p.save.relicAlertHandled || p.ascension.relicsChecked || p.clickers.reserveIdle || p.options.timelapse.check != nil {
+		t.Fatal("opening retained stale reward, inventory or wallet state")
+	}
+	if _, ok := frame("panel", time.Second); ok {
+		t.Fatal("retried while waiting for reward")
+	}
+	a, ok = frame("reward", time.Second)
+	if !ok || a.kind != navigateGame || a.navigation != navigationOverlay {
+		t.Fatalf("missing reward close action, kind=%v step=%v", a.kind, a.navigation)
+	}
+	submit(a, image.Pt(994, 128))
+	a, ok = frame("", time.Second)
+	if !ok || a.kind != collectFish || a.point != target {
 		t.Fatal("pending fish did not resume after closing the dialog")
+	}
+	if p.gild.active || !p.gildRefreshDue.IsZero() || p.export.requested || len(hits) != 4 {
+		t.Fatal("Clickmas affected gilds, requested an export or clicked extra controls")
+	}
+	p.fishTarget = nil
+	if _, ok := frame("", time.Minute); ok {
+		t.Fatal("clicked again without a gift")
+	}
+}
+
+func TestClickmasRewardAndRightIcon(t *testing.T) {
+	for _, w := range []int{640, 1280, 1920, 2560} {
+		right := clickmasScreen(t, "right-shifted", w)
+		c, err := recognizedGame(right)
+		if err != nil || !clickmasPresentVisible(gameFrame{image: right, context: c}) {
+			t.Errorf("width %d: missed rocking present", w)
+		}
+		reward := clickmasScreen(t, "reward", w)
+		c, err = recognizedGame(reward)
+		if err != nil || !c.overlayOpen() || c.modal != noGiftModal || gameScreenVisible(c) {
+			_, active := activeClosePoint(reward, 994, 128)
+			_, opened, _ := vision.FindControl(reward, image.Rect(660, 169, 865, 216), image.Pt(100, 30), "clickmas/opened.png")
+			t.Errorf("width %d: reward not isolated x=%t opened=%t c=%+v", w, active, opened, c)
+		}
+		for _, missing := range []image.Rectangle{image.Rect(640, 170, 881, 219), image.Rect(962, 90, 1030, 162)} {
+			covered := compactCrop(reward, reward.Bounds())
+			draw.Draw(covered, vision.Rect(covered, missing), image.White, image.Point{}, draw.Src)
+			if _, ok := overlayClosePoint(covered); ok {
+				t.Error("partial reward accepted")
+			}
+		}
+	}
+}
+
+func TestClickmasDoesNotInterruptBusyHUD(t *testing.T) {
+	hud := clickmasScreen(t, "right", 1280)
+	c, err := recognizedGame(hud)
+	if err != nil || !gameScreenVisible(c) {
+		t.Fatal("invalid fixture", err)
+	}
+	now := time.Now()
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
+	p.frame = gameFrame{id: 1, context: c, image: hud, at: now}
+	p.mercenary.active = true
+	if p.planPresents(now) {
+		t.Fatal("opened during mercenary visit")
+	}
+	p.mercenary.active = false
+	p.export.requested = true
+	if p.planPresents(now) {
+		t.Fatal("opened during export")
+	}
+	p.export.requested = false
+	p.fishTarget = &image.Point{X: 82, Y: 90}
+	p.plan(now)
+	if a, ok := p.nextAction(now); !ok || a.kind != collectFish {
+		t.Fatal("fish did not take priority on the HUD")
 	}
 }

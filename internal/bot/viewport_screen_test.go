@@ -304,3 +304,21 @@ func TestNativeWindowFrames(t *testing.T) {
 		})
 	}
 }
+
+func TestViewportWithTitleAndLetterbox(t *testing.T) {
+	desktop := image.NewRGBA(image.Rect(0, 0, 1450, 900))
+	window := image.Rect(50, 40, 1330, 838)
+	roi := image.Rect(50, 90, 1330, 810)
+	draw.Draw(desktop, window, image.NewUniform(color.RGBA{230, 50, 245, 255}), image.Point{}, draw.Src)
+	draw.Draw(desktop, image.Rect(50, 40, 1330, 62), image.Black, image.Point{}, draw.Src)
+	if _, err := findViewport(desktop, window); err == nil {
+		t.Fatal("unverified plain bands established a viewport")
+	}
+	for _, name := range []string{"right-shifted", "panel", "reward", ""} {
+		s := clickmasScreen(t, name, 1280)
+		draw.Draw(desktop, roi, s, s.Bounds().Min, draw.Src)
+		if got, err := findViewport(desktop, window); err != nil || got != roi {
+			t.Errorf("%s: got %v want %v err %v", name, got, roi, err)
+		}
+	}
+}
