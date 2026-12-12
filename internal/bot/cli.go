@@ -39,7 +39,7 @@ func Main() {
 	x := flag.Int("x", 0, "screen X coordinate for click or optional monster clicks in run mode")
 	y := flag.Int("y", 0, "screen Y coordinate for click or optional monster clicks in run mode")
 	interval := flag.Duration("interval", 100*time.Millisecond, "time between optional monster clicks in run mode")
-	fishInterval := flag.Duration("fish-interval", time.Second, "time between fish scans in run mode")
+	fishInterval := flag.Duration("fish-interval", time.Second, "time between fish and golden bauble scans in run mode")
 	progression := flag.Bool("progression", false, "automate heroes, skills, owned Auto Clickers, gild gifts, boss progression, Ascension and Ancients; requires -export-dir")
 	prepare := flag.Bool("timelapse", false, "assess Timelapse preparation on shared progression exports without shop input")
 	allowance := flag.Uint64("ruby-budget", 0, "total ruby allowance for offer checks across restarts (0 means preview only)")

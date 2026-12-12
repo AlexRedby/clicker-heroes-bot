@@ -84,29 +84,66 @@ func (detector *FishDetector) Close() {
 	detector.sift.Close()
 }
 
-func (detector *FishDetector) Find(screen image.Image) (image.Point, bool, error) {
-	if screen == nil {
-		return image.Point{}, false, fmt.Errorf("screen image is nil")
+// Pickups can coexist on the same game frame.
+type Pickups struct {
+	Fish, Bauble *image.Point
+}
+
+func (detector *FishDetector) Find(screen image.Image) (Pickups, error) {
+	if screen == nil || screen.Bounds().Empty() {
+		return Pickups{}, fmt.Errorf("empty game screen")
 	}
 	color, err := gocv.ImageToMatRGB(screen)
 	if err != nil {
-		return image.Point{}, false, fmt.Errorf("convert screen image: %w", err)
+		return Pickups{}, fmt.Errorf("convert screen image: %w", err)
 	}
 	defer color.Close()
+	bounds := screen.Bounds()
+	bauble, err := findBauble(color, bounds)
+	if err != nil {
+		return Pickups{}, fmt.Errorf("find golden bauble: %w", err)
+	}
+	fish, err := detector.findFish(color, bounds)
+	return Pickups{Fish: fish, Bauble: bauble}, err
+}
+
+// The bauble stays upright. Its central highlights stay visible even when
+// the translucent rim blends into the hero list or the monster behind it.
+func findBauble(color gocv.Mat, bounds image.Rectangle) (*image.Point, error) {
+	reference, err := Template("clickmas/bauble.png")
+	if err != nil {
+		return nil, err
+	}
+	scene := gocv.NewMat()
+	defer scene.Close()
+	size := image.Pt(640, 360)
+	if err := gocv.Resize(color, &scene, size, 0, 0, gocv.InterpolationArea); err != nil {
+		return nil, err
+	}
+	patch := image.Pt(16, 16)
+	score, topLeft, err := controlMatch(scene, reference, patch)
+	if err != nil || score < 0.88 {
+		return nil, err
+	}
+	center := topLeft.Add(patch.Div(2))
+	point := bounds.Min.Add(image.Pt(center.X*bounds.Dx()/size.X, center.Y*bounds.Dy()/size.Y))
+	return &point, nil
+}
+
+func (detector *FishDetector) findFish(color gocv.Mat, bounds image.Rectangle) (*image.Point, error) {
 	gray := gocv.NewMat()
 	defer gray.Close()
 	if err := gocv.CvtColor(color, &gray, gocv.ColorBGRToGray); err != nil {
-		return image.Point{}, false, fmt.Errorf("convert screen to grayscale: %w", err)
+		return nil, fmt.Errorf("convert screen to grayscale: %w", err)
 	}
 	mask := gocv.NewMat()
 	defer mask.Close()
 	scenePoints, sceneDescriptors := detector.sift.DetectAndCompute(gray, mask)
 	defer sceneDescriptors.Close()
 	if sceneDescriptors.Empty() {
-		return image.Point{}, false, nil
+		return nil, nil
 	}
 
-	bounds := screen.Bounds()
 	var bestPoint image.Point
 	bestInliers := 0
 	for _, reference := range detector.references {
@@ -119,7 +156,10 @@ func (detector *FishDetector) Find(screen image.Image) (image.Point, bool, error
 			bestInliers = inliers
 		}
 	}
-	return bestPoint, bestInliers > 0, nil
+	if bestInliers == 0 {
+		return nil, nil
+	}
+	return &bestPoint, nil
 }
 
 func (detector *FishDetector) matchReference(reference fishReference, scenePoints []gocv.KeyPoint, sceneDescriptors gocv.Mat, screenSize image.Point) (image.Point, int) {

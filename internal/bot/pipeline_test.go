@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/vision"
 )
 
 func testPipelineFrame() gameFrame {
@@ -28,7 +30,7 @@ func TestPipelineBoundedParallelAnalysis(t *testing.T) {
 	defer cancel()
 	readers := pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return frame.context, nil },
-		fish: func(image.Image) (image.Point, bool, error) {
+		pickups: func(image.Image) (vision.Pickups, error) {
 			active := activeFish.Add(1)
 			if active > peakFish.Load() {
 				peakFish.Store(active)
@@ -37,7 +39,7 @@ func TestPipelineBoundedParallelAnalysis(t *testing.T) {
 			if scans.Add(1) == 1 {
 				<-release
 			}
-			return image.Point{}, false, nil
+			return vision.Pickups{}, nil
 		},
 		skills: func(context.Context, image.Image) ([9]skillState, error) {
 			if ready.Load() {
@@ -240,7 +242,7 @@ func TestPipelineHeroPurchaseSharedConfirmation(t *testing.T) {
 		context: func(image.Image) (gameContext, error) {
 			return gameContext{known: true, heroes: true, bounds: screen.Bounds()}, nil
 		},
-		fish: func(image.Image) (image.Point, bool, error) { fish.Add(1); return image.Point{}, false, nil },
+		pickups: func(image.Image) (vision.Pickups, error) { fish.Add(1); return vision.Pickups{}, nil },
 		heroes: heroReaders{
 			gold: func(context.Context, image.Image) (float64, error) {
 				gold.Add(1)
@@ -454,5 +456,38 @@ func TestPipelineScrollDoesNotWaitForFishAndConfirmsBottom(t *testing.T) {
 	p.hero.observe(confirmed, p.state[fishAnalysis], frame.at)
 	if p.hero.pending != nil || !p.hero.latest.bottom {
 		t.Fatalf("bottom not confirmed: %+v", p.hero)
+	}
+}
+
+func TestWindowedPickupRecoversAfterCursorDrift(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	f := testPipelineFrame()
+	f.context.window = ""
+	var captures, attempts, first atomic.Int32
+	p := newGamePipeline(&pauseControl{}, heroInput{
+		capture: func() (image.Image, error) { captures.Add(1); return f.image, nil },
+		click: func(pt image.Point) error {
+			if attempts.Add(1) == 1 {
+				first.Store(captures.Load())
+				return errInputContext
+			}
+			if captures.Load() == first.Load() {
+				t.Error("reused the same frame after cursor drift")
+			}
+			cancel()
+			return nil
+		},
+	}, pipelineReaders{
+		context: func(image.Image) (gameContext, error) { return f.context, nil },
+		pickups: func(image.Image) (vision.Pickups, error) {
+			return vision.Pickups{Bauble: &image.Point{X: 10, Y: 10}}, nil
+		},
+	}, pipelineOptions{windowed: true, fishInterval: time.Second})
+	if err := p.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() != 2 || captures.Load() < 2 {
+		t.Fatalf("cursor drift: %d attempts, %d captures", attempts.Load(), captures.Load())
 	}
 }

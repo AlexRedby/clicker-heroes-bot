@@ -59,7 +59,7 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 			return err
 		}
 		if absDiff(actual.X, want.X) > 1 || absDiff(actual.Y, want.Y) > 1 {
-			return fmt.Errorf("native cursor %v did not reach %v", actual, want)
+			return fmt.Errorf("%w: native cursor %v did not reach %v", errInputContext, actual, want)
 		}
 		if actual != want && (!actual.In(g.Scene.Bounds) || !nativeTargetVisible(g.Scene, actual)) {
 			return errInputContext

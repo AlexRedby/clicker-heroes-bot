@@ -19,8 +19,8 @@ func TestSIFTFishOnGameScreen(t *testing.T) {
 	defer detector.Close()
 
 	background := loadTestImage(t, "../../testdata/no-fish-game-screen.jpg")
-	if point, found, err := detector.Find(background); err != nil || found {
-		t.Fatalf("fish-free screen: point=%v found=%t err=%v", point, found, err)
+	if hits, err := detector.Find(background); err != nil || hits != (Pickups{}) {
+		t.Fatalf("fish-free screen: pickups=%v err=%v", hits, err)
 	}
 
 	fish, err := png.Decode(bytes.NewReader(fishPNG))
@@ -50,10 +50,10 @@ func TestSIFTFishOnGameScreen(t *testing.T) {
 			position := image.Pt(850, 40)
 			draw.Draw(screen, test.sprite.Bounds().Add(position), test.sprite, image.Point{}, draw.Over)
 
-			point, found, err := detector.Find(screen)
+			hits, err := detector.Find(screen)
 			expected := position.Add(image.Pt(test.sprite.Bounds().Dx()/2, test.sprite.Bounds().Dy()/2))
-			if err != nil || !found || math.Abs(float64(point.X-expected.X)) > 15 || math.Abs(float64(point.Y-expected.Y)) > 15 {
-				t.Fatalf("fish screen: point=%v found=%t err=%v, want near %v", point, found, err, expected)
+			if err != nil || hits.Fish == nil || hits.Bauble != nil || math.Abs(float64(hits.Fish.X-expected.X)) > 15 || math.Abs(float64(hits.Fish.Y-expected.Y)) > 15 {
+				t.Fatalf("fish screen: fish=%v bauble=%v err=%v, want near %v", hits.Fish, hits.Bauble, err, expected)
 			}
 		})
 	}
@@ -78,9 +78,9 @@ func TestSIFTFishOnHeroScreens(t *testing.T) {
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			screen := loadTestImage(t, test.path)
-			point, found, err := detector.Find(screen)
-			if err != nil || !found || math.Abs(float64(point.X-test.expected.X)) > 15 || math.Abs(float64(point.Y-test.expected.Y)) > 15 {
-				t.Fatalf("fish screen: point=%v found=%t err=%v, want near %v", point, found, err, test.expected)
+			hits, err := detector.Find(screen)
+			if err != nil || hits.Fish == nil || hits.Bauble != nil || math.Abs(float64(hits.Fish.X-test.expected.X)) > 15 || math.Abs(float64(hits.Fish.Y-test.expected.Y)) > 15 {
+				t.Fatalf("fish screen: fish=%v bauble=%v err=%v, want near %v", hits.Fish, hits.Bauble, err, test.expected)
 			}
 		})
 	}
@@ -136,10 +136,10 @@ func TestSIFTFishAtScalesAndEdge(t *testing.T) {
 			draw.Draw(screen, screen.Bounds(), background, background.Bounds().Min, draw.Src)
 			draw.Draw(screen, scaled.Bounds().Add(test.position), scaled, image.Point{}, draw.Over)
 
-			point, found, err := detector.Find(screen)
+			hits, err := detector.Find(screen)
 			expected := test.position.Add(scaled.Bounds().Size().Div(2))
-			if err != nil || !found || math.Abs(float64(point.X-expected.X)) > 15 || math.Abs(float64(point.Y-expected.Y)) > 15 {
-				t.Fatalf("fish screen: point=%v found=%t err=%v, want near %v", point, found, err, expected)
+			if err != nil || hits.Fish == nil || hits.Bauble != nil || math.Abs(float64(hits.Fish.X-expected.X)) > 15 || math.Abs(float64(hits.Fish.Y-expected.Y)) > 15 {
+				t.Fatalf("fish screen: fish=%v bauble=%v err=%v, want near %v", hits.Fish, hits.Bauble, err, expected)
 			}
 		})
 	}
@@ -167,7 +167,34 @@ func TestFishAbsentBeforeScrollbarOverlap(t *testing.T) {
 	}
 	defer detector.Close()
 	screen := loadTestImage(t, "../../testdata/hero-scrollbar-before.png")
-	if point, found, err := detector.Find(screen); err != nil || found {
-		t.Fatalf("fish-free scrollbar frame: point=%v found=%t err=%v", point, found, err)
+	if hits, err := detector.Find(screen); err != nil || hits != (Pickups{}) {
+		t.Fatalf("fish-free scrollbar frame: pickups=%v err=%v", hits, err)
+	}
+}
+
+func TestBaubleBesideFish(t *testing.T) {
+	detector, err := NewFishDetector()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detector.Close()
+	background := loadTestImage(t, "../../testdata/fish-over-scrollbar.png")
+	bauble := loadTestImage(t, "../../testdata/clickmas-bauble.png")
+	for _, width := range []int{1280, 2560} {
+		screen := image.NewRGBA(image.Rect(6, 8, 6+width, 8+width*9/16))
+		xdraw.ApproxBiLinear.Scale(screen, screen.Bounds(), background, background.Bounds(), draw.Src, nil)
+		// The second reward sits close enough to the edge to cover a control.
+		b := screen.Bounds()
+		size := 160 * width / 2774
+		corner := image.Pt(b.Max.X-size, b.Min.Y)
+		xdraw.ApproxBiLinear.Scale(screen, image.Rectangle{Min: corner, Max: corner.Add(image.Pt(size, size))}, bauble, bauble.Bounds(), draw.Src, nil)
+		hits, err := detector.Find(screen)
+		want := corner.Add(image.Pt(size/2, size/2))
+		if err != nil || hits.Bauble == nil || math.Abs(float64(hits.Bauble.X-want.X)) > 6 || math.Abs(float64(hits.Bauble.Y-want.Y)) > 6 {
+			t.Fatalf("width %d: bauble=%v, want near %v, err=%v", width, hits.Bauble, want, err)
+		}
+		if width == 2560 && (hits.Fish == nil || math.Abs(float64(hits.Fish.X-1217)) > 15 || math.Abs(float64(hits.Fish.Y-583)) > 15) {
+			t.Fatalf("lost the fish next to a bauble: %v", hits.Fish)
+		}
 	}
 }

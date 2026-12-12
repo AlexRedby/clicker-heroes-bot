@@ -34,7 +34,7 @@ func TestWriteScreenshotCreatesDirectory(t *testing.T) {
 }
 
 func TestFishClickTracker(t *testing.T) {
-	tracker := fishClickTracker{}
+	tracker := pickupClickTracker{}
 	first := image.Pt(700, 400)
 	second := image.Pt(850, 120)
 	for i, test := range []struct {
@@ -88,7 +88,7 @@ func TestPauseControl(t *testing.T) {
 }
 
 func TestFishClickTrackerAfterSkippedClick(t *testing.T) {
-	tracker := fishClickTracker{}
+	tracker := pickupClickTracker{}
 	point := image.Pt(700, 400)
 	if !tracker.shouldClick(point, true) || !tracker.shouldClick(point, true) {
 		t.Fatal("a fish should remain clickable when a paused bot skipped the first attempt")
@@ -404,7 +404,7 @@ func TestClickLeftHoldAndRelease(t *testing.T) {
 }
 
 func TestFishRetryRequiresVisibleFish(t *testing.T) {
-	tracker := fishClickTracker{}
+	tracker := pickupClickTracker{}
 	point := image.Pt(1211, 575)
 	tracker.recordClick(point)
 	if tracker.shouldClick(point, true) {

@@ -198,7 +198,7 @@ func (p *heroRunner) observe(out heroObservation, fish observation, now time.Tim
 				p.nextScan = now
 				return
 			}
-			if fish.found {
+			if fish.found || fish.bauble != nil {
 				p.obstructed(now)
 				return
 			}
@@ -263,7 +263,7 @@ func (p *heroRunner) finishFailure(fish observation, now time.Time) {
 	if pending == nil || pending.action.kind != buyHero || pending.attempts < 5 {
 		return
 	}
-	if fish.found {
+	if fish.found || fish.bauble != nil {
 		p.obstructed(now)
 		return
 	}

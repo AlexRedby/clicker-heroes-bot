@@ -5,14 +5,14 @@ import (
 	"time"
 )
 
-type fishClickTracker struct {
+type pickupClickTracker struct {
 	last        image.Point
 	clicked     bool
 	misses      int
 	lastClickAt time.Time
 }
 
-func (tracker *fishClickTracker) shouldClick(point image.Point, found bool) bool {
+func (tracker *pickupClickTracker) shouldClick(point image.Point, found bool) bool {
 	if !found {
 		tracker.misses++
 		if tracker.misses >= 3 {
@@ -21,13 +21,13 @@ func (tracker *fishClickTracker) shouldClick(point image.Point, found bool) bool
 		return false
 	}
 	tracker.misses = 0
-	// A fish rotates and detection jitters; a nearby match is still the same fish.
+	// Allow for rotation and small shifts in the detected center.
 	delta := point.Sub(tracker.last)
-	// Retry only a fish still recognized on a fresh frame; the game may miss input.
+	// Only a fresh detection can retry a missed click.
 	return !tracker.clicked || delta.X*delta.X+delta.Y*delta.Y > 150*150 || time.Since(tracker.lastClickAt) >= 5*time.Second
 }
 
-func (tracker *fishClickTracker) recordClick(point image.Point) {
+func (tracker *pickupClickTracker) recordClick(point image.Point) {
 	tracker.last = point
 	tracker.lastClickAt = time.Now()
 	tracker.clicked = true

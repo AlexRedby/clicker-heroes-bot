@@ -13,6 +13,7 @@ import (
 
 	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/transcension"
+	"clicker-heroes-bot/internal/vision"
 )
 
 type analysisKind uint8
@@ -39,6 +40,7 @@ type actionKind uint8
 
 const (
 	collectFish actionKind = iota
+	clickTree
 	navigateGame
 	collectGilds
 	handleGildRedistribution
@@ -100,6 +102,7 @@ type analysisJob struct {
 	gildTarget    ancientcalc.GildHero
 }
 type observation struct {
+	bauble        *image.Point
 	forecast      *timelapsePreview
 	unlock        bool
 	unlockHero    ascensionUnlockObservation
@@ -127,6 +130,7 @@ type observation struct {
 	err           error
 }
 type gameAction struct {
+	bauble        bool
 	unlock        bool
 	kind          actionKind
 	frame         gameFrame
@@ -156,7 +160,7 @@ type actionResult struct {
 
 type pipelineReaders struct {
 	context      func(image.Image) (gameContext, error)
-	fish         func(image.Image) (image.Point, bool, error)
+	pickups      func(image.Image) (vision.Pickups, error)
 	skills       func(context.Context, image.Image) ([9]skillState, error)
 	progression  func(context.Context, image.Image, [9]skillState, bool) (progressionState, error)
 	mercenaries  func(context.Context, gameFrame) (mercenaryObservation, error)
@@ -211,7 +215,7 @@ type gamePipeline struct {
 	controls                                            *pauseControl
 	frame                                               gameFrame
 	state                                               [analysisCount]observation
-	fishTarget                                          *image.Point
+	fishTarget, baubleTarget                            *image.Point
 	fishAfter                                           uint64
 	barriers                                            [analysisCount]uint64
 	queue                                               map[actionKind]gameAction
@@ -235,7 +239,8 @@ type gamePipeline struct {
 	outsiderJobFrame                                    uint64
 	nextOutsider                                        time.Time
 	mercenary                                           mercenaryPlanner
-	fish                                                fishClickTracker
+	fish, bauble                                        pickupClickTracker
+	treeActive                                          bool
 	gild                                                gildCollector
 	gildMove                                            gildRedistribution
 	gildMoving                                          bool
@@ -377,7 +382,11 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 	case gildRedistributionAnalysis:
 		out.gildMove, out.err = readGildRedistribution(ctx, job.frame, job.gildTarget)
 	case fishAnalysis:
-		out.point, out.found, out.err = p.readers.fish(job.frame.image)
+		hits, err := p.readers.pickups(job.frame.image)
+		out.bauble, out.err = hits.Bauble, err
+		if hits.Fish != nil {
+			out.point, out.found = *hits.Fish, true
+		}
 	case skillAnalysis:
 		out.skills, out.err = p.readers.skills(ctx, job.frame.image)
 	case progressionAnalysis:
@@ -513,6 +522,7 @@ func (p *gamePipeline) reset(generation uint64) {
 	p.nextMercenary = time.Time{}
 	p.nextCapture, p.nextFish, p.nextProgression = time.Time{}, time.Time{}, time.Time{}
 	p.settleUntil = time.Time{}
+	p.treeActive = false
 }
 
 func (p *gamePipeline) run(ctx context.Context) error {
@@ -622,7 +632,9 @@ func (p *gamePipeline) run(ctx context.Context) error {
 					continue
 				}
 				if done.action.kind == navigateGame || p.options.windowed && errors.Is(done.err, errInputContext) && done.action.kind != handleAncient {
-					p.navigation.report(fmt.Sprintf("input context changed: %v; retrying navigation", done.err))
+					p.navigation.report(fmt.Sprintf("%v; refreshing the game frame", done.err))
+					p.nextCapture = time.Time{}
+					p.settleUntil = time.Now().Add(100 * time.Millisecond)
 					p.navigation.nextAction = time.Now().Add(time.Second)
 					continue
 				}
@@ -655,6 +667,7 @@ func (p *gamePipeline) run(ctx context.Context) error {
 			if !p.busy && !now.Before(p.nextCapture) && !now.Before(p.settleUntil) {
 				if err := p.capture(ctx, now, jobs); err != nil {
 					p.navigation.report(err.Error() + "; retrying capture")
+					p.treeActive = false
 					p.queue = make(map[actionKind]gameAction)
 					p.layout++
 					p.frame.layout = p.layout
@@ -768,7 +781,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 					p.save = saveSnapshot{}
 					p.ascension.firstRun = false
 				}
-				p.fishTarget = nil
+				p.fishTarget, p.baubleTarget = nil, nil
 				p.metrics.response.fishSource = time.Time{}
 				p.ascension.interrupt()
 				if p.relic.active {
@@ -814,12 +827,13 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		}
 		// Slow capture must not consume its own interval and immediately repeat.
 		p.nextCapture = now.Add(time.Since(start) + min(250*time.Millisecond, p.options.fishInterval))
-		// Fish can cover controls on any tab; modal windows cover the fish.
-		if p.fishTarget == nil && gameScreenVisible(c) && !now.Before(p.nextFish) {
+		// Both pickups can cover controls on any tab. Dialogs cover the pickups.
+		if p.fishTarget == nil && p.baubleTarget == nil && gameScreenVisible(c) && !now.Before(p.nextFish) {
 			replaceJob(jobs[fishAnalysis], analysisJob{frame: p.frame})
 			p.nextFish = now.Add(p.options.fishInterval)
 		}
-		if c.overlayOpen() {
+		p.observeTree(now)
+		if c.overlayOpen() || p.treeActive {
 			return nil
 		}
 		if p.startupCheck && bootstrapHeroes(c) {
@@ -1418,13 +1432,17 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 	p.state[out.kind] = out
 	switch out.kind {
 	case fishAnalysis:
-		if out.found && p.fishTarget == nil {
+		if p.fishTarget == nil && p.fish.shouldClick(out.point, out.found) {
 			point := out.point
 			p.fishTarget = &point
 			p.metrics.response.fishSource = out.frame.at
 		}
-		if !out.found {
-			p.fish.shouldClick(out.point, false)
+		if p.baubleTarget == nil {
+			if out.bauble == nil {
+				p.bauble.shouldClick(image.Point{}, false)
+			} else if p.bauble.shouldClick(*out.bauble, true) {
+				p.baubleTarget = out.bauble
+			}
 		}
 	case skillAnalysis:
 		pending := p.skill.pending
@@ -1539,7 +1557,7 @@ func gameScreenVisible(c gameContext) bool {
 
 func (p *gamePipeline) plan(now time.Time) {
 	p.expireTimelapseCheck(now)
-	if now.Before(p.settleUntil) {
+	if p.treeActive || now.Before(p.settleUntil) {
 		return
 	}
 	if p.frame.context.overlayOpen() {
@@ -1625,8 +1643,21 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 	if now.Before(p.settleUntil) {
 		return gameAction{}, false
 	}
-	if p.fishTarget != nil && p.frame.id > p.fishAfter && gameScreenVisible(p.frame.context) && p.fish.shouldClick(*p.fishTarget, true) {
-		p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: *p.fishTarget}, now)
+	if p.treeActive {
+		if p.fishTarget == nil {
+			return p.treeAction(now)
+		}
+		if p.frame.id <= p.fishAfter || !gameScreenVisible(p.frame.context) {
+			return gameAction{}, false
+		}
+	}
+	// Collect the fish first because opening the bauble starts a timed event.
+	target := p.fishTarget
+	if target == nil {
+		target = p.baubleTarget
+	}
+	if target != nil && p.frame.id > p.fishAfter && gameScreenVisible(p.frame.context) {
+		p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: *target, bauble: p.fishTarget == nil}, now)
 	} else {
 		delete(p.queue, collectFish)
 	}
@@ -1795,12 +1826,6 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 			delete(p.queue, kind)
 			continue
 		}
-		if kind == collectFish {
-			if p.fishTarget == nil || *p.fishTarget != action.point {
-				delete(p.queue, kind)
-				continue
-			}
-		}
 		if kind == handleMercenary {
 			if p.mercenary.pending != nil || p.mercenary.latest.frame.id != action.frame.id || !mercenaryActionStable(action, p.frame) {
 				delete(p.queue, kind)
@@ -1867,7 +1892,10 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 		if p.frame.context.transcension && a.kind != handleTranscension && (a.kind != navigateGame || a.navigation != navigationTranscension) {
 			return errInputContext
 		}
-		if a.kind == collectFish && (!gameScreenVisible(p.frame.context) || a.frame.context != p.frame.context) {
+		if a.kind == clickTree && (!p.treeActive || a.frame.id != p.frame.id) {
+			return errInputContext
+		}
+		if (a.kind == collectFish || a.kind == clickTree) && (!gameScreenVisible(p.frame.context) || a.frame.context != p.frame.context) {
 			return errInputContext
 		}
 		if a.kind == handleRelic && !relicActionStable(a, p.frame) {
@@ -1980,7 +2008,7 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 				return err
 			}
 			return input.move(parkPoint(a.frame.context.bounds))
-		case clickMonster:
+		case clickMonster, clickTree:
 			return input.monsterClick(a.point)
 		case collectFish, collectGilds, handleAscension, visitHeroes:
 			return input.click(a.point)
@@ -2043,7 +2071,10 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	a := done.action
 	p.metrics.actions++
 	p.metrics.inputTime += done.elapsed
-	if a.kind == clickMonster {
+	switch a.kind {
+	case clickTree:
+		return
+	case clickMonster:
 		p.achievementMonsterClicked(a, now)
 		return
 	}
@@ -2149,15 +2180,22 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		delete(p.queue, buyHero)
 		delete(p.queue, scrollHeroes)
 	case collectFish:
-		p.metrics.response.fishCompleted(now)
-		p.fishTarget = nil
+		if a.bauble {
+			p.baubleTarget = nil
+			p.bauble.recordClick(a.point)
+			fmt.Printf("clicked golden bauble at (%d, %d)\n", a.point.X, a.point.Y)
+		} else {
+			p.metrics.response.fishCompleted(now)
+			p.fishTarget = nil
+			p.fish.recordClick(a.point)
+			fmt.Printf("clicked fish at (%d, %d)\n", a.point.X, a.point.Y)
+		}
 		p.queue = make(map[actionKind]gameAction)
 		invalidate(ancientAnalysis)
 		invalidate(ascensionAnalysis)
 		p.ancient.latest = ancientObservation{}
 		p.ascension.latest = ascensionObservation{}
 		p.ancient.nextRead, p.ascension.nextRead, p.nextFish = time.Time{}, time.Time{}, time.Time{}
-		p.fish.recordClick(a.point)
 		invalidate(fishAnalysis)
 		invalidate(heroAnalysis)
 		invalidate(mercenaryAnalysis)
@@ -2171,7 +2209,6 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		if p.relic.active && p.relic.step == relicHover {
 			p.relic.step = relicInspect
 		}
-		fmt.Printf("clicked fish at (%d, %d)\n", a.point.X, a.point.Y)
 	case castSkill:
 		p.skill.sent(a.key, a.skills, a.frame.id, now)
 		invalidate(skillAnalysis)

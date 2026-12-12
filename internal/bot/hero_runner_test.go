@@ -16,7 +16,7 @@ func TestHeroRunner(t *testing.T) {
 	now := time.Now()
 	frame := gameFrame{id: 1, layout: 1, at: now, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
 	before := heroObservation{frame: frame, button: image.Pt(204, 894), thumbFound: true, bottom: true, x1: true, found: true, owned: true, level: 100, gold: 100, nextPrice: 102}
-	for _, scenario := range []string{"purchase", "saving", "fish obstruction", "three failures", "stale final failure", "stale final success", "cancelled confirmation", "unowned"} {
+	for _, scenario := range []string{"purchase", "saving", "fish obstruction", "bauble obstruction", "three failures", "stale final failure", "stale final success", "cancelled confirmation", "unowned"} {
 		t.Run(scenario, func(t *testing.T) {
 			controls := pauseControl{}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -54,6 +54,9 @@ func TestHeroRunner(t *testing.T) {
 				after.stable = true
 				if scenario == "purchase" || scenario == "unowned" || (scenario == "stale final success" && attempt == 5) {
 					after.level = 101
+				}
+				if scenario == "bauble obstruction" {
+					p.state[fishAnalysis] = observation{kind: fishAnalysis, frame: after.frame, bauble: &before.button}
 				}
 				if scenario == "fish obstruction" {
 					p.state[fishAnalysis] = observation{kind: fishAnalysis, frame: after.frame, found: true}

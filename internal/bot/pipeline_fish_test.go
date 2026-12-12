@@ -155,7 +155,12 @@ func TestFishCollectionDuringSlowAncientRead(t *testing.T) {
 	visible.Store(true)
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return frame.image, nil }, click: func(image.Point) error { visible.Store(false); clicked <- struct{}{}; return nil }}, pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return frame.context, nil },
-		fish:    func(image.Image) (image.Point, bool, error) { return image.Pt(20, 20), visible.Load(), nil },
+		pickups: func(image.Image) (vision.Pickups, error) {
+			if visible.Load() {
+				return vision.Pickups{Fish: &image.Point{X: 20, Y: 20}}, nil
+			}
+			return vision.Pickups{}, nil
+		},
 		ancients: func(ctx context.Context, f gameFrame) (ancientObservation, error) {
 			close(started)
 			<-ctx.Done()
@@ -208,9 +213,9 @@ func TestSIFTFishOverAncientScrollbar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer detector.Close()
-	point, found, err := detector.Find(screen)
-	if err != nil || !found || absDiff(point.X, thumb.X) > 15 || absDiff(point.Y, thumb.Y) > 15 {
-		t.Fatalf("obstructing fish=%v found=%t error=%v, want near %v", point, found, err, thumb)
+	hits, err := detector.Find(screen)
+	if err != nil || hits.Fish == nil || hits.Bauble != nil || absDiff(hits.Fish.X, thumb.X) > 15 || absDiff(hits.Fish.Y, thumb.Y) > 15 {
+		t.Fatalf("obstructing fish=%v bauble=%v error=%v, want near %v", hits.Fish, hits.Bauble, err, thumb)
 	}
 }
 
@@ -351,7 +356,12 @@ func TestFishCollectionWhileWaitingForSaveFile(t *testing.T) {
 	var visible atomic.Bool
 	visible.Store(true)
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return frame.image, nil }, click: func(image.Point) error { visible.Store(false); clicked <- struct{}{}; return nil }}, pipelineReaders{
-		context: func(image.Image) (gameContext, error) { return frame.context, nil }, window: func() string { return "game" }, fish: func(image.Image) (image.Point, bool, error) { return image.Pt(20, 20), visible.Load(), nil },
+		context: func(image.Image) (gameContext, error) { return frame.context, nil }, window: func() string { return "game" }, pickups: func(image.Image) (vision.Pickups, error) {
+			if visible.Load() {
+				return vision.Pickups{Fish: &image.Point{X: 20, Y: 20}}, nil
+			}
+			return vision.Pickups{}, nil
+		},
 	}, pipelineOptions{fishInterval: time.Millisecond, export: &saveExportOptions{dir: t.TempDir()}})
 	p.frame, p.layout = frame, frame.layout
 	p.export = saveExporter{requested: true, active: true, step: exportReadFile, window: "game", deadline: time.Now().Add(time.Minute)}
@@ -411,10 +421,10 @@ func testAncientScrollWithSlowFish(t *testing.T, stalledWheel bool) {
 		},
 	}, pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return frame.context, nil },
-		fish: func(image.Image) (image.Point, bool, error) {
+		pickups: func(image.Image) (vision.Pickups, error) {
 			close(started)
 			<-ctx.Done()
-			return image.Point{}, false, ctx.Err()
+			return vision.Pickups{}, ctx.Err()
 		},
 		ancients: func(ctx context.Context, f gameFrame) (ancientObservation, error) {
 			return ancientObservation{frame: f, namesOnly: true, anchors: []ancientNameAnchor{{"Argaiv", 900 - int(position.Load())*50}}}, nil
@@ -508,5 +518,108 @@ func TestFishCacheSurvivesCaptureTransitions(t *testing.T) {
 	}
 	if p.fishTarget != nil {
 		t.Fatal("late scan restored coordinates from another window")
+	}
+}
+
+func TestFishAndBaubleShareScanAndWaitForUncoveredFrame(t *testing.T) {
+	ctx := context.Background()
+	f := testPipelineFrame()
+	fish, ball := image.Pt(10, 20), image.Pt(70, 50)
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
+		pickups: func(image.Image) (vision.Pickups, error) {
+			return vision.Pickups{Fish: &fish, Bauble: &ball}, nil
+		},
+	}, pipelineOptions{fishInterval: time.Second})
+	p.frame, p.layout = f, f.layout
+	o := p.analyze(ctx, fishAnalysis, analysisJob{frame: f})
+	if err := p.accept(ctx, o, f.at); err != nil {
+		t.Fatal(err)
+	}
+	a, ok := p.nextAction(f.at)
+	if !ok || a.bauble || a.point != fish {
+		t.Fatal("the fish should be collected before opening the timed event")
+	}
+	p.actionCompleted(actionResult{action: a, acted: true}, f.at)
+	now := f.at.Add(time.Second)
+	if _, ok := p.nextAction(now); ok {
+		t.Fatal("reused the pre-click frame")
+	}
+	p.frame.id++
+	p.frame.context.saveMenu = true
+	if _, ok := p.nextAction(now); ok {
+		t.Fatal("clicked through Settings")
+	}
+	p.frame.id++
+	p.frame.context.saveMenu = false
+	p.frame.context.ancients = true
+	a, ok = p.nextAction(now)
+	if !ok || a.kind != collectFish || !a.bauble || a.point != ball {
+		t.Fatal("lost the bauble across the tab change")
+	}
+	p.actionCompleted(actionResult{action: a, acted: true}, now)
+	p.frame.id++
+	o.frame = p.frame
+	if err := p.accept(ctx, o, now); err != nil {
+		t.Fatal(err)
+	}
+	if p.fishTarget != nil || p.baubleTarget != nil {
+		t.Fatal("queued stale pickups during cooldown")
+	}
+	p.bauble.lastClickAt = time.Now().Add(-6 * time.Second)
+	if _, ok := p.nextAction(now.Add(time.Second)); ok {
+		t.Fatal("retried a bauble without a fresh match")
+	}
+	p.frame.id++
+	if err := p.accept(ctx, observation{kind: fishAnalysis, frame: p.frame, bauble: &ball}, now); err != nil {
+		t.Fatal(err)
+	}
+	a, ok = p.nextAction(now.Add(time.Second))
+	if !ok || !a.bauble || a.point != ball {
+		t.Fatal("did not retry a missed bauble on fresh detection")
+	}
+}
+
+func TestClickmasTimerControlsTreeClicks(t *testing.T) {
+	timer := loadTestImage(t, "../../testdata/clickmas-timer.png")
+	for _, width := range []int{640, 1280, 2560} {
+		screen := image.NewRGBA(image.Rect(0, 0, width, width*9/16))
+		// Independent crop of the clock and a running timer on snow.
+		dst := image.Rect(1912*width/2774, 278*width/2774, 2326*width/2774, 460*width/2774)
+		xdraw.ApproxBiLinear.Scale(screen, dst, timer, timer.Bounds(), draw.Src, nil)
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
+		f := testPipelineFrame()
+		f.image, f.context.bounds = screen, screen.Bounds()
+		p.frame, p.layout = f, f.layout
+		now := f.at
+		p.nextCapture = now.Add(250 * time.Millisecond)
+		p.observeTree(now)
+		if p.treeActive {
+			t.Fatal("ordinary countdown started Clickmas without a bauble")
+		}
+		p.bauble.lastClickAt = now
+		p.observeTree(now)
+		p.plan(now)
+		a, ok := p.nextAction(now)
+		if !ok || a.kind != clickTree || a.point != image.Pt(width*3/4, width*9/32) {
+			t.Fatalf("width %d: missing tree action, got %v %v", width, ok, a.point)
+		}
+		if _, ok := p.nextAction(p.nextCapture); ok {
+			t.Fatal("clicks starved the next timer check")
+		}
+		p.frame.context.ancientDialog = true
+		if acted, err := p.execute(context.Background(), a); acted || err != nil {
+			t.Fatal("tree click reached a dialog")
+		}
+		p.frame.context.ancientDialog = false
+		p.frame.image = image.NewRGBA(screen.Bounds())
+		p.observeTree(now.Add(time.Second))
+		if p.treeActive {
+			t.Fatal("continued tree clicks after returning to the monster")
+		}
+		p.frame.image = screen
+		p.observeTree(now.Add(time.Minute))
+		if p.treeActive {
+			t.Fatal("accepted a stale timer")
+		}
 	}
 }
