@@ -71,3 +71,24 @@ func TestControlsIgnoreSurroundingScenery(t *testing.T) {
 		}
 	}
 }
+
+func TestDimmedHUDSuppressesBackgroundControls(t *testing.T) {
+	for _, width := range []int{640, 1280, 2560} {
+		src := exportFixture(t, "ascension-ancients.png", width)
+		if dimmedHUD(src) {
+			t.Fatalf("active game blocked at width %d", width)
+		}
+		screen := image.NewRGBA(src.Bounds())
+		draw.Draw(screen, screen.Bounds(), src, src.Bounds().Min, draw.Src)
+		draw.Draw(screen, screen.Bounds(), image.NewUniform(color.RGBA{A: 102}), image.Point{}, draw.Over)
+		spot := vision.Rect(screen, settingsRegion).Min
+		screen.Set(spot.X, spot.Y, color.White)
+		if !dimmedHUD(screen) {
+			t.Fatalf("dimmed game accepted at width %d", width)
+		}
+		c, err := recognizedGame(screen)
+		if err != nil || gameScreenVisible(c) {
+			t.Fatalf("dimmed HUD allowed input at width %d: %+v %v", width, c, err)
+		}
+	}
+}

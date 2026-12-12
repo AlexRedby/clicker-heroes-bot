@@ -12,15 +12,46 @@ import (
 	"clicker-heroes-bot/internal/vision"
 )
 
+var settingsRegion = image.Rect(1232, 16, 1256, 40)
+
 func saveControl(screen image.Image, which int) (image.Point, bool, error) {
 	// Icon patches stay inside the opaque artwork, excluding surrounding scenery.
 	// The settings patch aligns to the 4:1 sampling grid for 640px HUDs.
-	regions := [...]image.Rectangle{image.Rect(290, 192, 449, 216), image.Rect(1006, 137, 1034, 165), image.Rect(1232, 16, 1256, 40)}
+	regions := [...]image.Rectangle{image.Rect(290, 192, 449, 216), image.Rect(1006, 137, 1034, 165), settingsRegion}
 	names := [...]string{"ui/save.png", "ui/menu-close.png", "ui/settings.png"}
 	found, err := vision.MatchControl(screen, regions[which], names[which])
 	r := vision.Rect(screen, regions[which])
 	return r.Min.Add(r.Size().Div(2)), found, err
 }
+
+// Template correlation still recognizes the Settings icon behind a modal.
+// Its opaque gold rim is bright on the HUD and dark under the backdrop.
+func dimmedHUD(screen image.Image) bool {
+	if screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
+		return false
+	}
+	region := vision.Rect(screen, settingsRegion)
+	bright, muted := 0, 0
+	area := region.Dx() * region.Dy()
+	for y := region.Min.Y; y < region.Max.Y; y++ {
+		for x := region.Min.X; x < region.Max.X; x++ {
+			r, g, b := rgb(screen.At(x, y))
+			if r >= 210 {
+				bright++
+				if bright*10 >= area {
+					return false
+				}
+			}
+			// A dimmed rim is still gold. Dark scenery or a missing icon alone
+			// cannot establish a backdrop, especially on a small HUD.
+			if r >= 65 && r < 190 && g >= 50 && g <= r && b < g/2 {
+				muted++
+			}
+		}
+	}
+	return muted*4 >= area
+}
+
 func saveMenu(screen image.Image) bool {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return false

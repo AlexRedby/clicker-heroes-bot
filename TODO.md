@@ -28,4 +28,4 @@
 
 ## Windowed platform support
 
-- Verify live macOS window capture with an unobscured game window when available. Check HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI and macOS Retina, including a secondary display. Use native window and capture dimensions plus cursor readback.
+- Check drags and F8 on macOS Retina, and HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI. Verify secondary displays with native window and capture dimensions plus cursor readback.

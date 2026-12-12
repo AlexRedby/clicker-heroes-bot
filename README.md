@@ -220,7 +220,7 @@ On headless Linux, run tests with `xvfb-run -a go test ./...` because the keyboa
 To replay the private macOS window captures, extract the original PNGs with their filenames intact and set `CH_SCREEN_DIR` to that folder. These optional tests use simulated input and never open the game.
 
 ```sh
-CH_SCREEN_DIR=artifacts/window-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestNative(WindowFrames|WelcomeRecovery|RosterFrames)|TestRubyShop|TestTimelapsePreview'
+CH_SCREEN_DIR=artifacts/window-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestNative(WindowFrames|WelcomeRecovery|RosterFrames)|TestRubyShop|TestDimmedHUD|TestObscuredOverlays|TestTimelapsePreview'
 ```
 
 ## Project layout

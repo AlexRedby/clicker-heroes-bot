@@ -331,6 +331,9 @@ func recognizedGame(screen image.Image) (gameContext, error) {
 		c.known = modal != unknownGildModal
 		return c, err
 	}
+	if dimmedHUD(screen) {
+		return c, nil
+	}
 	known, _, err := progressionMode(screen)
 	// Immediately after Ascension the progression control can still be locked.
 	// The selected Heroes tab and quantity bar remain valid HUD anchors.

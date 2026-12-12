@@ -156,6 +156,43 @@ func TestNativeWelcomeRecovery(t *testing.T) {
 	}
 }
 
+func TestObscuredOverlaysSuppressInput(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cover image.Rectangle
+	}{
+		{"game-entered", image.Rect(360, 160, 920, 208)},
+		{"game-entered", image.Rect(985, 70, 1040, 125)},
+		{"shop", image.Rect(1130, 12, 1200, 85)},
+		{"shop", image.Rect(630, 133, 792, 181)},
+		{"timelapse-durations", image.Rect(865, 30, 975, 264)},
+		{"timelapse-durations", image.Rect(607, 127, 756, 175)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := nativeWindowFrame(t, tc.name)
+			roi, err := findViewport(raw, raw.Bounds())
+			if err != nil {
+				t.Fatal(err)
+			}
+			screen := compactCrop(raw, roi)
+			draw.Draw(screen, vision.Rect(screen, tc.cover), image.Black, image.Point{}, draw.Src)
+			now := time.Now()
+			p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) {
+				return screen, nil
+			}}, pipelineReaders{context: recognizedGame}, pipelineOptions{fishInterval: time.Second})
+			if err := p.capture(t.Context(), now, mercenaryRecoveryJobs()); err != nil {
+				t.Fatal(err)
+			}
+			target := vision.Rect(screen, image.Rect(700, 240, 701, 241)).Min
+			p.fishTarget = &target
+			p.plan(now)
+			if a, ok := p.nextAction(now); ok || gameScreenVisible(p.frame.context) {
+				t.Fatalf("covered %v allowed HUD=%v input=%v action=%d", tc.cover, gameScreenVisible(p.frame.context), ok, a.kind)
+			}
+		})
+	}
+}
+
 func TestRubyShopRecoverySequence(t *testing.T) {
 	now := time.Now()
 	var screen image.Image
