@@ -177,23 +177,31 @@ func displayHero(hero string) string {
 	}
 	return hero
 }
+
+type Offer struct {
+	Hours, Rubies int
+	minGain       int
+}
+
+// Offers lists the desktop selector in display order with the forecast thresholds.
+func Offers() [4]Offer {
+	return [...]Offer{{8, 100, 0}, {24, 200, 72000}, {48, 300, 162000}, {168, 500, 360000}}
+}
+
 func offer(gain, minimum int) (hours, cost, capacity int) {
 	if gain <= minimum {
 		return
 	}
-	switch {
-	case gain >= 360000 && minimum <= 756000:
-		return 168, 500, 756000
-	case gain >= 162000 && minimum <= 216000:
-		return 48, 300, 216000
-	case gain >= 72000 && minimum <= 108000:
-		return 24, 200, 108000
-	case minimum <= 36000:
-		return 8, 100, 36000
-	default:
-		return
+	offers := Offers()
+	for i := len(offers) - 1; i >= 0; i-- {
+		o := offers[i]
+		if gain >= o.minGain && minimum <= o.Hours*4500 {
+			return o.Hours, o.Rubies, o.Hours * 4500
+		}
 	}
+	return
 }
+
 func bestHero(gold float64) (string, string) {
 	hero, kind := "Samurai", "old"
 	for _, name := range tables.Order {

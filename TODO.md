@@ -20,7 +20,7 @@
 
 ## Budgeted Timelapse and Quick Ascension
 
-- Capture Ruby Shop entry, offer details, confirmation, cancellation and result for each action. Compare the projected Timelapse gain and Quick Ascension reward with actual outcomes and paired exports before enabling paid input.
+- Calibrate the Ruby Shop entry on the target build. For an intended purchase of each kind, establish whether a priced button charges immediately or opens a separate confirmation. Capture any confirmation, cancellation and result. Compare the projected Timelapse gain and Quick Ascension reward with paired exports before enabling paid input. Reserve the budget before the first possible debit.
 - Verify Windows ledger locking and replacement after an interrupted write on Windows. Keep positive allowances disabled there until durability is demonstrated.
 - Connect the shared ledger to fresh save identities and verified reset receipts. Use the existing navigation and input queue, one-shot submission and a post-purchase export. Never replay an uncertain debit. Require an explicit finite allowance for paid acceptance.
 - For Timelapse, compare the gain with and without the gild transfer cost. Apply the forecast-selected hero, upgrade and Hybrid preparation, including missing Ancient summons. Verify Nogardnit and the free Auto Clicker reservation on a shared frame, then release the reservation on verified cancellation or completion.
@@ -28,4 +28,4 @@
 
 ## Windowed platform support
 
-- Calibrate HUD, dialogs, click and drag coordinates and F8 on Windows per-monitor DPI and macOS Retina, including a secondary display. Use native window and capture dimensions plus cursor readback.
+- Verify live macOS window capture with an unobscured game window when available. Check HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI and macOS Retina, including a secondary display. Use native window and capture dimensions plus cursor readback.

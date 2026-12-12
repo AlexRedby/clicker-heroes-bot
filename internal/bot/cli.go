@@ -29,7 +29,7 @@ func Main() {
 	save := flag.String("save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
 	activeZonesPerHour := flag.Float64("active-zones-per-hour", 0, "observed Active return rate from -stats for timelapse-plan (0 omits the time estimate)")
 	achievementGoals := flag.String("achievement-goals", "", "ordered goal state/config JSON for achievements-plan or run (run persists progress)")
-	outsiderShot := flag.String("screenshot", "", "existing Outsiders screenshot to reconcile with -save in transcension-plan mode (read only)")
+	screenshot := flag.String("screenshot", "", "existing Outsiders (transcension-plan) or Ruby Shop (timelapse-plan) screenshot, read only")
 	ancientReserve := flag.String("ancient-reserve", "0", "Optional Hero Souls spending floor beyond the calculator soul bank")
 	ancientSkillRate := flag.Float64("ancient-skill-rate", 1, "calculator allocation to skill Ancients, from 0 to 1")
 	ancientBeyond8k := flag.Bool("ancient-beyond8k", false, "best hero is levelled beyond 8000; changes calculator gold allocation")
@@ -63,8 +63,8 @@ func Main() {
 	if *achievementGoals != "" && *mode != "achievements-plan" && *mode != "run" {
 		log.Fatal("-achievement-goals requires achievements-plan or run mode")
 	}
-	if *outsiderShot != "" && *mode != "transcension-plan" {
-		log.Fatal("-screenshot requires transcension-plan mode")
+	if *screenshot != "" && *mode != "transcension-plan" && *mode != "timelapse-plan" {
+		log.Fatal("-screenshot requires transcension-plan or timelapse-plan mode")
 	}
 	if *windowed {
 		if *mode != "shot" && *mode != "click" && *mode != "run" {
@@ -127,10 +127,10 @@ func Main() {
 		case "achievements-plan":
 			err = previewAchievements(ctx, *save, *achievementGoals, path, os.Stdout)
 		case "timelapse-plan":
-			err = previewTimelapse(ctx, *save, path, os.Stdout, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k}, *activeZonesPerHour)
+			err = previewTimelapse(ctx, *save, *screenshot, path, os.Stdout, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k}, *activeZonesPerHour)
 		case "transcension-plan":
-			if *outsiderShot != "" {
-				err = previewOutsiders(ctx, *save, *outsiderShot, path, os.Stdout)
+			if *screenshot != "" {
+				err = previewOutsiders(ctx, *save, *screenshot, path, os.Stdout)
 			} else {
 				err = previewTranscension(ctx, *save, path, os.Stdout)
 			}

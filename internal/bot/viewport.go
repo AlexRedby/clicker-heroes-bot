@@ -77,8 +77,7 @@ func compactCrop(screen image.Image, roi image.Rectangle) *image.RGBA {
 	return crop
 }
 
-// ponytail: client bounds and 16:9 fits only; add candidates from real windowed HUD evidence.
-// Each candidate still needs independent HUD anchors; no guessed border grants input.
+// Check the full client and centered or bottom-aligned 16:9 layouts against the HUD.
 func viewportCandidates(window image.Rectangle) []image.Rectangle {
 	w, h := window.Dx(), window.Dy()
 	if w <= 0 || h <= 0 {

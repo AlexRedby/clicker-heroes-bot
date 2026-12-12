@@ -89,9 +89,8 @@ func mercenaryNotification(screen image.Image) bool {
 	if err != nil {
 		return false
 	}
-	// Fixed opaque skull patch: scenery never enters the comparison. The left
-	// strip must still match the unselected plate; a changed skull prompts a
-	// roster check, whose Collect/Start Quest buttons decide what to do.
+	// Check the unselected tab and yellow notification over its opaque skull.
+	// Only the roster buttons determine the next action.
 	region := image.Rect(b.Min.X+b.Dx()*936/2560, b.Min.Y+b.Dy()*272/1440,
 		b.Min.X+b.Dx()*1024/2560, b.Min.Y+b.Dy()*320/1440)
 	var reference image.Image = source
@@ -105,7 +104,7 @@ func mercenaryNotification(screen image.Image) bool {
 		reference = mercenaryTabScale.image
 		mercenaryTabScale.Unlock()
 	}
-	anchorChanged, anchors, changed, total := 0, 0, 0, 0
+	anchorChanged, anchors, changed, yellow, total := 0, 0, 0, 0, 0
 	for y := 3 * region.Dy() / 48; y < 44*region.Dy()/48; y++ {
 		for x := 3 * region.Dx() / 88; x < 84*region.Dx()/88; x++ {
 			r, g, blue := rgb(reference.At(x, y))
@@ -120,11 +119,16 @@ func mercenaryNotification(screen image.Image) bool {
 				total++
 				if diff {
 					changed++
+					// Subpixel scaling can move the skull outline. Only the
+					// animated exclamation mark also covers it in yellow.
+					if cr > 210 && cg > 150 && cb < 110 {
+						yellow++
+					}
 				}
 			}
 		}
 	}
-	return anchorChanged*5 <= anchors && changed*100 >= total*12
+	return anchorChanged*5 <= anchors && changed*100 >= total*12 && yellow*100 >= total*3
 }
 
 // Cards can move when the roster scrolls. Only complete cards produce targets.

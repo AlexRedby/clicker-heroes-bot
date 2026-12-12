@@ -8,9 +8,9 @@ import (
 	"clicker-heroes-bot/internal/rubybudget"
 )
 
-// NativeRecognitionAvailable stays false until real Timelapse shop, confirmation,
-// cancellation and result fixtures calibrate the shared-frame reader. No guessed
-// text, color, coordinates or ordinary idle countdown can authorize payment.
+// The selector has been observed. It is not yet known whether choosing a
+// duration opens a confirmation or immediately debits the wallet. The model
+// below only supports builds with a verified separate confirmation.
 const NativeRecognitionAvailable = false
 
 type Stage uint8
@@ -18,6 +18,7 @@ type Stage uint8
 const (
 	Ordinary Stage = iota
 	AwaitShop
+	AwaitDurations
 	AwaitConfirmation
 	AwaitOutcome
 	AwaitFreshPreparation
@@ -30,6 +31,8 @@ type Action uint8
 const (
 	NoAction Action = iota
 	OpenShop
+	OpenDurations
+	CloseDurations
 	SelectOffer
 	ConfirmPurchase
 	CancelOffer
@@ -91,13 +94,17 @@ func Assess(now time.Time, policy Policy, prep Preparation, row Row) Readiness {
 	if row.Hours == 0 {
 		return fail("ordinary progression row")
 	}
-	if row.Hours != 8 && row.Hours != 24 && row.Hours != 48 && row.Hours != 168 {
+	price := 0
+	for _, offer := range Offers() {
+		if row.Hours == offer.Hours {
+			price = offer.Rubies
+			break
+		}
+	}
+	if price == 0 {
 		return fail("unsupported duration")
 	}
-	// Duration pricing is checked directly; forecast heuristics choose duration,
-	// while a short final jump could be uneconomic even with a valid price.
-	prices := map[int]int{8: 100, 24: 200, 48: 300, 168: 500}
-	if row.Rubies != prices[row.Hours] || row.Hero == "" || row.Level < 1 || prep.Zone < 1 || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*4500 {
+	if row.Rubies != price || row.Hero == "" || row.Level < 1 || prep.Zone < 1 || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*4500 {
 		return fail("invalid or stale forecast row")
 	}
 	age := policy.MaxEvidenceAge
@@ -151,6 +158,7 @@ const (
 	UnknownScreen Screen = iota
 	GameScreen
 	ShopScreen
+	DurationScreen
 	ConfirmationScreen
 	ResultScreen
 )
@@ -162,11 +170,11 @@ type Observation struct {
 	Screen            Screen
 	// The offer and confirmation independently recognize exact duration, price
 	// and current wallet. Buttons must be identified as this transaction's controls.
-	Hours                                                         int
-	Price, Balance                                                uint64
-	EntryKnown, OfferKnown, ConfirmKnown, CancelKnown, CloseKnown bool
-	ResultKnown                                                   bool
-	ResultZone                                                    int
+	Hours                                                                         int
+	Price, Balance                                                                uint64
+	EntryKnown, DurationsKnown, OfferKnown, ConfirmKnown, CancelKnown, CloseKnown bool
+	ResultKnown                                                                   bool
+	ResultZone                                                                    int
 }
 
 type Command struct {
@@ -320,7 +328,7 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 		c.reason = "fresh outcome export/preparation required"
 		return
 	}
-	if c.stage == AwaitShop && (o.Screen == ConfirmationScreen || o.Screen == ShopScreen && c.lastAction != OpenShop) {
+	if c.stage == AwaitShop && (o.Screen == DurationScreen || o.Screen == ConfirmationScreen || o.Screen == ShopScreen && c.lastAction != OpenShop) {
 		c.stop("foreign or unexpected Timelapse shop or confirmation")
 	}
 }
@@ -350,10 +358,18 @@ func (c *Controller) Command(now time.Time) Command {
 	case AwaitShop:
 		if o.Screen == GameScreen && o.EntryKnown {
 			cmd.Action = OpenShop
-		} else if o.Screen == ShopScreen && o.OfferKnown && o.Hours == cmd.Hours && o.Price == cmd.Price {
-			cmd.Action = SelectOffer
 		} else if o.Screen == ShopScreen && o.CloseKnown {
 			cmd.Action = CloseShop
+			if o.DurationsKnown && o.Balance == c.prep.Rubies {
+				cmd.Action = OpenDurations
+			}
+		}
+	case AwaitDurations:
+		if o.Screen == DurationScreen && o.CloseKnown {
+			cmd.Action = CloseDurations
+			if o.OfferKnown && o.Hours == cmd.Hours && o.Price == cmd.Price && o.Balance == c.prep.Rubies {
+				cmd.Action = SelectOffer
+			}
 		}
 	case AwaitConfirmation:
 		if o.Screen == ConfirmationScreen && o.CancelKnown {
@@ -364,7 +380,9 @@ func (c *Controller) Command(now time.Time) Command {
 			}
 		}
 	case AwaitCancellation:
-		if c.lastAction == CancelOffer && o.Screen == ShopScreen && o.CloseKnown {
+		if c.lastAction == CancelOffer && o.Screen == DurationScreen && o.CloseKnown {
+			cmd.Action = CloseDurations
+		} else if (c.lastAction == CancelOffer || c.lastAction == CloseDurations) && o.Screen == ShopScreen && o.CloseKnown {
 			cmd.Action = CloseShop
 		}
 	}
@@ -379,7 +397,7 @@ func (c *Controller) Allowed(now time.Time, cmd Command, prep Preparation) bool 
 	if err != nil || s.Pending != nil || s.ProfileID != prep.ProfileID || s.Run.Current != prep.AscensionID {
 		return false
 	}
-	if cmd.Action == CancelOffer || cmd.Action == CloseShop {
+	if cmd.Action == CancelOffer || cmd.Action == CloseDurations || cmd.Action == CloseShop {
 		return true
 	}
 	balance := prep.Rubies
@@ -413,9 +431,11 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) e
 		c.reservation = r.ID
 		c.confirmationBalance = c.latest.Balance
 		c.stage = AwaitOutcome
+	} else if cmd.Action == OpenDurations {
+		c.stage = AwaitDurations
 	} else if cmd.Action == SelectOffer {
 		c.stage = AwaitConfirmation
-	} else if cmd.Action == CancelOffer || cmd.Action == CloseShop {
+	} else if cmd.Action == CancelOffer || cmd.Action == CloseDurations || cmd.Action == CloseShop {
 		c.stage = AwaitCancellation
 	}
 	c.inputCount++

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"clicker-heroes-bot/internal/ancientcalc"
@@ -51,7 +52,7 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 			t.Fatal(err)
 		}
 		var stdout bytes.Buffer
-		if err := previewTimelapse(context.Background(), path, "", &stdout, options, 7200); err != nil {
+		if err := previewTimelapse(context.Background(), path, "", "", &stdout, options, 7200); err != nil {
 			t.Fatal(err)
 		}
 		var preview timelapsePreview
@@ -77,7 +78,7 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 		} else if preview.QuickAscension != nil || preview.QuickAscensionError == "" {
 			t.Fatal("incomplete effects should only suppress the Quick Ascension forecast")
 		}
-		if err := previewTimelapse(context.Background(), path, path, nil, options, 0); err == nil {
+		if err := previewTimelapse(context.Background(), path, "", path, nil, options, 0); err == nil {
 			t.Fatal("allowed overwriting the save")
 		}
 		unchanged, err := os.ReadFile(path)
@@ -85,9 +86,63 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 			t.Fatal("preview changed the save")
 		}
 	}
+	t.Run("compare captured wallet", func(t *testing.T) {
+		dir := os.Getenv("CH_SCREEN_DIR")
+		if dir == "" {
+			t.Skip("set CH_SCREEN_DIR to replay local macOS window captures")
+		}
+		requireAncientOCR(t)
+		screenshot := filepath.Join(dir, "shop.png")
+		for _, balance := range []int{5639, 5638} {
+			save["rubies"] = balance
+			raw, err := json.Marshal(save)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(raw)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			if err := previewTimelapse(t.Context(), path, screenshot, "", &stdout, options, 0); err != nil {
+				t.Fatal(err)
+			}
+			var report timelapsePreview
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			want := balance == 5639
+			if !report.PreviewOnly || report.Shop == nil || report.Shop.Rubies != 5639 || report.BalanceMatches == nil || *report.BalanceMatches != want || slices.Contains(report.Blocked, "screenshot ruby balance differs from the save") == want {
+				t.Fatalf("incorrect comparison for %d rubies: match=%v, blocked=%v", balance, report.BalanceMatches, report.Blocked)
+			}
+		}
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := previewTimelapse(ctx, path, "", &bytes.Buffer{}, options, 0); err != context.Canceled {
+	if err := previewTimelapse(ctx, path, "", "", &bytes.Buffer{}, options, 0); err != context.Canceled {
 		t.Fatalf("cancellation lost: %v", err)
+	}
+}
+
+func TestTimelapsePreviewShopScreenshot(t *testing.T) {
+	dir := os.Getenv("CH_SCREEN_DIR")
+	if dir == "" {
+		t.Skip("set CH_SCREEN_DIR to replay local macOS window captures")
+	}
+	requireAncientOCR(t)
+	path := filepath.Join(dir, "shop.png")
+	var stdout bytes.Buffer
+	options := ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, SkillRate: 1}
+	if err := previewTimelapse(t.Context(), "", path, "", &stdout, options, 0); err != nil {
+		t.Fatal(err)
+	}
+	var shop rubyShopObservation
+	if err := json.Unmarshal(stdout.Bytes(), &shop); err != nil || shop.Dialog != "shop" || shop.QuickAscensionPrice != 500 {
+		t.Fatal(err, shop)
+	}
+	if err := previewTimelapse(t.Context(), "", path, path, nil, options, 0); err == nil {
+		t.Fatal("allowed overwriting the shop input")
+	}
+	if err := previewTimelapse(t.Context(), "", filepath.Join(dir, "heroes.png"), "", &stdout, options, 0); err == nil {
+		t.Fatal("ordinary game mistaken for an offer")
 	}
 }

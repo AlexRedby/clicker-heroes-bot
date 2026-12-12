@@ -51,7 +51,7 @@ type BenefitEstimate struct {
 
 func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, evidence StrategyEvidence) (Strategy, error) {
 	p := Strategy{PreviewOnly: true, Blocked: []string{
-		"native Shop offers, confirmation, cancellation and outcome are not verified",
+		"paid confirmation, cancellation and outcome are not verified",
 		"paid automation requires an explicit finite persisted ruby allowance",
 	}}
 	if ctx == nil {

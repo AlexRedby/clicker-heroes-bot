@@ -157,6 +157,14 @@ go run . -mode timelapse-plan -save "path/to/fresh-save.txt" -out artifacts/time
 
 The preview checks the next forecast step against the saved hero, level, upgrades, gilds, Hybrid Ancients, Outsiders and ruby balance. If the next step is ordinary play, the report defers purchase preparation. Otherwise `estimate` gives projected zones per ruby. To estimate saved time, pass `-active-zones-per-hour` with the value reported by `run -stats` during a comparable climb. The rate requires a minute of observed progression and excludes pauses, resets and observation gaps over 30 seconds. A save alone cannot confirm a free Auto Clicker. Omit `-out` to print JSON. For transcendent saves from build `1.0e12-6144`, `quickAscension` estimates the reward using the highest completed zone, current bonuses and equipped relics. If the estimate is unavailable, `quickAscensionError` explains why. Missing Ancients are reported without summoning them. Paid Timelapse and Quick Ascension input remain disabled until their native controls and outcome are verified. The normal run keeps its Active strategy.
 
+To read a saved English Ruby Shop or Timelapse selector screenshot offline, use Tesseract with English data and a full game window image.
+
+```sh
+go run . -mode timelapse-plan -screenshot "artifacts/shop.png"
+```
+
+The JSON includes the ruby balance and visible offers. Add `-save "path/to/fresh-save.txt"` to include the forecast and compare balances (`balanceMatches`). The displayed Quick Ascension reward is rounded. During ordinary play the bot can close the active shop window and resume play. It never selects a paid offer.
+
 ### Ancient purchases
 
 Export a fresh save using the game settings. Preview an Active-build allocation without game input:
@@ -208,6 +216,12 @@ go build .
 ```
 
 On headless Linux, run tests with `xvfb-run -a go test ./...` because the keyboard hook needs an X display. `Dockerfile.gocv` includes OpenCV and Tesseract with English data and sets `REQUIRE_OCR_TESTS=1`, so missing OCR dependencies fail the test suite. For a native test environment, use `REQUIRE_OCR_TESTS=1 go test ./...` to require OCR checks too. When running `xvfb-run` as a Docker command, use `docker run --init` so its X server startup signal is handled correctly.
+
+To replay the private macOS window captures, extract the original PNGs with their filenames intact and set `CH_SCREEN_DIR` to that folder. These optional tests use simulated input and never open the game.
+
+```sh
+CH_SCREEN_DIR=artifacts/window-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestNative(WindowFrames|WelcomeRecovery|RosterFrames)|TestRubyShop|TestTimelapsePreview'
+```
 
 ## Project layout
 

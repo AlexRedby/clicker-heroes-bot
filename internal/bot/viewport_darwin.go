@@ -1,7 +1,7 @@
 package bot
 
 /*
-#cgo LDFLAGS: -framework ApplicationServices -framework CoreGraphics
+#cgo LDFLAGS: -framework AppKit -framework ApplicationServices -framework CoreGraphics
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
@@ -34,13 +34,18 @@ static bool r7_integral_rect(CGRect r) {
 
 typedef struct { int pid; unsigned int window, display; CGRect bounds, desktop; size_t pw, ph; char title[1024]; } R7Scene;
 
+// A command-line process may receive kAXErrorCannotComplete from the
+// system-wide focused application query even with Accessibility access.
+extern pid_t frontmostApplicationPID(void);
+
 static int r7_scene(R7Scene *out) {
-	AXUIElementRef system = AXUIElementCreateSystemWide();
-	CFTypeRef app = NULL, win = NULL, title = NULL;
+	out->pid = frontmostApplicationPID();
+	if (out->pid <= 0) return 1;
+	AXUIElementRef app = AXUIElementCreateApplication(out->pid);
+	CFTypeRef win = NULL, title = NULL, front = NULL;
 	int status = 1;
-	if (!system || AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &app) != kAXErrorSuccess || !app) goto done;
-	if (AXUIElementGetPid((AXUIElementRef)app, &out->pid) != kAXErrorSuccess
-		|| AXUIElementCopyAttributeValue((AXUIElementRef)app, kAXFocusedWindowAttribute, &win) != kAXErrorSuccess || !win
+	if (!app
+		|| AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &win) != kAXErrorSuccess || !win
 		|| !r7_rect((AXUIElementRef)win, &out->bounds)) goto done;
 	if (AXUIElementCopyAttributeValue((AXUIElementRef)win, kAXTitleAttribute, &title) != kAXErrorSuccess
 		|| !title || CFGetTypeID(title) != CFStringGetTypeID()
@@ -73,12 +78,15 @@ static int r7_scene(R7Scene *out) {
 		out->pw=CGDisplayModeGetPixelWidth(mode); out->ph=CGDisplayModeGetPixelHeight(mode);
 		CGDisplayModeRelease(mode);
 	}
-	if (out->display && out->pw && out->ph && r7_integral_rect(out->desktop) && r7_integral_rect(out->bounds)) status=0;
+	// NSWorkspace can lag a focus change. Verify the same application via AX.
+	if (out->display && out->pw && out->ph && r7_integral_rect(out->desktop) && r7_integral_rect(out->bounds)
+		&& AXUIElementCopyAttributeValue(app, kAXFrontmostAttribute, &front) == kAXErrorSuccess
+		&& front == kCFBooleanTrue) status=0;
 done:
 	if (title) CFRelease(title);
 	if (win) CFRelease(win);
 	if (app) CFRelease(app);
-	if (system) CFRelease(system);
+	if (front) CFRelease(front);
 	return status;
 }
 

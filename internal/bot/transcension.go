@@ -61,7 +61,7 @@ func previewOutsiders(ctx context.Context, savePath, screenshotPath, output stri
 	if err != nil {
 		return err
 	}
-	screen, err := readOutsiderScreenshot(screenshotPath)
+	screen, err := readPreviewScreenshot(screenshotPath)
 	if err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func previewOutsiders(ctx context.Context, savePath, screenshotPath, output stri
 	return writeReadOnlyPreview(ctx, advice, output, stdout, []string{savePath, screenshotPath})
 }
 
-func readOutsiderScreenshot(path string) (image.Image, error) {
+func readPreviewScreenshot(path string) (image.Image, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err

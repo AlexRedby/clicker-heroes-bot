@@ -215,16 +215,16 @@ func TestOutsiderScreenshotBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if _, err := readOutsiderScreenshot(file); err == nil {
+	if _, err := readPreviewScreenshot(file); err == nil {
 		t.Fatal("tiny image was accepted")
 	}
 	if err := os.Truncate(file, (32<<20)+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readOutsiderScreenshot(file); err == nil {
+	if _, err := readPreviewScreenshot(file); err == nil {
 		t.Fatal("oversized image was accepted")
 	}
-	if _, err := readOutsiderScreenshot(filepath.Dir(file)); err == nil {
+	if _, err := readPreviewScreenshot(filepath.Dir(file)); err == nil {
 		t.Fatal("directory was accepted as image")
 	}
 }

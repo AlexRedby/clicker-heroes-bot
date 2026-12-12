@@ -61,6 +61,7 @@ const (
 )
 
 type gameContext struct {
+	overlayClose                                                                                     image.Point
 	known, heroes, mercenaries, questDialog, ascension, ancients, ancientDialog, saveMenu, outsiders bool
 	ancientSummon, mercenaryDialog, relicJunk, relics, transcension                                  bool
 	modal                                                                                            gildModal
@@ -68,6 +69,9 @@ type gameContext struct {
 	bounds                                                                                           image.Rectangle
 	geometry                                                                                         viewportGeometry
 }
+
+func (c gameContext) overlayOpen() bool { return c.overlayClose != (image.Point{}) }
+
 type gameFrame struct {
 	id, generation, layout uint64
 	at                     time.Time
@@ -278,6 +282,11 @@ func recognizedGame(screen image.Image) (gameContext, error) {
 		return c, errors.New("capture returned no image")
 	}
 	c.bounds = screen.Bounds()
+	// A modal can leave the HUD visible. Only its active X is actionable.
+	if closePoint, ok := overlayClosePoint(screen); ok {
+		c.known, c.overlayClose = true, closePoint
+		return c, nil
+	}
 	if transcensionDialog(screen) {
 		c.known, c.transcension = true, true
 		return c, nil
@@ -682,9 +691,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 	if p.readers.window != nil {
 		c.window = p.readers.window()
 		if c.window == "!outside-game" {
-			c.outsiders, c.transcension = false, false
-			c.ancientSummon, c.ancients, c.ancientDialog, c.saveMenu, c.relicJunk, c.relics = false, false, false, false, false, false
-			c.known, c.heroes, c.mercenaries, c.questDialog, c.mercenaryDialog, c.ascension, c.modal = false, false, false, false, false, false, noGildModal
+			c = gameContext{window: c.window, bounds: c.bounds}
 		}
 		if c.window == "" && !p.focusFallback {
 			fmt.Println("foreground window identity unavailable; using visual context and F8")
@@ -715,7 +722,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.ancient.fail("game window or display changed")
 			p.ancient.interrupt()
 		}
-		if c.ancientSummon != old.ancientSummon || c.transcension != old.transcension || c.relics != old.relics || c.relicJunk != old.relicJunk || c.outsiders != old.outsiders || c.saveMenu != old.saveMenu || c.ancients != old.ancients || c.ancientDialog != old.ancientDialog || c.ascension != old.ascension || c.known != old.known || c.modal != old.modal || c.heroes != old.heroes || c.mercenaries != old.mercenaries || c.questDialog != old.questDialog || c.mercenaryDialog != old.mercenaryDialog || geometryChanged {
+		if c != old {
 			if geometryChanged || !p.mercenary.expects(c, now) {
 				p.mercenary.interrupt()
 			}
@@ -785,6 +792,9 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		if p.fishTarget == nil && gameScreenVisible(c) && !now.Before(p.nextFish) {
 			replaceJob(jobs[fishAnalysis], analysisJob{frame: p.frame})
 			p.nextFish = now.Add(p.options.fishInterval)
+		}
+		if c.overlayOpen() {
+			return nil
 		}
 		if p.startupCheck && bootstrapHeroes(c) {
 			if p.options.export != nil {
@@ -1488,11 +1498,15 @@ func (p *gamePipeline) waitReason(now time.Time) actionWaitReason {
 	return waitNoDueAction
 }
 func gameScreenVisible(c gameContext) bool {
-	return c.known && c.window != "!outside-game" && !c.ancientSummon && !c.transcension && !c.ancientDialog && !c.ascension && !c.saveMenu && !c.questDialog && !c.mercenaryDialog && !c.relicJunk && c.modal == noGildModal
+	return c.known && c.window != "!outside-game" && !c.overlayOpen() && !c.ancientSummon && !c.transcension && !c.ancientDialog && !c.ascension && !c.saveMenu && !c.questDialog && !c.mercenaryDialog && !c.relicJunk && c.modal == noGildModal
 }
 
 func (p *gamePipeline) plan(now time.Time) {
 	if now.Before(p.settleUntil) {
+		return
+	}
+	if p.frame.context.overlayOpen() {
+		p.planNavigation(now)
 		return
 	}
 	if p.prestige.exclusive() && p.frame.context.known && !p.frame.context.ancientSummon && !p.frame.context.saveMenu && (p.prestige.stage() != transcension.Uncertain || gameScreenVisible(p.frame.context)) && p.planTranscension(now) {
@@ -1808,6 +1822,9 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 	}
 	acted, err := p.controls.runClick(ctx, a.frame.generation, func() error {
 		if !a.restoresFocus() && p.readers.window != nil && p.readers.window() != a.frame.context.window {
+			return errInputContext
+		}
+		if (p.frame.context.overlayOpen() || a.frame.context.overlayOpen()) && (a.kind != navigateGame || a.navigation != navigationOverlay || !p.navigationStable(a)) {
 			return errInputContext
 		}
 		if p.frame.context.transcension && a.kind != handleTranscension && (a.kind != navigateGame || a.navigation != navigationTranscension) {

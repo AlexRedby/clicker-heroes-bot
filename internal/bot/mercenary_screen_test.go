@@ -362,3 +362,14 @@ func TestMercenaryManuallyOpenedMixedRoster(t *testing.T) {
 		}
 	}
 }
+
+// A small rasterization offset moves the white skull against its dark plate
+// without exposing any of the yellow exclamation mark.
+func TestMercenaryNormalTabOffset(t *testing.T) {
+	normal := loadTestImage(t, "../../testdata/mercenary-normal-tabs.png")
+	screen := image.NewRGBA(image.Rect(0, 0, 2560, 1440))
+	draw.Draw(screen, image.Rect(936, 158, 1076, 320).Add(image.Pt(2, 1)), normal, image.Point{}, draw.Src)
+	if mercenaryNotification(screen) {
+		t.Fatal("shifted skull mistaken for an alert")
+	}
+}

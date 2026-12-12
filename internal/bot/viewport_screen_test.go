@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -268,5 +270,37 @@ func TestViewportInputBinding(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{bind: func(viewportGeometry) heroInput { t.Fatal("bound outside-game focus restoration"); return heroInput{} }, focus: func(string) error { focused = true; return nil }}, pipelineReaders{}, pipelineOptions{windowed: true})
 	if acted, err := p.execute(context.Background(), gameAction{kind: handleExport, frame: f, export: &exportCommand{step: exportRestoreGame}}); !acted || err != nil || !focused {
 		t.Fatalf("focus restore acted=%t err=%v", acted, err)
+	}
+}
+
+// nativeWindowFrame loads a private, unmodified macOS window capture, including its title bar.
+func nativeWindowFrame(t *testing.T, name string) image.Image {
+	t.Helper()
+	dir := os.Getenv("CH_SCREEN_DIR")
+	if dir == "" {
+		t.Skip("set CH_SCREEN_DIR to replay local macOS window captures")
+	}
+	screen, err := readPreviewScreenshot(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return screen
+}
+
+func TestNativeWindowFrames(t *testing.T) {
+	for _, name := range []string{"heroes", "heroes-bottom", "mercenaries", "mercenaries-bottom", "shop", "timelapse-durations", "startup", "game-entered"} {
+		t.Run(name, func(t *testing.T) {
+			im := nativeWindowFrame(t, name)
+			roi, err := findViewport(im, im.Bounds())
+			if name == "startup" {
+				if err == nil {
+					t.Errorf("start screen recognized as playable: %v", roi)
+				}
+				return
+			}
+			if err != nil || roi != image.Rect(0, 54, 2774, 1614) {
+				t.Errorf("client area %v: %v", roi, err)
+			}
+		})
 	}
 }

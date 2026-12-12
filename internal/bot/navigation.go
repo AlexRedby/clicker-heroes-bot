@@ -25,10 +25,11 @@ const (
 	navigationHeroes
 	navigationTranscension
 	navigationSummon
+	navigationOverlay
 )
 
 func (s navigationStep) String() string {
-	return [...]string{"restore game focus", "close Settings", "cancel Ancient quantity", "cancel Ascension", "cancel junk salvage", "close quest selection", "cancel Mercenary recovery", "open earned gild chest", "close gild reward", "close gild roster", "return to Heroes", "cancel Transcension", "close Ancient offers"}[s]
+	return [...]string{"restore game focus", "close Settings", "cancel Ancient quantity", "cancel Ascension", "cancel junk salvage", "close quest selection", "cancel Mercenary recovery", "open earned gild chest", "close gild reward", "close gild roster", "return to Heroes", "cancel Transcension", "close Ancient offers", "close shop or welcome dialog"}[s]
 }
 
 type gameNavigation struct {
@@ -47,11 +48,62 @@ func (a gameAction) restoresFocus() bool {
 	return a.kind == handleExport && a.export.step == exportRestoreGame || a.kind == navigateGame && a.navigation == navigationFocus
 }
 
+// A dimmed X behind another modal can still match the template.
+func activeClosePoint(screen image.Image, x, y int) (image.Point, bool) {
+	region := image.Rect(x-14, y-14, x+14, y+14)
+	bounds := vision.Rect(screen, region)
+	center := bounds.Min.Add(bounds.Size().Div(2))
+	r, g, b := rgb(screen.At(center.X, center.Y))
+	if r < 210 || g > 160 || b > 145 {
+		return image.Point{}, false
+	}
+	found, err := vision.MatchControl(screen, region, "ui/menu-close.png")
+	return center, err == nil && found
+}
+
+func overlayClosePoint(screen image.Image) (image.Point, bool) {
+	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
+		return image.Point{}, false
+	}
+	if shop, ok := rubyShopControls(screen); ok {
+		return shop.Close, true
+	}
+
+	// Welcome Back has a two-line purple heading above a scrollable notes panel.
+	// The gold amount and the release notes change between sessions.
+	closePoint, ok := activeClosePoint(screen, 1011, 96)
+	if !ok {
+		return image.Point{}, false
+	}
+	for _, rect := range []image.Rectangle{image.Rect(445, 164, 835, 180), image.Rect(500, 185, 780, 201)} {
+		r := vision.Rect(screen, rect)
+		purple, sampled := 0, 0
+		for y := r.Min.Y; y < r.Max.Y; y += 2 {
+			for x := r.Min.X; x < r.Max.X; x += 2 {
+				sampled++
+				red, green, blue := rgb(screen.At(x, y))
+				if blue > 210 && red < 160 && green < 120 {
+					purple++
+				}
+			}
+		}
+		if purple*10 < sampled {
+			return image.Point{}, false
+		}
+	}
+	return closePoint, true
+}
+
 // Recovery uses only verified free close/cancel controls, never confirmation.
 func navigationControl(f gameFrame, step navigationStep) (image.Point, bool, error) {
 	c := f.context
 	var region image.Rectangle
 	switch step {
+	case navigationOverlay:
+		if c.overlayOpen() {
+			point, ok := overlayClosePoint(f.image)
+			return point, ok && point == c.overlayClose, nil
+		}
 	case navigationSettings:
 		if c.saveMenu {
 			return saveControl(f.image, 1)
@@ -100,7 +152,7 @@ func navigationControl(f gameFrame, step navigationStep) (image.Point, bool, err
 			region = image.Rect(1137, 27, 1161, 51)
 		}
 	case navigationHeroes:
-		if c.known && !c.heroes && !c.ancientSummon && !c.saveMenu && !c.transcension && !c.ancientDialog && !c.ascension && !c.relicJunk && !c.questDialog && !c.mercenaryDialog && c.modal == noGildModal {
+		if gameScreenVisible(c) && !c.heroes {
 			return ancientTabPoint(f.image, true), true, nil
 		}
 	}
@@ -154,6 +206,8 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 			return true
 		}
 		step = navigationFocus
+	case c.overlayOpen():
+		step = navigationOverlay
 	case c.transcension:
 		if p.prestige.stage() == transcension.AwaitConfirmation {
 			return false

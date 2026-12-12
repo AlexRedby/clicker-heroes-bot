@@ -35,7 +35,7 @@ func ledger(t *testing.T, allowance, cap uint64) *rubybudget.Ledger {
 	return l
 }
 func observation(now time.Time, frame uint64, s Screen, prep Preparation, row Row) Observation {
-	return Observation{Frame: frame, Generation: prep.Generation, ObservedAt: now, Scene: prep.Scene, Build: prep.Build, Screen: s, Hours: row.Hours, Price: uint64(row.Rubies), Balance: prep.Rubies, EntryKnown: true, OfferKnown: true, ConfirmKnown: true, CancelKnown: true, CloseKnown: true}
+	return Observation{Frame: frame, Generation: prep.Generation, ObservedAt: now, Scene: prep.Scene, Build: prep.Build, Screen: s, Hours: row.Hours, Price: uint64(row.Rubies), Balance: prep.Rubies, EntryKnown: true, DurationsKnown: s == ShopScreen, OfferKnown: s == DurationScreen, ConfirmKnown: true, CancelKnown: true, CloseKnown: true}
 }
 func fixtureController(t *testing.T, now time.Time) *Controller {
 	p, prep, row := prepared(now)
@@ -46,27 +46,63 @@ func fixtureController(t *testing.T, now time.Time) *Controller {
 	}
 	return c
 }
-func advanceToConfirmation(t *testing.T, c *Controller, now time.Time, prep Preparation, row Row) Command {
+func advanceToDurations(t *testing.T, c *Controller, now time.Time, prep Preparation, row Row) {
 	t.Helper()
 	c.Observe(now, observation(now, 1, GameScreen, prep, row))
 	cmd := c.Command(now)
-	if cmd.Action != OpenShop {
+	if cmd.Action != OpenShop || c.BeforeInput(now, cmd, prep) != nil {
 		t.Fatal(cmd)
-	}
-	if err := c.BeforeInput(now, cmd, prep); err != nil {
-		t.Fatal(err)
 	}
 	c.Observe(now, observation(now, 2, ShopScreen, prep, row))
 	cmd = c.Command(now)
-	if cmd.Action != SelectOffer {
+	if cmd.Action != OpenDurations || c.BeforeInput(now, cmd, prep) != nil {
 		t.Fatal(cmd)
 	}
-	if err := c.BeforeInput(now, cmd, prep); err != nil {
-		t.Fatal(err)
+}
+
+func advanceToConfirmation(t *testing.T, c *Controller, now time.Time, prep Preparation, row Row) Command {
+	t.Helper()
+	advanceToDurations(t, c, now, prep, row)
+	c.Observe(now, observation(now, 3, DurationScreen, prep, row))
+	cmd := c.Command(now)
+	if cmd.Action != SelectOffer || c.BeforeInput(now, cmd, prep) != nil {
+		t.Fatal(cmd)
 	}
-	c.Observe(now, observation(now, 3, ConfirmationScreen, prep, row))
+	c.Observe(now, observation(now, 4, ConfirmationScreen, prep, row))
 	return c.Command(now)
 }
+
+func TestDurationMismatchClosesBothWindowsWithoutDebit(t *testing.T) {
+	now := time.Now()
+	_, prep, row := prepared(now)
+	c := fixtureController(t, now)
+	advanceToDurations(t, c, now, prep, row)
+	c.Observe(now, observation(now, 3, ShopScreen, prep, row))
+	if c.Command(now).Action != NoAction {
+		t.Fatal("delayed shop frame repeated the opening action")
+	}
+	o := observation(now, 4, DurationScreen, prep, row)
+	o.Price++
+	c.Observe(now, o)
+	cmd := c.Command(now)
+	if cmd.Action != CloseDurations || c.BeforeInput(now, cmd, prep) != nil {
+		t.Fatal("wrong price did not dismiss selector", cmd)
+	}
+	c.Observe(now, observation(now, 5, DurationScreen, prep, row))
+	if c.Command(now).Action != NoAction {
+		t.Fatal("selector close replayed")
+	}
+	c.Observe(now, observation(now, 6, ShopScreen, prep, row))
+	cmd = c.Command(now)
+	if cmd.Action != CloseShop || c.BeforeInput(now, cmd, prep) != nil {
+		t.Fatal("shop was not dismissed", cmd)
+	}
+	c.Observe(now, observation(now, 7, GameScreen, prep, row))
+	if s, err := c.budget.Snapshot(); err != nil || c.HoldsInputs() || s.Spent != 0 || s.Pending != nil {
+		t.Fatal("cancellation affected budget or blocked play", s, err)
+	}
+}
+
 func TestReadinessRequiresActualPreparationAndEconomics(t *testing.T) {
 	now := time.Now()
 	p, prep, row := prepared(now)
@@ -151,7 +187,7 @@ func TestChangedOfferCancelsWithoutDebit(t *testing.T) {
 	_, prep, row := prepared(now)
 	c := fixtureController(t, now)
 	advanceToConfirmation(t, c, now, prep, row)
-	o := observation(now, 4, ConfirmationScreen, prep, row)
+	o := observation(now, 5, ConfirmationScreen, prep, row)
 	o.Price = 200
 	c.Observe(now, o)
 	cmd := c.Command(now)
@@ -172,11 +208,11 @@ func TestChangedOfferCancelsWithoutDebit(t *testing.T) {
 	if c.Stage() != AwaitCancellation || c.Command(now).Action != NoAction {
 		t.Fatal("cancel replayed or released input before closure")
 	}
-	c.Observe(now, observation(now, 5, UnknownScreen, prep, row))
+	c.Observe(now, observation(now, 6, UnknownScreen, prep, row))
 	if !c.HoldsInputs() {
 		t.Fatal("unknown screen released the modal")
 	}
-	c.Observe(now, observation(now, 6, GameScreen, prep, row))
+	c.Observe(now, observation(now, 7, GameScreen, prep, row))
 	if c.Stage() != Ordinary || c.HoldsInputs() || c.HoldsClickerReserve() {
 		t.Fatal("fresh game frame did not release canceled preparation")
 	}
@@ -194,7 +230,7 @@ func TestFreshDispatchAndBalancePreventPayment(t *testing.T) {
 	if c.Allowed(now.Add(6*time.Second), cmd, prep) {
 		t.Fatal("stale input")
 	}
-	o := observation(now, 4, ConfirmationScreen, prep, row)
+	o := observation(now, 5, ConfirmationScreen, prep, row)
 	o.Balance = 250
 	c.Observe(now, o)
 	cmd = c.Command(now)
@@ -220,11 +256,11 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 	if err := c.BeforeInput(now, cmd, prep); err != nil {
 		t.Fatal(err)
 	}
-	c.Observe(now, observation(now, 4, GameScreen, prep, row))
+	c.Observe(now, observation(now, 5, GameScreen, prep, row))
 	if c.Stage() != AwaitOutcome {
 		t.Fatal("dialog closure counted as purchase")
 	}
-	o := observation(now, 5, ResultScreen, prep, row)
+	o := observation(now, 6, ResultScreen, prep, row)
 	o.ResultKnown = true
 	o.ResultZone = row.Zone
 	c.Observe(now, o)
@@ -248,7 +284,7 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 	if err := c.CompletePreparation(now.Add(time.Second), prep); err == nil || !c.HoldsInputs() {
 		t.Fatal("result modal released before a new ordinary frame")
 	}
-	c.Observe(now.Add(time.Second), observation(now.Add(time.Second), 6, GameScreen, prep, row))
+	c.Observe(now.Add(time.Second), observation(now.Add(time.Second), 7, GameScreen, prep, row))
 	if err := c.CompletePreparation(now, prep); err == nil {
 		t.Fatal("future export accepted")
 	}
@@ -296,7 +332,7 @@ func TestGenerationChangeAndTimeoutDoNotReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := now.Add(21 * time.Second)
-	c.Observe(later, observation(later, 4, GameScreen, prep, row))
+	c.Observe(later, observation(later, 5, GameScreen, prep, row))
 	if c.Stage() != Uncertain || c.Command(later).Action != NoAction {
 		t.Fatal("timeout replayed paid action")
 	}
@@ -355,7 +391,7 @@ func TestTimedOutShopCloseWaitsForFreshGameFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := observation(now, 2, ShopScreen, prep, row)
-	o.OfferKnown = false
+	o.DurationsKnown = false
 	c.Observe(now, o)
 	cmd := c.Command(now)
 	if cmd.Action != CloseShop || c.BeforeInput(now, cmd, prep) != nil {
@@ -386,7 +422,7 @@ func TestTimedOutShopCloseWaitsForFreshGameFrame(t *testing.T) {
 func TestForeignShopAndInvalidNewerFrameSuppressCommands(t *testing.T) {
 	now := time.Now()
 	_, prep, row := prepared(now)
-	for _, screen := range []Screen{ShopScreen, ConfirmationScreen} {
+	for _, screen := range []Screen{ShopScreen, DurationScreen, ConfirmationScreen} {
 		c := fixtureController(t, now)
 		c.Observe(now, observation(now, 1, screen, prep, row))
 		if c.Command(now).Action != NoAction || !c.HoldsInputs() {
@@ -395,8 +431,8 @@ func TestForeignShopAndInvalidNewerFrameSuppressCommands(t *testing.T) {
 	}
 	c := fixtureController(t, now)
 	cmd := advanceToConfirmation(t, c, now, prep, row)
-	c.Observe(now, observation(now.Add(-time.Millisecond), 4, ConfirmationScreen, prep, row))
-	c.Observe(now, observation(now, 3, ConfirmationScreen, prep, row))
+	c.Observe(now, observation(now.Add(-time.Millisecond), 5, ConfirmationScreen, prep, row))
+	c.Observe(now, observation(now, 4, ConfirmationScreen, prep, row))
 	if c.Allowed(now, cmd, prep) || c.Command(now).Action != NoAction {
 		t.Fatal("delayed frame authorized stale confirmation")
 	}
@@ -407,7 +443,7 @@ func TestCancelReturnsToOwnedShopOnlyOnce(t *testing.T) {
 	_, prep, row := prepared(now)
 	c := fixtureController(t, now)
 	advanceToConfirmation(t, c, now, prep, row)
-	o := observation(now, 4, ConfirmationScreen, prep, row)
+	o := observation(now, 5, ConfirmationScreen, prep, row)
 	o.Hours++
 	c.Observe(now, o)
 	cmd := c.Command(now)
@@ -417,20 +453,20 @@ func TestCancelReturnsToOwnedShopOnlyOnce(t *testing.T) {
 	if cmd.Action != CancelOffer || c.Allowed(now, cmd, changed) || c.BeforeInput(later, cmd, prep) != nil {
 		t.Fatal("cancel dispatch")
 	}
-	c.Observe(later, observation(now, 5, GameScreen, prep, row))
+	c.Observe(later, observation(now, 6, GameScreen, prep, row))
 	if !c.HoldsInputs() {
 		t.Fatal("pre-cancel capture released input")
 	}
-	c.Observe(later, observation(later, 6, ShopScreen, prep, row))
+	c.Observe(later, observation(later, 7, ShopScreen, prep, row))
 	cmd = c.Command(later)
 	if cmd.Action != CloseShop || c.BeforeInput(later, cmd, prep) != nil {
 		t.Fatal("owned close not submitted")
 	}
-	c.Observe(later, observation(later, 7, ShopScreen, prep, row))
+	c.Observe(later, observation(later, 8, ShopScreen, prep, row))
 	if !c.HoldsInputs() || c.Command(later).Action != NoAction {
 		t.Fatal("shop close replayed")
 	}
-	c.Observe(later, observation(later, 8, GameScreen, prep, row))
+	c.Observe(later, observation(later, 9, GameScreen, prep, row))
 	if s, err := c.budget.Snapshot(); err != nil || c.HoldsInputs() || s.Spent != 0 || s.Pending != nil {
 		t.Fatal("unpaid cancellation", s, err)
 	}
@@ -467,7 +503,7 @@ func TestOutcomeCannotSettleAfterMismatchTimeoutOrInterrupt(t *testing.T) {
 			if err := c.BeforeInput(now, cmd, prep); err != nil {
 				t.Fatal(err)
 			}
-			o := observation(now, 4, ResultScreen, prep, row)
+			o := observation(now, 5, ResultScreen, prep, row)
 			o.ResultKnown, o.ResultZone = true, row.Zone
 			if scenario == "result" {
 				o.Price++
@@ -479,7 +515,7 @@ func TestOutcomeCannotSettleAfterMismatchTimeoutOrInterrupt(t *testing.T) {
 			if scenario == "timeout" {
 				later = now.Add(19 * time.Second)
 			}
-			c.Observe(later, observation(later, 5, GameScreen, prep, row))
+			c.Observe(later, observation(later, 6, GameScreen, prep, row))
 			switch scenario {
 			case "balance":
 				prep.Rubies++
