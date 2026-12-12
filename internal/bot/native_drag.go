@@ -23,12 +23,16 @@ func robotDragInput(move func(image.Point) error, point func(image.Point) (image
 	return nativeDragInput{
 		move: move, point: point, sourceReady: sourceReady, guard: guard,
 		smooth: func(target image.Point) {
-			high := 0.75
-			if runtime.GOOS == "windows" {
+			high, holdMS := 0.75, 1
+			switch runtime.GOOS {
+			case "windows":
 				// RobotGo truncates Windows Sleep to integer milliseconds.
 				high = 1.25
+			case "darwin":
+				// Let the game sample the endpoint before RobotGo releases the button.
+				holdMS = 100
 			}
-			robotgo.DragSmooth(target.X, target.Y, 0.25, high)
+			robotgo.DragSmooth(target.X, target.Y, 0.25, high, holdMS)
 		},
 		release: func() error { return robotgo.Toggle("left", "up") },
 	}

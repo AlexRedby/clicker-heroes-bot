@@ -24,8 +24,8 @@
 - Verify Windows ledger locking and replacement after an interrupted write on Windows. Keep positive allowances disabled there until durability is demonstrated.
 - After native payment verification, connect the shared ledger to one-shot shop submission through the existing navigation and input queue. Require an explicit finite allowance, reconcile a fresh post-purchase export and never replay an uncertain debit.
 - Extend the gild comparison to unsupported hero stages and equipped relic effects before acting on partial estimates. For an affordable Timelapse, apply the selected hero, upgrade and Hybrid preparation, including missing Ancient summons. Verify native Nogardnit behavior. Hold the free Auto Clicker through a real purchase and release it only on verified cancellation or completion.
-- For Quick Ascension, verify the offer, debit, soul gain and unchanged run before applying the refreshed Ancient plan. Resume ordinary play when an offer is unavailable or uneconomic.
+- Validate the Quick Ascension estimate on Steam build 1.0e12-5684 against additional shop offers before extending the 1.0e12-6144 model. Verify the offer, debit, soul gain and unchanged run before applying the refreshed Ancient plan. Resume ordinary play when an offer is unavailable or uneconomic.
 
 ## Windowed platform support
 
-- Check drags and F8 on macOS Retina, and HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI. Verify secondary displays with native window and capture dimensions plus cursor readback.
+- Check HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI. Verify secondary displays with native window and capture dimensions plus cursor readback.

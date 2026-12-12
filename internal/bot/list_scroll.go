@@ -161,14 +161,15 @@ func mercenaryScrollbar(screen image.Image) (point image.Point, found, top, bott
 	w, h := b.Dx(), b.Dy()
 	x := b.Min.X + w*458/1000
 	trackTop, trackBottom := b.Min.Y+h*388/1000, b.Min.Y+h*965/1000
+	// The in-game pointer can cover the center column at either drag endpoint.
+	offset := max(1, w*4/1000)
+	gold := func(x, y int) bool {
+		r, g, blue := rgb(screen.At(x, y))
+		return r > 225 && g > 190 && blue < 100
+	}
 	first, last, bestFirst, bestLast := -1, -1, -1, -1
 	for y := trackTop; y <= trackBottom+max(4, h/100); y++ {
-		bright := false
-		if y < trackBottom {
-			r, g, blue := rgb(screen.At(x, y))
-			bright = r > 225 && g > 190 && blue < 100
-		}
-		if bright {
+		if y < trackBottom && (gold(x, y) || gold(x-offset, y) || gold(x+offset, y)) {
 			if first < 0 {
 				first = y
 			}

@@ -15,6 +15,38 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
+func TestMercenaryScrollbarIgnoresPointerAtTrackEdge(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		y           int
+		top, bottom bool
+	}{
+		{"mercenary-mixed-roster", 388, true, false},
+		{"mercenary-bottom-idle", 965, false, true},
+	} {
+		src := loadTestImage(t, "../../testdata/"+tc.name+".png")
+		b := src.Bounds()
+		im := image.NewRGBA(b)
+		draw.Draw(im, b, src, b.Min, draw.Src)
+		x, y := b.Dx()*458/1000, b.Dy()*tc.y/1000
+		w, h := b.Dx()/1000, b.Dy()/40
+		// The game draws its pointer over the middle of the gold thumb after a drag.
+		paint := func(dx int) {
+			draw.Draw(im, image.Rect(x-dx, y-h, x+dx+1, y+h), image.Black, image.Point{}, draw.Src)
+		}
+		paint(w)
+		_, found, top, bottom := mercenaryScrollbar(im)
+		if !found || top != tc.top || bottom != tc.bottom {
+			t.Errorf("%s: covered edge found=%v top=%v bottom=%v", tc.name, found, top, bottom)
+		}
+		paint(10 * w)
+		_, found, top, bottom = mercenaryScrollbar(im)
+		if !found || top || bottom {
+			t.Errorf("%s: a gap across the track is not an edge", tc.name)
+		}
+	}
+}
+
 func TestMercenaryAnimatedNotification(t *testing.T) {
 	// Actual crops: 160644.227 before/after, Oct 1 16:13:05/12:34:38,
 	// and Sep 30 14:59:27 from Downloads. They show bouncing and squashing

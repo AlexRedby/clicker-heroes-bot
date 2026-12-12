@@ -100,6 +100,11 @@ static bool r7_visible(unsigned int window, double x, double y) {
 		CFNumberGetValue(CFDictionaryGetValue(entry,kCGWindowAlpha),kCFNumberDoubleType,&alpha);
 		if (alpha <= 0 || !CGRectMakeWithDictionaryRepresentation(CFDictionaryGetValue(entry,kCGWindowBounds),&bounds)
 			|| !CGRectContainsPoint(bounds,CGPointMake(x,y))) continue;
+		// Window Server can list the pointer above the window at the drag endpoint.
+		CGWindowLevel layer;
+		CFNumberRef value = CFDictionaryGetValue(entry, kCGWindowLayer);
+		if (value && CFNumberGetValue(value, kCFNumberSInt32Type, &layer)
+			&& layer == CGWindowLevelForKey(kCGCursorWindowLevelKey)) continue;
 		CFNumberGetValue(CFDictionaryGetValue(entry,kCGWindowNumber),kCFNumberIntType,&id);
 		visible=id==window; break;
 	}
