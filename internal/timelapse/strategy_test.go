@@ -183,18 +183,18 @@ func TestStrategyHybridReferenceLargeLevels(t *testing.T) {
 	}
 	s := ancientcalc.TimelapseState{Ancients: levels, TotalHeroSoulsFromAscensions: "1e1005"}
 	p := Strategy{State: s}
-	p.checkHybrid(0)
+	p.checkHybrid(0, nil)
 	if len(p.Blocked) != 0 || len(p.BelowReference) != 0 {
 		t.Fatal(p.Blocked, p.BelowReference)
 	}
 	levels["32"] = "9e399"
 	p = Strategy{State: s}
-	p.checkHybrid(0)
+	p.checkHybrid(0, nil)
 	if len(p.BelowReference) != 1 || p.BelowReference[0].Name != "Nogardnit" {
 		t.Fatal(p.BelowReference)
 	}
 	p = Strategy{State: s}
-	p.checkHybrid(1)
+	p.checkHybrid(1, nil)
 	if len(p.BelowReference) != 11 {
 		t.Fatal("missing Chorgorloth adjustment", p.BelowReference)
 	}

@@ -99,9 +99,13 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 		}
 		p.HybridError = err.Error()
 	}
+	var relics preparationRelics
+	if p.State.Build == "1.0e12-6144" {
+		relics = readPreparationRelics(ctx, exported)
+	}
 	p.checkClickers(evidence)
 	if len(p.Forecast.Rows) == 0 || p.Forecast.Rows[0].Hours == 0 {
-		p.checkHybrid(in.Chorgorloth)
+		p.checkHybrid(in.Chorgorloth, relics.levels[11])
 		p.Blocked = append(p.Blocked, "ordinary progression first, refresh the export before planning a purchase")
 		return p, ctx.Err()
 	}
@@ -109,17 +113,17 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	p.estimate(row, evidence.Policy)
 	if p.State.Build != "1.0e12-6144" {
 		p.GildError = "unsupported hero catalog for this build"
-	} else if err := p.checkHero(ctx, exported, options, in, row); err != nil {
+	} else if err := p.checkHero(ctx, exported, options, in, row, relics); err != nil {
 		p.GildError = err.Error()
 	}
-	p.checkHybrid(in.Chorgorloth)
+	p.checkHybrid(in.Chorgorloth, relics.levels[11])
 	if p.GildError != "" {
 		p.Blocked = append(p.Blocked, "hero and gild preparation unavailable: "+p.GildError)
 	}
 	return p, ctx.Err()
 }
 
-func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row) error {
+func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row, relics preparationRelics) error {
 	target, err := preparationTarget(row, p.Hybrid.SaveHash)
 	if err != nil {
 		return err
@@ -129,7 +133,7 @@ func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancie
 		return err
 	}
 	p.Gilds = &plan
-	p.compareGildPreparation(ctx, exported, options, in, row, target)
+	p.compareGildPreparation(ctx, exported, options, in, row, target, relics)
 	p.Blocked = append(p.Blocked, p.Gilds.PreparationBlockers()...)
 	if plan.TotalGilds < p.Estimate.AssumedGilds {
 		p.Blocked = append(p.Blocked, "saved gild count is below the forecast assumption")
@@ -233,16 +237,23 @@ func (p *Strategy) checkClickers(e StrategyEvidence) {
 
 // ReferenceRevision, js/checkAncients.js. This is a rough lower bound,
 // independent of the affordable purchase plan and its configured reserve.
-func (p *Strategy) checkHybrid(chor int) {
+func (p *Strategy) checkHybrid(chor int, dogcogBonus *big.Rat) {
 	for _, a := range p.Hybrid.SummoningRequired {
 		p.Blocked = append(p.Blocked, "summon "+a.Name+" before Hybrid preparation")
 	}
 	if len(p.Hybrid.Plan.Rows) > 0 {
 		p.Blocked = append(p.Blocked, "Hybrid Ancient purchases remain unapplied")
 	}
-	// The Hybrid calculator caps Dogcog at 3743. A lower saved base
-	// level cannot establish maximum discount without equipped relic data.
-	if dogcog, err := ancientcalc.Value(p.State.Ancients["11"]); err != nil || dogcog.Cmp(big.NewFloat(3743)) < 0 {
+	// The purchase planner works on base levels. A relic can establish the
+	// effective preparation threshold without changing paid levels or costs.
+	dogcog, _ := new(big.Rat).SetString(p.State.Ancients["11"])
+	if dogcog == nil {
+		dogcog = new(big.Rat)
+	}
+	if dogcogBonus != nil {
+		dogcog.Add(dogcog, dogcogBonus)
+	}
+	if dogcog.Cmp(big.NewRat(3743, 1)) < 0 {
 		p.Blocked = append(p.Blocked, "saved Dogcog level does not establish the assumed maximum discount")
 	}
 	capital := logSavedValue(p.State.TotalHeroSoulsFromAscensions)
@@ -271,7 +282,14 @@ func (p *Strategy) checkHybrid(chor int) {
 
 func logSavedValue(raw string) float64 {
 	n, err := ancientcalc.Value(raw)
-	if err != nil || n.Sign() == 0 {
+	if err != nil {
+		return math.Inf(-1)
+	}
+	return logAncientValue(n)
+}
+
+func logAncientValue(n *big.Float) float64 {
+	if n.Sign() == 0 {
 		return math.Inf(-1)
 	}
 	m := new(big.Float)

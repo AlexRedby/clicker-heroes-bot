@@ -34,7 +34,7 @@ type GildScenario struct {
 	Hybrid  ancientcalc.BuildPlan `json:"hybrid"`
 }
 
-// ConditionalGildEstimate excludes unmodeled heroes and equipped relic bonuses.
+// ConditionalGildEstimate covers the modeled heroes and relic bonuses.
 // Its deltas cannot establish actual benefit or transfer eligibility.
 type ConditionalGildEstimate struct {
 	WithoutTransferZones int    `json:"withoutTransferZones"`
@@ -43,7 +43,40 @@ type ConditionalGildEstimate struct {
 	Scope                string `json:"scope"`
 }
 
-func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row, target ancientcalc.TimelapseGildForecast) {
+// preparationRelics keeps equipment bonuses separate from paid Ancient levels.
+type preparationRelics struct {
+	levels      map[int]*big.Rat
+	err         error
+	unsupported bool
+}
+
+func readPreparationRelics(ctx context.Context, exported []byte) preparationRelics {
+	snapshot, err := ancientcalc.ReadRelics(ctx, exported)
+	effects := preparationRelics{err: err, levels: make(map[int]*big.Rat)}
+	for _, item := range snapshot.Items {
+		if item.Slot < 1 || item.Slot > snapshot.EquipmentSlots {
+			continue
+		}
+		for _, bonus := range item.Bonuses {
+			level, _ := new(big.Rat).SetString(bonus.Level) // ReadRelics validated the decimal.
+			if level.Sign() == 0 {
+				continue
+			}
+			switch bonus.AncientID {
+			case 5, 11, 16, 28: // Siyalatas, Dogcog, Morgulis, Argaiv
+				if effects.levels[bonus.AncientID] == nil {
+					effects.levels[bonus.AncientID] = new(big.Rat)
+				}
+				effects.levels[bonus.AncientID].Add(effects.levels[bonus.AncientID], level)
+			default:
+				effects.unsupported = true
+			}
+		}
+	}
+	return effects
+}
+
+func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row, target ancientcalc.TimelapseGildForecast, relics preparationRelics) {
 	g := p.Gilds
 	e := &GildEconomics{Approximate: true, Hours: row.Hours, Rubies: row.Rubies, TargetActionable: g.PreparationReady,
 		Reasons: append([]string{}, g.PreparationReasons...), Assumptions: []string{
@@ -71,22 +104,16 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 	e.WithTransfer = &GildScenario{Hybrid: projected}
 	// Even partial saves can get a clearly scoped estimate. Unknown global,
 	// old-hero and stage effects remain outside the benefit decision.
-	before, beforeErr := savedGildZones(in, row, *g, e.WithoutTransfer.Hybrid, false)
-	after, afterErr := savedGildZones(in, row, *g, projected, true)
+	before, beforeErr := savedGildZones(in, row, *g, e.WithoutTransfer.Hybrid, relics.levels, false)
+	after, afterErr := savedGildZones(in, row, *g, projected, relics.levels, true)
 	if beforeErr == nil && afterErr == nil {
 		e.ConditionalEstimate = &ConditionalGildEstimate{before, after, after - before,
-			"Atlas-Madzi hero subset at saved levels; base projected Ancient levels; equipped relics, old/late hero DPS and missing hero upgrades excluded; catalog hero upgrades assumed"}
+			"Atlas-Madzi hero subset at saved levels; projected Ancient levels plus supported equipped relic bonuses; other relic effects, old/late hero DPS and missing hero upgrades excluded; catalog hero upgrades assumed"}
 	}
-	relics, relicErr := ancientcalc.ReadRelics(ctx, exported)
-	if relicErr != nil {
-		e.Reasons = append(e.Reasons, "effective Ancient levels unavailable: "+relicErr.Error())
-	} else {
-		for _, item := range relics.Items {
-			if item.Slot > 0 && item.Slot <= relics.EquipmentSlots && len(item.Bonuses) > 0 {
-				e.Reasons = append(e.Reasons, "equipped relic effects are outside the comparison model")
-				break
-			}
-		}
+	if relics.err != nil {
+		e.Reasons = append(e.Reasons, "effective Ancient levels unavailable: "+relics.err.Error())
+	} else if relics.unsupported {
+		e.Reasons = append(e.Reasons, "equipped relic effects are outside the comparison model")
 	}
 	for _, hero := range g.Heroes {
 		if hero.Locked || hero.Level == 0 {
@@ -166,7 +193,7 @@ func logGildMultiplier(logArgaiv float64, gilds int64) float64 {
 
 // Saved linear/scaling Ancient effects are used instead of the ideal hs^2.4
 // shortcut. Low Siyalatas levels have piecewise effects outside this model.
-func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc.BuildPlan, transfer bool) (int, error) {
+func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc.BuildPlan, relicLevels map[int]*big.Rat, transfer bool) (int, error) {
 	levels := map[int]string{}
 	for _, a := range build.Plan.Owned {
 		levels[a.ID] = a.Level
@@ -179,7 +206,13 @@ func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc
 		}
 		levels[a.ID] = current.Add(current, quantity).FloatString(0)
 	}
-	logLevel := func(id int) float64 { return logSavedValue(levels[id]) }
+	logLevel := func(id int) float64 {
+		base := logSavedValue(levels[id])
+		if bonus := relicLevels[id]; bonus != nil {
+			return logSum(base, logAncientValue(new(big.Float).SetRat(bonus)))
+		}
+		return base
+	}
 	if logLevel(5) < 2 {
 		return 0, fmt.Errorf("Siyalatas below the supported linear scaling range")
 	}
