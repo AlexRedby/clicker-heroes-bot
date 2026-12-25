@@ -1,0 +1,77 @@
+package bot
+
+import (
+	"strings"
+	"testing"
+
+	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/timelapse"
+)
+
+func TestTimelapseOfferReport(t *testing.T) {
+	row := timelapse.Row{Hours: 24, Rubies: 200, StartZone: 10000, Zone: 90000}
+	preview := &timelapsePreview{Strategy: timelapse.Strategy{
+		State:    ancientcalc.TimelapseState{Rubies: 210, AutoClickers: 3},
+		Estimate: &timelapse.BenefitEstimate{ActiveZonesPerHour: 40000, SecondsSaved: 7200},
+		Gilds:    &ancientcalc.GildPlan{MoveGilds: 1},
+		GildEconomics: &timelapse.GildEconomics{
+			Reasons: []string{"old or late hero DPS is outside the comparison model"},
+			ConditionalEstimate: &timelapse.ConditionalGildEstimate{
+				AdditionalZones: 80,
+				Scope:           "Atlas-Madzi hero subset at saved levels",
+			},
+		},
+		Blocked: []string{
+			"paid confirmation, cancellation and outcome are not verified",
+			"paid automation requires an explicit finite persisted ruby allowance",
+			"fresh same-export shared-frame Auto Clicker evidence required",
+			"Hybrid Ancient purchases remain unapplied",
+		},
+	}}
+	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 205, TimelapsePrices: map[int]int{8: 100, 24: 220}}
+	got := timelapseOfferReport(preview, row, ui, 1, "no allowance")
+	for _, want := range []string{
+		"Timelapse 24h offer preview", "displayed price 220 rubies (no allowance)", "forecast used 200 rubies",
+		"ruby balance mismatch (shop 205, save 210)", "insufficient rubies in save and shop",
+		"80000 zones", "2h0m0s at the measured Active speed", "1 free / 3 owned",
+		"Hybrid Ancient purchases remain unapplied", "native Nogardnit behavior unverified",
+		"old or late hero DPS is outside the comparison model", "conditional comparison +80 zones (Atlas-Madzi hero subset at saved levels)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, unwanted := range []string{"\n", "paid confirmation", "paid automation", "same-export"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("unexpected %q in %q", unwanted, got)
+		}
+	}
+}
+
+func TestTimelapseOfferReportMissingPriceAndActiveSpeed(t *testing.T) {
+	row := timelapse.Row{Hours: 8, Rubies: 100, StartZone: 1000, Zone: 24000}
+	preview := &timelapsePreview{Strategy: timelapse.Strategy{
+		State:    ancientcalc.TimelapseState{Rubies: 60, AutoClickers: 2},
+		Estimate: &timelapse.BenefitEstimate{Zones: 23000},
+		Blocked: []string{
+			"fresh same-export shared-frame Auto Clicker evidence required",
+			"measured Active return speed required",
+			"hero and gild preparation unavailable: unsupported hero catalog for this build",
+		},
+	}}
+	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 60, TimelapsePrices: map[int]int{24: 200}}
+	got := timelapseOfferReport(preview, row, ui, -1, "within limits")
+	for _, want := range []string{
+		"displayed price unavailable", "23000 zones", "2 owned, free count unavailable", "same-export shared-frame Auto Clicker evidence required",
+		"measured Active return speed required", "unsupported hero catalog for this build",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, unwanted := range []string{"rubies (", "within limits", "equivalent to", "ruby balance mismatch"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("unexpected %q in %q", unwanted, got)
+		}
+	}
+}

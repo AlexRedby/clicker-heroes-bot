@@ -1,0 +1,257 @@
+package bot
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"time"
+
+	"clicker-heroes-bot/internal/timelapse"
+	"clicker-heroes-bot/internal/vision"
+)
+
+type offerStep uint8
+
+const (
+	verifyOfferZone offerStep = iota
+	openRubyShop
+	openTimelapseChooser
+	readTimelapsePrice
+)
+
+type timelapseOfferVisit struct {
+	preview    *timelapsePreview
+	row        timelapse.Row
+	step       offerStep
+	after, job uint64
+	free       int
+	zoneFrame  gameFrame
+}
+
+// Neither entry point takes payment. The Timelapse entry must visibly show the
+// asterisk, which distinguishes it from the priced duration buttons.
+func timelapseOfferPoint(f gameFrame, step offerStep) (image.Point, bool) {
+	if f.image == nil {
+		return image.Point{}, false
+	}
+	var region image.Rectangle
+	var name string
+	switch step {
+	case openRubyShop:
+		if !bootstrapHeroes(f.context) || !gameScreenVisible(f.context) {
+			return image.Point{}, false
+		}
+		region, name = image.Rect(891, 651, 1028, 686), "ui/ruby-shop-entry.png"
+	case openTimelapseChooser:
+		ui, ok := rubyShopControls(f.image)
+		if !ok || ui.Dialog != "shop" || f.context.overlayClose != ui.Close {
+			return image.Point{}, false
+		}
+		marker, err := vision.MatchControl(f.image, image.Rect(351, 389, 371, 404), "ui/timelapse-free-marker.png")
+		if err != nil || !marker {
+			return image.Point{}, false
+		}
+		region, name = image.Rect(218, 383, 423, 420), "ui/timelapse-chooser-entry.png"
+	default:
+		return image.Point{}, false
+	}
+	found, err := vision.MatchControl(f.image, region, name)
+	rect := vision.Rect(f.image, region)
+	return rect.Min.Add(rect.Size().Div(2)), err == nil && found
+}
+
+func (p *gamePipeline) offerLaneFree() bool {
+	return !p.startupCheck && p.startup == noStartup && !p.export.requested && !p.export.active &&
+		!p.prestige.exclusive() && !p.prestige.holdAncients() && !p.ascension.active && !p.firstAscensionRequired() && !p.ancient.active &&
+		!p.relic.active && !p.mercenary.active && p.mercenary.pending == nil && !p.gild.active && !p.gildMoving &&
+		p.hero.pending == nil && p.clickers.pending == nil && p.progression.pending == nil && p.skill.pending == nil
+}
+
+func (p *gamePipeline) planTimelapseOffer(now time.Time) bool {
+	t := p.options.timelapse
+	if t == nil || t.check == nil || t.check.visit == nil || t.check.waitingForPool {
+		return false
+	}
+	c, f := t.check, p.frame
+	v := c.visit
+	if v.step == openRubyShop && !sameOfferZone(v.zoneFrame.image, f.image) {
+		p.finishTimelapseOffer(rubyShopObservation{}, "zone label changed before opening Shop")
+		return false
+	}
+	if !p.offerLaneFree() || !p.frame.context.known {
+		p.finishTimelapseOffer(rubyShopObservation{}, "gameplay transaction took priority")
+		return false
+	}
+	// Once we own the visit, wait for the next observed screen before
+	// allowing another action, including between an entry click and its modal.
+	clear(p.queue)
+	if f.id <= v.after {
+		return true
+	}
+	if v.step == openRubyShop || v.step == openTimelapseChooser {
+		if point, ok := timelapseOfferPoint(f, v.step); ok {
+			p.enqueue(gameAction{kind: inspectTimelapseOffer, frame: f, point: point, offer: v.step}, now)
+		}
+	}
+	return true
+}
+
+func (p *gamePipeline) scheduleTimelapseOfferRead() {
+	t := p.options.timelapse
+	if t == nil || t.check == nil || t.check.visit == nil || t.jobs == nil {
+		return
+	}
+	v := t.check.visit
+	f := p.frame
+	if v.job != 0 || f.id <= v.after {
+		return
+	}
+	switch v.step {
+	case verifyOfferZone:
+		if !bootstrapHeroes(f.context) || !gameScreenVisible(f.context) {
+			return
+		}
+	case readTimelapsePrice:
+		ui, ok := rubyShopControls(f.image)
+		if !ok || ui.Dialog != "timelapse" || ui.Close != f.context.overlayClose {
+			return
+		}
+	default:
+		return
+	}
+	v.job = f.id
+	replaceJob(t.jobs, analysisJob{frame: f, offer: v.step})
+}
+
+func readTimelapseOffer(ctx context.Context, job analysisJob, out *observation) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if job.offer == verifyOfferZone {
+		out.offerZone, out.err = readProgressionZone(ctx, job.frame.image)
+	} else {
+		out.rubyShop, out.err = readRubyShop(ctx, job.frame.image)
+	}
+}
+
+func (p *gamePipeline) acceptTimelapseOffer(out observation, now time.Time) {
+	p.expireTimelapseCheck(now)
+	t := p.options.timelapse
+	if t == nil || t.check == nil || t.check.visit == nil {
+		return
+	}
+	c := t.check
+	v := c.visit
+	if v.job != out.frame.id {
+		return
+	}
+	if out.frame.layout != p.layout || out.frame.context != p.frame.context {
+		p.finishTimelapseOffer(rubyShopObservation{}, "shop screen changed while reading")
+		return
+	}
+	v.job = 0
+	if out.err != nil {
+		p.finishTimelapseOffer(rubyShopObservation{}, out.err.Error())
+		return
+	}
+	if v.step == readTimelapsePrice {
+		if out.rubyShop.Dialog != "timelapse" {
+			p.finishTimelapseOffer(rubyShopObservation{}, "duration chooser changed")
+		} else {
+			p.finishTimelapseOffer(out.rubyShop, "")
+		}
+		return
+	}
+	if v.step != verifyOfferZone || int64(out.offerZone) != c.wallet.Zone {
+		p.finishTimelapseOffer(rubyShopObservation{}, "current zone differs from the export")
+		return
+	}
+	v.zoneFrame = out.frame
+	v.step = openRubyShop
+}
+
+func (p *gamePipeline) timelapseOfferActionCurrent(a gameAction, now time.Time) bool {
+	t := p.options.timelapse
+	if t == nil || t.check == nil || t.check.visit == nil || !p.offerLaneFree() || p.treeActive ||
+		a.frame.id != p.frame.id || a.frame.generation != p.generation || a.frame.layout != p.layout ||
+		a.frame.context != p.frame.context || a.frame.at.After(now) || now.Sub(a.frame.at) > 3*time.Second || !now.Before(t.check.deadline) {
+		return false
+	}
+	v := t.check.visit
+	if a.offer != v.step || a.frame.id <= v.after {
+		return false
+	}
+	if a.offer == openRubyShop && !sameOfferZone(v.zoneFrame.image, p.frame.image) {
+		return false
+	}
+	point, ok := timelapseOfferPoint(p.frame, a.offer)
+	return ok && a.point == point
+}
+
+// A newer HUD frame can arrive while OCR runs. Compare the same zone label
+// before using its reading to open the store.
+func sameOfferZone(before, after image.Image) bool {
+	if before == nil || after == nil || before.Bounds() != after.Bounds() {
+		return false
+	}
+	r := progressionZoneRegion(before)
+	a, err := gameTextMask(before, r, -150)
+	if err != nil {
+		return false
+	}
+	b, err := gameTextMask(after, r, -150)
+	return err == nil && bytes.Equal(a.Pix, b.Pix)
+}
+
+func (p *gamePipeline) timelapseOfferSent(a gameAction) {
+	if t := p.options.timelapse; t != nil && t.check != nil && t.check.visit != nil {
+		v := t.check.visit
+		v.after = a.frame.id
+		switch a.offer {
+		case openRubyShop:
+			v.step = openTimelapseChooser
+		case openTimelapseChooser:
+			v.step = readTimelapsePrice
+		}
+	}
+}
+
+func (p *gamePipeline) finishTimelapseOffer(ui rubyShopObservation, reason string) {
+	t := p.options.timelapse
+	if t == nil || t.check == nil || t.check.visit == nil {
+		return
+	}
+	c := t.check
+	v := c.visit
+	status := ""
+	if price := ui.TimelapsePrices[v.row.Hours]; price > 0 && uint64(ui.Rubies) == c.wallet.Rubies {
+		status = c.budgetStatus(uint64(price))
+	}
+	if reason != "" {
+		fmt.Println("Timelapse offer check ended:", reason)
+	}
+	fmt.Println(timelapseOfferReport(v.preview, v.row, ui, v.free, status))
+	p.cancelTimelapseCheck()
+	// The shared overlay recovery closes any recognized shop or chooser.
+}
+
+// Startup exports often precede hero setup and the measured Active pace.
+// Refresh later during ordinary progression, at most once per cooldown.
+func (p *gamePipeline) planTimelapseOfferExport(now time.Time) bool {
+	t := p.options.timelapse
+	f := p.frame
+	if t == nil || t.check != nil || p.options.export == nil || t.nextOfferExport.IsZero() || now.Before(t.nextOfferExport) ||
+		!p.offerLaneFree() || !bootstrapHeroes(f.context) || !gameScreenVisible(f.context) ||
+		f.context.window == "" || p.fishTarget != nil || p.baubleTarget != nil {
+		return false
+	}
+	last := p.state[progressionAnalysis]
+	if last.progression.Zone < 1 || last.frame.context != f.context || last.frame.layout != f.layout ||
+		last.frame.at.After(now) || now.Sub(last.frame.at) > 10*time.Second ||
+		int64(last.progression.Zone) <= t.lastOfferZone {
+		return false
+	}
+	t.nextOfferExport = now.Add(5 * time.Minute)
+	p.export = saveExporter{requested: true, offerOnly: true, reason: "live Timelapse offer forecast"}
+	return p.planExport(now)
+}

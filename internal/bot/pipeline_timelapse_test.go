@@ -100,6 +100,7 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	if out.err != nil || out.forecast.Estimate == nil || out.forecast.Estimate.SecondsSaved <= 0 {
 		t.Fatal("expected current offer", out.err)
 	}
+	p.startup = noStartup // The shop visit must wait until ordinary play.
 	p.queue[placeOwnedClicker] = gameAction{kind: placeOwnedClicker}
 	p.queue[collectFish] = gameAction{kind: collectFish}
 	if err := p.accept(ctx, out, now); err != nil {
@@ -122,9 +123,11 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	if err := p.accept(ctx, pool, f.at); err != nil {
 		t.Fatal(err)
 	}
-	if opt.check != nil || p.clickers.reserveIdle || p.export.requested || p.ancient.plan != nil || len(p.queue) != 1 || p.metrics.captures != 0 || len(opt.jobs) != 0 {
-		t.Fatal("preview took over Active play or scheduled more work")
+	if opt.check == nil || opt.check.visit == nil || opt.check.waitingForPool || !p.clickers.reserveIdle ||
+		opt.check.visit.free != 3 || p.export.requested || p.ancient.plan != nil || p.metrics.captures != 0 || len(opt.jobs) != 0 {
+		t.Fatal("fresh pool did not enable the advisory visit")
 	}
+	p.cancelTimelapseCheck()
 	p.planAutoClickers(f.at)
 	if _, ok := p.queue[placeOwnedClicker]; !ok {
 		t.Fatal("normal placement did not resume")
@@ -135,7 +138,7 @@ func TestTimelapseRunReleasesAndRejectsLateResults(t *testing.T) {
 	f := clickerPreparationFrame(t)
 	f.context.window = "game"
 	now := time.Now()
-	for _, tc := range []string{"F8", "new export", "timeout", "window", "old save", "no idle Ancient", "ordinary", "unreadable", "failed forecast", "different wallet", "controlled reset", "insufficient rubies", "cap exceeded", "unresolved debit", "no forecast"} {
+	for _, tc := range []string{"F8", "new export", "timeout", "window", "old save", "ordinary", "failed forecast", "different wallet", "controlled reset", "no forecast"} {
 		t.Run(tc, func(t *testing.T) {
 			wallet := rubyBudgetState("1/4", 40)
 			wallet.AutoClickers = 3
@@ -148,21 +151,12 @@ func TestTimelapseRunReleasesAndRejectsLateResults(t *testing.T) {
 			switch tc {
 			case "old save":
 				preview.Hybrid.SaveHash = "other"
-			case "no idle Ancient":
-				preview.State.Ancients = nil
 			case "ordinary":
 				preview.Forecast.Rows[0].Hours = 0
 			case "failed forecast":
 				out.err = errors.New("bad forecast")
 			case "different wallet":
 				preview.State.Rubies++
-			case "insufficient rubies":
-				opt.check.wallet.Rubies, preview.State.Rubies = 99, 99
-			case "cap exceeded":
-				opt.budget = &rubyBudget{}
-				opt.check.limits = rubybudget.Snapshot{Run: rubybudget.OrdinaryRun{Start: wallet.AscensionID, Current: wallet.AscensionID}, InitialAllowance: 1000, PerAscensionCap: 50}
-			case "unresolved debit":
-				opt.check.budgetErr = rubybudget.ErrPending
 			case "no forecast":
 				out.forecast = nil
 			}
@@ -174,16 +168,12 @@ func TestTimelapseRunReleasesAndRejectsLateResults(t *testing.T) {
 				p.export.requested = true
 				p.expireTimelapseCheck(now)
 			case "timeout":
-				p.expireTimelapseCheck(now.Add(6 * time.Second))
+				p.expireTimelapseCheck(now.Add(31 * time.Second))
 			case "window":
 				p.frame.context.window = "other"
 				p.expireTimelapseCheck(now)
 			case "controlled reset":
 				p.timelapseReset()
-			case "unreadable":
-				fresh := f
-				fresh.id++
-				p.checkTimelapsePool(observation{frame: fresh, err: errors.New("OCR")}, now)
 			}
 			p.acceptTimelapseForecast(out, now)
 			if opt.check != nil || p.clickers.reserveIdle || len(p.queue) > 0 || p.controls.isPaused() {

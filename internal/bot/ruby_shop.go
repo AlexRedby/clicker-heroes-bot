@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,7 +123,11 @@ func readRubyShop(ctx context.Context, screen image.Image) (rubyShopObservation,
 	if err != nil {
 		return rubyShopObservation{}, err
 	}
-	return parseRubyShop(out, strings.Split(strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")), "\n"))
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	// Tesseract inserts blank separators between text blocks at some scales.
+	// Keep the full label/price validation when it drops a nonblank line.
+	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" })
+	return parseRubyShop(out, lines)
 }
 
 func parseRubyShop(out rubyShopObservation, lines []string) (rubyShopObservation, error) {
@@ -153,7 +158,7 @@ func parseRubyShop(out rubyShopObservation, lines []string) (rubyShopObservation
 		out.TimelapsePrices = make(map[int]int)
 		for i, offer := range timelapse.Offers() {
 			price, err := parseOutsiderInteger(lines[2+2*i])
-			if err != nil || price != offer.Rubies || lines[1+2*i] != strconv.Itoa(offer.Hours)+"h" {
+			if err != nil || price <= 0 || lines[1+2*i] != strconv.Itoa(offer.Hours)+"h" {
 				return rubyShopObservation{}, invalid
 			}
 			out.TimelapsePrices[offer.Hours] = price

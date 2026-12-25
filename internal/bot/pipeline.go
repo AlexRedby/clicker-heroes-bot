@@ -42,6 +42,7 @@ const (
 	collectFish actionKind = iota
 	clickTree
 	navigateGame
+	inspectTimelapseOffer
 	collectPresents
 	collectGilds
 	handleGildRedistribution
@@ -83,6 +84,7 @@ type gameFrame struct {
 	context                gameContext
 }
 type analysisJob struct {
+	offer         offerStep
 	forecast      *timelapseJob
 	frame         gameFrame
 	queuedAt      time.Time
@@ -103,6 +105,8 @@ type analysisJob struct {
 	gildTarget    ancientcalc.GildHero
 }
 type observation struct {
+	offerZone     int
+	rubyShop      rubyShopObservation
 	bauble        *image.Point
 	forecast      *timelapsePreview
 	unlock        bool
@@ -131,6 +135,7 @@ type observation struct {
 	err           error
 }
 type gameAction struct {
+	offer         offerStep
 	bauble        bool
 	unlock        bool
 	kind          actionKind
@@ -432,7 +437,11 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 			out.ancient, out.err = p.readers.ancients(ctx, job.frame)
 		}
 	case timelapseAnalysis:
-		out.forecast, out.err = job.forecast.calculate(ctx)
+		if job.forecast != nil {
+			out.forecast, out.err = job.forecast.calculate(ctx)
+		} else {
+			readTimelapseOffer(ctx, job, &out)
+		}
 	case exportAnalysis:
 		out.export, out.err = readExport(*job.export)
 	case transcensionAnalysis:
@@ -628,6 +637,11 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				if done.action.kind == handleTranscension || done.action.kind == handleSummon {
 					p.prestige.interrupt()
 					p.prestige.report("input failed; fresh receipt required: " + done.err.Error())
+					continue
+				}
+				if done.action.kind == inspectTimelapseOffer {
+					p.finishTimelapseOffer(rubyShopObservation{}, done.err.Error())
+					p.nextCapture = time.Time{}
 					continue
 				}
 				if done.action.kind == handleExport {
@@ -837,6 +851,10 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.nextFish = now.Add(p.options.fishInterval)
 		}
 		p.observeTree(now)
+		if t := p.options.timelapse; t != nil && t.check != nil && t.check.visit != nil && !t.check.waitingForPool {
+			p.scheduleTimelapseOfferRead()
+			return nil
+		}
 		if c.overlayOpen() || p.treeActive || c.modal == clickmasPresentModal {
 			return nil
 		}
@@ -904,7 +922,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			if p.export.active && p.export.step == exportReadFile && p.export.jobFrame == 0 && c.window == p.export.window && c.known && !c.saveMenu {
 				jobCtx, cancel := context.WithDeadline(ctx, p.export.deadline)
 				p.export.cancel, p.export.jobFrame = cancel, p.frame.id
-				replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: &exportJob{ctx: jobCtx, timelapse: p.options.timelapse != nil, options: *p.options.export, before: p.export.before, relicsOnly: p.export.relicsOnly, goalsOnly: p.export.goalsOnly, progression: p.options.progression, gildsOnly: p.export.gildsOnly, achievements: p.options.achievements != nil, initialSetup: p.export.initialSetup, prestige: p.options.transcension, prestigeOnly: p.export.prestigeOnly || p.prestige.holdAncients(), restoreAllocation: p.prestige.stage() != transcension.Ordinary, generation: p.generation}})
+				replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: &exportJob{ctx: jobCtx, timelapse: p.options.timelapse != nil, offerOnly: p.export.offerOnly, options: *p.options.export, before: p.export.before, relicsOnly: p.export.relicsOnly, goalsOnly: p.export.goalsOnly, progression: p.options.progression, gildsOnly: p.export.gildsOnly, achievements: p.options.achievements != nil, initialSetup: p.export.initialSetup, prestige: p.options.transcension, prestigeOnly: p.export.prestigeOnly || p.prestige.holdAncients(), restoreAllocation: p.prestige.stage() != transcension.Ordinary, generation: p.generation}})
 			}
 			return nil
 		}
@@ -1041,7 +1059,11 @@ func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Tim
 
 func (p *gamePipeline) applyObservation(ctx context.Context, out observation, now time.Time) error {
 	if out.kind == timelapseAnalysis {
-		p.acceptTimelapseForecast(out, now)
+		if out.forecast == nil && p.options.timelapse != nil && p.options.timelapse.check != nil && p.options.timelapse.check.visit != nil && !p.options.timelapse.check.waitingForPool {
+			p.acceptTimelapseOffer(out, now)
+		} else {
+			p.acceptTimelapseForecast(out, now)
+		}
 		return nil
 	}
 	if out.kind == exportAnalysis {
@@ -1071,6 +1093,13 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 				return nil
 			}
 			p.exportFailed(reason)
+			return nil
+		}
+		if p.export.offerOnly {
+			p.export.interrupt()
+			p.export = saveExporter{}
+			clear(p.queue)
+			p.acceptTimelapseSave(out.export, out.frame, now)
 			return nil
 		}
 		if err := p.acceptPrestigeSave(ctx, out.export, now); err != nil {
@@ -1564,6 +1593,9 @@ func (p *gamePipeline) plan(now time.Time) {
 	if p.treeActive || now.Before(p.settleUntil) {
 		return
 	}
+	if p.planTimelapseOffer(now) {
+		return
+	}
 	delete(p.queue, collectPresents)
 	if p.frame.context.modal == clickmasPresentModal {
 		p.planPresents(now)
@@ -1621,7 +1653,7 @@ func (p *gamePipeline) plan(now time.Time) {
 	if p.planTranscension(now) || p.planStartup(now) || p.planExport(now) || p.planAncients(now) || p.planRelics(now) || p.planAscension(now) || p.planGilds(now) || p.planGildRedistribution(now) || !p.frame.context.known {
 		return
 	}
-	if p.planPresents(now) || p.retrySkillSetup(now) {
+	if p.planPresents(now) || p.retrySkillSetup(now) || p.planTimelapseOfferExport(now) {
 		return
 	}
 	if p.options.mercenaries {
@@ -1673,6 +1705,13 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 	for kind := collectFish; kind <= clickMonster; kind++ {
 		action, ok := p.queue[kind]
 		if !ok {
+			continue
+		}
+		if kind == inspectTimelapseOffer {
+			delete(p.queue, kind)
+			if p.timelapseOfferActionCurrent(action, now) {
+				return action, true
+			}
 			continue
 		}
 		if kind == collectPresents {
@@ -1904,6 +1943,12 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 	acted, err := p.controls.runClick(ctx, a.frame.generation, func() error {
 		if !a.restoresFocus() && p.readers.window != nil && p.readers.window() != a.frame.context.window {
 			return errInputContext
+		}
+		if a.kind == inspectTimelapseOffer {
+			if !p.timelapseOfferActionCurrent(a, time.Now()) {
+				return errInputContext
+			}
+			return input.click(a.point)
 		}
 		if a.kind == collectPresents {
 			if !p.presentActionCurrent(a) {
@@ -2173,6 +2218,8 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		p.ascension = ascension
 		p.frame.context = gameContext{bounds: a.frame.context.bounds, window: a.frame.context.window, geometry: a.frame.context.geometry}
 		fmt.Printf("Ascension %s at (%d, %d)\n", [...]string{"dialog opened", "confirmed", "cancelled", "waiting for reset", "junk salvaged", "waiting for junk"}[a.ascension], a.point.X, a.point.Y)
+	case inspectTimelapseOffer:
+		p.timelapseOfferSent(a)
 	case collectPresents:
 		p.presentSubmitted(a, now)
 	case collectGilds:
@@ -2320,7 +2367,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 		}
 	}
 	p.settleUntil = now.Add(150 * time.Millisecond)
-	if a.kind == handleExport || a.kind == navigateGame || a.kind == collectPresents {
+	if a.kind == handleExport || a.kind == navigateGame || a.kind == collectPresents || a.kind == inspectTimelapseOffer {
 		p.settleUntil = now.Add(500 * time.Millisecond)
 	}
 	if a.kind == buyHero || a.kind == buyHeroUpgrades || a.kind == scrollHeroes || a.kind == parkPointer || a.kind == handleMercenary {

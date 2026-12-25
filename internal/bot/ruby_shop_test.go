@@ -73,6 +73,13 @@ func TestRubyShopLabels(t *testing.T) {
 		}
 		changed := append([]string{}, lines...)
 		changed[2] = "400"
+		if dialog == "timelapse" {
+			actual, err := parseRubyShop(ui, changed)
+			if err != nil || actual.TimelapsePrices[8] != 400 {
+				t.Fatal("observed Timelapse price lost", actual, err)
+			}
+			changed[2] = "0"
+		}
 		if _, err := parseRubyShop(ui, changed); err == nil {
 			t.Fatal("unexpected offer price accepted")
 		}

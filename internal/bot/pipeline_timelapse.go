@@ -17,16 +17,19 @@ import (
 // The queue owner reconciles accepted receipts and holds at most one temporary
 // clicker reservation. Forecast workers never own input or ledger access.
 type timelapseRun struct {
-	budget    *rubyBudget
-	jobs      chan analysisJob
-	resetZone int
-	check     *timelapseCheck
+	budget          *rubyBudget
+	jobs            chan analysisJob
+	resetZone       int
+	check           *timelapseCheck
+	nextOfferExport time.Time
+	lastOfferZone   int64
 }
 
 type timelapseSource struct {
-	wallet ancientcalc.TimelapseState
-	err    error
-	data   []byte
+	saveHash string
+	wallet   ancientcalc.TimelapseState
+	err      error
+	data     []byte
 }
 
 type timelapseJob struct {
@@ -50,6 +53,7 @@ type timelapseCheck struct {
 	limits               rubybudget.Snapshot
 	budgetErr            error
 	waitingForPool       bool
+	visit                *timelapseOfferVisit
 }
 
 func configureTimelapse(mode string, enabled bool, allowance, reserve, capPerRun uint64, outputs ...string) (*timelapseRun, error) {
@@ -103,7 +107,7 @@ func configureTimelapse(mode string, enabled bool, allowance, reserve, capPerRun
 
 func (p *gamePipeline) cancelTimelapseCheck() {
 	if t := p.options.timelapse; t != nil && t.check != nil {
-		if t.check.waitingForPool {
+		if t.check.waitingForPool || t.check.visit != nil {
 			p.clickers.endIdlePreparation()
 		}
 		t.check = nil
@@ -123,6 +127,8 @@ func (p *gamePipeline) timelapseReset() {
 	if t := p.options.timelapse; t != nil {
 		p.cancelTimelapseCheck()
 		t.resetZone = 1
+		t.lastOfferZone = 0
+		t.nextOfferExport = time.Time{}
 	}
 }
 
@@ -136,7 +142,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	t.resetZone = 0
 	if s == nil || result.at.IsZero() || result.at.After(now) || now.Sub(result.at) > 30*time.Second ||
 		source.id == 0 || source.generation != p.generation || source.layout != p.layout ||
-		source.context != p.frame.context || source.context.window == "" || source.context.window == "!outside-game" {
+		source.context != p.frame.context || p.options.export == nil || source.context.window == "" || source.context.window == "!outside-game" {
 		return
 	}
 	if s.err != nil {
@@ -154,6 +160,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	if len(s.data) == 0 || t.jobs == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
 		return
 	}
+	c.saveHash = s.saveHash
 	if result.ascension != nil {
 		c.saveHash = result.ascension.SaveHash
 	} else if result.plan != nil {
@@ -164,6 +171,10 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	if c.saveHash == "" {
 		fmt.Println("Timelapse: no verified source for this export")
 		return
+	}
+	t.lastOfferZone = s.wallet.Zone
+	if t.nextOfferExport.IsZero() {
+		t.nextOfferExport = now.Add(time.Minute)
 	}
 	o := p.options.export
 	t.check = c
@@ -179,8 +190,22 @@ func (p *gamePipeline) expireTimelapseCheck(now time.Time) {
 		return
 	}
 	c := t.check
+	if c.visit != nil && !c.waitingForPool {
+		f := p.frame
+		if !now.Before(c.deadline) || c.source.generation != p.generation || c.source.context.window != f.context.window ||
+			c.source.context.geometry != f.context.geometry || c.source.context.bounds != f.context.bounds || !p.offerLaneFree() {
+			p.finishTimelapseOffer(rubyShopObservation{}, "UI changed or live observation timed out")
+		}
+		return
+	}
 	if !now.Before(c.deadline) || c.source.generation != p.generation || c.source.layout != p.layout ||
 		c.source.context != p.frame.context || p.export.requested || p.ascension.active || p.prestige.exclusive() {
+		if c.waitingForPool && c.visit != nil && !now.Before(c.deadline) &&
+			now.Before(c.exportedAt.Add(30*time.Second)) && c.source.generation == p.generation &&
+			c.source.layout == p.layout && c.source.context == p.frame.context && p.offerLaneFree() {
+			p.beginTimelapseOffer(c.visit.preview, -1, now)
+			return
+		}
 		if c.waitingForPool {
 			fmt.Println("Timelapse: free clicker unverified, releasing temporary hold")
 		}
@@ -204,7 +229,7 @@ func (c *timelapseCheck) budgetStatus(cost uint64) string {
 func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 	p.expireTimelapseCheck(now)
 	t := p.options.timelapse
-	if t == nil || t.check == nil || t.check.waitingForPool || t.check.source.id != out.frame.id || out.frame.generation != p.generation {
+	if t == nil || t.check == nil || t.check.waitingForPool || t.check.visit != nil || t.check.source.id != out.frame.id || out.frame.generation != p.generation {
 		return
 	}
 	c := t.check
@@ -230,21 +255,19 @@ func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 	}
 	row := v.Forecast.Rows[0]
 	fmt.Println(c.summary(v, row))
-	level, err := ancientcalc.Value(v.State.Ancients["32"])
-	if row.Rubies <= 0 || v.State.Rubies < uint64(row.Rubies) || c.budgetErr != nil || t.budget != nil && c.limits.Check(uint64(row.Rubies), v.State.AscensionID, v.State.Rubies) != nil {
+	if row.Rubies <= 0 || !bootstrapHeroes(p.frame.context) || !p.offerLaneFree() {
 		p.cancelTimelapseCheck()
 		return
 	}
-	if err != nil || level.Sign() <= 0 || v.State.AutoClickers < 1 || !p.options.autoClickers || !bootstrapHeroes(p.frame.context) ||
-		p.frame.context.overlayOpen() || p.clickers.pending != nil || p.relic.active || p.ancient.active {
-		fmt.Println("Timelapse: Nogardnit or a free clicker could not be verified")
-		p.cancelTimelapseCheck()
+	if v.State.AutoClickers == 0 || !p.options.autoClickers || p.readers.autoClickers == nil {
+		p.beginTimelapseOffer(v, -1, now)
 		return
 	}
 	p.clickers.beginIdlePreparation(p.frame)
 	delete(p.queue, placeOwnedClicker)
 	p.state[autoClickerAnalysis] = observation{}
 	p.nextClickerRead = time.Time{}
+	c.visit = &timelapseOfferVisit{preview: v, row: row, free: -1}
 	c.waitingForPool = true
 	if limit := now.Add(5 * time.Second); limit.Before(c.deadline) {
 		c.deadline = limit
@@ -289,7 +312,7 @@ func (c *timelapseCheck) summary(v *timelapsePreview, row timelapse.Row) string 
 	for _, a := range v.Hybrid.SummoningRequired {
 		fmt.Fprintf(&b, ", summon %s", a.Name)
 	}
-	b.WriteString(". Shop input disabled.")
+	b.WriteString(".")
 	return b.String()
 }
 
@@ -299,12 +322,28 @@ func (p *gamePipeline) checkTimelapsePool(out observation, now time.Time) {
 	if t == nil || t.check == nil || !t.check.waitingForPool || out.frame.id <= p.clickers.reserveAfter {
 		return
 	}
-	defer p.cancelTimelapseCheck()
+	c := t.check
 	pool := out.clickerPool
-	if out.err != nil || out.frame.at.Before(t.check.exportedAt) || out.frame.at.After(now) || now.Sub(out.frame.at) > 5*time.Second ||
-		int64(pool.total) != t.check.wallet.AutoClickers || !p.clickers.idlePreparationReady(p.frame, pool) {
-		fmt.Println("Timelapse: no verified free Auto Clicker, continuing Active play")
+	free := -1
+	if out.err == nil && pool.known && !out.frame.at.Before(c.exportedAt) && !out.frame.at.After(now) &&
+		now.Sub(out.frame.at) <= 5*time.Second && int64(pool.total) == c.wallet.AutoClickers &&
+		(p.clickers.idlePreparationReady(p.frame, pool) || pool.available == 0 &&
+			p.clickers.pending == nil && autoClickerPoolFrameStable(out.frame, p.frame)) {
+		free = pool.available
+	}
+	if !p.offerLaneFree() {
+		p.cancelTimelapseCheck()
 		return
 	}
-	fmt.Printf("Timelapse: Nogardnit owned, %d/%d Auto Clickers free. Idle effect unverified, releasing temporary hold.\n", pool.available, pool.total)
+	p.beginTimelapseOffer(c.visit.preview, free, now)
+}
+
+func (p *gamePipeline) beginTimelapseOffer(preview *timelapsePreview, free int, now time.Time) {
+	c := p.options.timelapse.check
+	c.waitingForPool = false
+	c.visit = &timelapseOfferVisit{preview: preview, row: preview.Forecast.Rows[0], free: free, after: p.frame.id}
+	c.deadline = c.exportedAt.Add(30 * time.Second)
+	if limit := now.Add(12 * time.Second); limit.Before(c.deadline) {
+		c.deadline = limit
+	}
 }

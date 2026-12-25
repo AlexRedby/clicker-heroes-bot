@@ -1,0 +1,114 @@
+package bot
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"clicker-heroes-bot/internal/timelapse"
+)
+
+func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObservation, free int, budgetStatus string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Timelapse %dh offer preview", row.Hours)
+	price := ui.TimelapsePrices[row.Hours]
+	shopWalletKnown := ui.Dialog != "" && ui.Rubies >= 0
+	if price > 0 {
+		fmt.Fprintf(&b, ", displayed price %d rubies", price)
+		if budgetStatus != "" {
+			fmt.Fprintf(&b, " (%s)", budgetStatus)
+		}
+		if price != row.Rubies {
+			fmt.Fprintf(&b, ", forecast used %d rubies", row.Rubies)
+		}
+	} else {
+		b.WriteString(", displayed price unavailable")
+	}
+	if shopWalletKnown && uint64(ui.Rubies) != v.State.Rubies {
+		fmt.Fprintf(&b, ", ruby balance mismatch (shop %d, save %d)", ui.Rubies, v.State.Rubies)
+	}
+	if price > 0 {
+		saveShort := v.State.Rubies < uint64(price)
+		shopShort := shopWalletKnown && ui.Rubies < price
+		switch {
+		case saveShort && shopShort:
+			b.WriteString(", insufficient rubies in save and shop")
+		case saveShort:
+			b.WriteString(", insufficient saved rubies")
+		case shopShort:
+			b.WriteString(", insufficient shop rubies")
+		case shopWalletKnown:
+			b.WriteString(", both balances cover the displayed price")
+		}
+	}
+
+	fmt.Fprintf(&b, ". Forecast up to %d zones", row.Zone-row.StartZone)
+	if e := v.Estimate; e != nil && e.SecondsSaved > 0 {
+		activeTime := time.Duration(e.SecondsSaved * float64(time.Second)).Round(time.Second)
+		fmt.Fprintf(&b, ", equivalent to about %s at the measured Active speed", activeTime)
+	}
+	if free >= 0 {
+		fmt.Fprintf(&b, ". Auto Clickers %d free / %d owned", free, v.State.AutoClickers)
+		if int64(free) < v.State.AutoClickers {
+			b.WriteString(", forecast assumes the entire pool is free")
+		}
+	} else {
+		fmt.Fprintf(&b, ". Auto Clickers %d owned, free count unavailable", v.State.AutoClickers)
+	}
+
+	const nativeNogardnit = "native Nogardnit behavior unverified"
+	var reasons []string
+	for _, reason := range v.Blocked {
+		switch reason {
+		case "paid confirmation, cancellation and outcome are not verified",
+			"paid automation requires an explicit finite persisted ruby allowance":
+			continue
+		case "fresh same-export shared-frame Auto Clicker evidence required":
+			if free >= 0 {
+				continue
+			}
+		case "insufficient saved rubies for the first offer":
+			if price > 0 {
+				continue
+			}
+		}
+		reasons = append(reasons, reason)
+	}
+	if free == 0 && v.State.AutoClickers > 0 {
+		reasons = append(reasons, "no free Auto Clicker for Nogardnit")
+	}
+	if free > 0 && v.State.Ancients["32"] == "" && len(v.Hybrid.SummoningRequired) == 0 {
+		reasons = append(reasons, "Nogardnit level unavailable")
+	}
+	if free > 0 && !slices.Contains(reasons, nativeNogardnit) {
+		reasons = append(reasons, nativeNogardnit)
+	}
+	if len(reasons) > 0 {
+		fmt.Fprintf(&b, ". Preparation and forecast gaps include %s", strings.Join(reasons, ", "))
+	}
+	if e := v.GildEconomics; e != nil && v.Gilds != nil && v.Gilds.MoveGilds > 0 {
+		if e.BenefitKnown {
+			fmt.Fprintf(&b, ". Gild transfer comparison estimates %+d zones for %s Hero Souls", e.AdditionalZones, v.Gilds.Cost)
+		} else {
+			b.WriteString(". Gild transfer benefit unknown")
+			var limitations []string
+			for _, reason := range e.Reasons {
+				if !slices.Contains(reasons, reason) {
+					limitations = append(limitations, reason)
+				}
+			}
+			if len(limitations) > 0 {
+				fmt.Fprintf(&b, " (%s)", strings.Join(limitations, ", "))
+			}
+			if partial := e.ConditionalEstimate; partial != nil {
+				fmt.Fprintf(&b, ", conditional comparison %+d zones (%s)", partial.AdditionalZones, partial.Scope)
+			}
+		}
+	}
+	if price <= 0 || !shopWalletKnown || uint64(ui.Rubies) != v.State.Rubies || ui.Rubies < price || len(reasons) > 0 {
+		b.WriteString(". Continuing ordinary play")
+	}
+	b.WriteByte('.')
+	return b.String()
+}

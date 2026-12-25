@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
@@ -93,7 +94,7 @@ type exportCommand struct {
 	before exportSnapshot
 }
 type exportJob struct {
-	timelapse                            bool
+	timelapse, offerOnly                 bool
 	ctx                                  context.Context
 	options                              saveExportOptions
 	before                               exportSnapshot
@@ -133,6 +134,7 @@ func (p *gamePipeline) reportRelics(preview *ancientcalc.RelicPreview, err error
 }
 
 type saveExporter struct {
+	offerOnly                  bool
 	reason                     string
 	requested, active, waiting bool
 	relicsOnly                 bool
@@ -185,6 +187,12 @@ func (p *gamePipeline) exportFailed(err error) {
 	reason := fmt.Sprintf("save export failed at %s: %v", p.export.step, err)
 	if p.export.status != "" {
 		reason += " (" + p.export.status + ")"
+	}
+	if p.export.offerOnly {
+		p.export.interrupt()
+		p.export = saveExporter{}
+		fmt.Println(reason + "; continuing without a live Timelapse offer")
+		return
 	}
 	// A failed optional receipt must not make play depend on exporting
 	// the same unreadable save in a loop. A later shared save or F8 retries.
@@ -339,6 +347,9 @@ func readExport(job exportJob) (exportResult, error) {
 		if job.goalsOnly && !job.progression {
 			return finishExport(job, path, data, result)
 		}
+		if job.offerOnly {
+			return finishExport(job, path, data, result)
+		}
 		facts, err := ancientcalc.ReadAscensionState(job.ctx, data)
 		result.ascensionErr = err
 		if err == nil {
@@ -431,6 +442,9 @@ func finishExport(job exportJob, path string, data []byte, result exportResult) 
 	if job.timelapse {
 		wallet, err := ancientcalc.ReadRubyState(job.ctx, data)
 		src := &timelapseSource{wallet: wallet, err: err}
+		if job.offerOnly && err == nil {
+			src.saveHash = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
 		// Transfer the existing bytes to the forecast worker only on gameplay
 		// exports. Transaction receipts still reconcile the ruby wallet.
 		if err == nil && !job.goalsOnly && !job.relicsOnly && !job.prestigeOnly && !job.restoreAllocation {

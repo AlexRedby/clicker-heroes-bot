@@ -122,11 +122,15 @@ func readProgressionState(ctx context.Context, screen image.Image, states [9]ski
 	return s, nil
 }
 
-func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
+func progressionZoneRegion(screen image.Image) image.Rectangle {
 	b := screen.Bounds()
 	w, h := b.Dx(), b.Dy()
-	scale := max(3, 8192/w)
-	raw, err := readGameText(ctx, screen, image.Rect(b.Min.X+w*62/100, b.Min.Y+h*118/1000, b.Min.X+w*89/100, b.Min.Y+h*154/1000), scale, 7, -150, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+	return image.Rect(b.Min.X+w*62/100, b.Min.Y+h*118/1000, b.Min.X+w*89/100, b.Min.Y+h*154/1000)
+}
+
+func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
+	scale := max(3, 8192/screen.Bounds().Dx())
+	raw, err := readGameText(ctx, screen, progressionZoneRegion(screen), scale, 7, -150, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
 	if err != nil {
 		return 0, err
 	}

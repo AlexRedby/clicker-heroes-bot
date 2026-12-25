@@ -157,11 +157,11 @@ Combat goals shorten the requested interval between ordinary monster clicks from
 go run . -mode run -progression -export-dir "path/to/export" -timelapse -stats
 ```
 
-`-timelapse` evaluates the first forecast step in the background using existing gameplay exports. It reports the target hero, missing upgrades, Hybrid purchases and the estimated Active time when enough progression data is available. The bot keeps playing Active. It does not open the shop, spend rubies, switch builds or move gilds for this estimate. A temporary hold protects the last free Auto Clicker for one new shared Heroes observation, for at most five seconds. The check never detaches a clicker and never requests an extra save. F8 or a changed screen cancels the check.
+`-timelapse` evaluates the next step from fresh gameplay exports. It can request a forecast-only export during ordinary play after the zone advances, with a five-minute cooldown between those exports. When the forecast identifies a Timelapse, it checks the free Auto Clicker count and the current zone, opens the Ruby Shop and the duration chooser, reads the displayed price and balance, then closes both screens. The report shows the estimated zones, measured Active time when available, and missing preparation. Offer checks never spend rubies, detach clickers, switch builds or move gilds. F8 or a changed window cancels the visit.
 
 By default no spending allowance is created. To test affordability on a supported platform, add `-ruby-budget 300 -ruby-reserve 500 -ruby-per-ascension 100`. This example limits the total to 300 rubies, protects a balance of 500 and caps each ordinary Ascension at 100. Omitting the last option sets the cap to the total. These checks cover Timelapse and Quick Ascension offers only. `-mercenaries` can spend rubies independently on revivals.
 
-A positive budget uses `artifacts/ruby-budget.json` and its lock file. Keep the same working directory, profile and limits across restarts. A counter increment alone never renews the cap. A new cap requires an observed reset and a matching fresh export. A pending debit or invalid ledger blocks the offer check. Windows supports the default preview only until durable budget storage has been verified there.
+A positive budget uses `artifacts/ruby-budget.json` and its lock file. Keep the same working directory, profile and limits across restarts. A counter increment alone never renews the cap. A new cap requires an observed reset and a matching fresh export. A pending debit or invalid ledger blocks spending and is reported alongside the displayed offer. Windows supports the default preview only until durable budget storage has been verified there.
 
 ### Timelapse preparation preview
 
