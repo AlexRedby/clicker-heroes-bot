@@ -1,5 +1,10 @@
 # TODO
 
+## Progression and Outsiders
+
+- Skip damage OCR when the current tab hides DPS. With progression off, switching from Heroes to Outsiders reads the Transcension header as `eeeee` and delays the next progression check by 30 seconds. Keep zone and mode detection available and resume damage reads on Heroes.
+- Retry the Ancient Souls wallet crop at 2x when the native label is ambiguous. On a 3408x1917 viewport, `0 Ancient Souls` reads as `O Ancient Souls`, blocking the Outsiders report. Cover `outsiders-top.png` and `outsiders-bottom.png` at that width. Keep ambiguous values ineligible for FEED.
+
 ## Performance
 
 - Use the Windows `-stats` summary from a slow run to separate real capture, OCR execution and wait, fish and purchase response, and queue latency. Include resolution and any non-default fish interval or OCR timeout. Address the dominant measured delay.
@@ -14,6 +19,7 @@
 
 ## Mercenaries
 
+- Retry an unrecognized roster button on its own row before rejecting the panel. At 3408x1917, batch OCR reads the last Collect button in `mercenary-dead.png` as `Coliect`. The isolated crop reads correctly. Preserve both Collect targets, the dead row and the running timer.
 - Resolve ambiguous rank and bonus recognition on a native 640x360 dead card when a legible original is available. Keep unknown traits ineligible for revival or burial.
 - Implement the extra-life chooser after obtaining the actual controls.
 - Calibrate the recruitment icon on real running and completed rows. Check the vacancy footer at the top of the list and the new roster after Collect, including any intervening dialog. Current tests use the offer icon on modeled rows.
@@ -28,4 +34,5 @@
 
 ## Windowed platform support
 
+- Bound macOS capture waits in `shot`, `click` and `run`. A `click -windowed` process waited over 40 seconds in RobotGo's `copyMMBitmapFromDisplayInRect` during a focus change. Verify a stalled capture times out without dispatching a late click and that cancellation still stops the run.
 - Check HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI. Verify secondary displays with native window and capture dimensions plus cursor readback.
