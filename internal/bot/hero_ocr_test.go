@@ -301,31 +301,20 @@ func TestOCRProcessBudget(t *testing.T) {
 }
 
 func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture is Unix only")
-	}
 	screen := loadTestImage(t, "../../testdata/hero-tsuchi-x1.png")
 	original, originalTimeout := tesseractExecutable, ocrTimeout
 	t.Cleanup(func() { tesseractExecutable, ocrTimeout = original, originalTimeout })
-	calls := filepath.Join(t.TempDir(), "calls")
-	t.Setenv("CH_OCR_TEST_CALLS", calls)
-	tesseractExecutable = filepath.Join(t.TempDir(), "tesseract")
-	if err := os.WriteFile(tesseractExecutable, []byte("#!/bin/sh\necho call >> \"$CH_OCR_TEST_CALLS\"\nexec sleep 10\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	// Allow the shell to start on macOS before testing execution timeout, not startup.
-	ocrTimeout = 500 * time.Millisecond
+	// Expire the execution budget after acquiring the slot. Count attempts
+	// at the caller, even if the child never gets scheduled.
+	tesseractExecutable = filepath.Join(t.TempDir(), "unused-tesseract")
+	ocrTimeout = 0
 	var wait, execution timingSamples
-	_, err := readHeroGold(withTimingCollector(context.Background(), &wait, &execution), screen)
-	if got := execution.timeoutRate(); got != "ocr-timeouts=1/1 (100.00%)" {
-		t.Fatal(got)
-	}
+	_, err := readHeroGold(withTimingCollector(t.Context(), &wait, &execution), screen)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(calls)
-	if err != nil || string(data) != "call\n" {
-		t.Fatalf("timeout retried another mask: %q %v", data, err)
+	if attempts, rate := wait.Snapshot().Count, execution.timeoutRate(); attempts != 1 || rate != "ocr-timeouts=1/1 (100.00%)" {
+		t.Fatalf("expected one timed-out mask, got %d attempts, %s", attempts, rate)
 	}
 }
 
