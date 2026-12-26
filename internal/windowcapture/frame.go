@@ -11,7 +11,12 @@ import (
 // ErrNoFreshFrame leaves the stream usable while waiting for new pixels.
 var ErrNoFreshFrame = errors.New("waiting for fresh game pixels")
 
-const maxFrameAge = 250 * time.Millisecond
+const (
+	maxFrameAge       = 250 * time.Millisecond
+	firstFrameTimeout = 3 * time.Second
+	idleRefreshDelay  = 150 * time.Millisecond
+	maxFrameBytes     = 128 << 20
+)
 
 // Frame owns its packed, zero-origin pixels. Taken is the source timestamp.
 type Frame struct {
@@ -20,7 +25,8 @@ type Frame struct {
 }
 
 // Stream produces owned frames. After input, Capture requires a frame newer
-// than the start of the call. The caller serializes Capture and Close.
+// than the start of the call. Open, Capture and Close belong to one goroutine.
+// On Windows that goroutine owns a WinRT apartment until it calls Close.
 type Stream interface {
 	Capture(ctx context.Context, afterInput bool) (Frame, error)
 	Close()

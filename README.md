@@ -5,7 +5,7 @@ Go bot for a running Clicker Heroes game. A single `run` handles fish and Clickm
 ## Requirements
 
 - **macOS 14+:** Install Go (`brew install go`), Xcode Command Line Tools (`xcode-select --install`), and OpenCV 4.13 using the [GoCV macOS instructions](https://gocv.io/getting-started/macos/). Grant the app that runs the bot (for example, Terminal) **Accessibility** and **Screen & System Audio Recording** permissions in System Settings > Privacy & Security.
-- **Windows:** Install Go (`winget install Golang.Go`) and GCC to build RobotGo (`winget install BrechtSanders.WinLibs.POSIX.UCRT`). Make sure the directory containing `gcc.exe` is in `PATH`.
+- **64-bit Windows 10 version 2004 or later:** Install Go (`winget install Golang.Go`) and GCC to build RobotGo (`winget install BrechtSanders.WinLibs.POSIX.UCRT`). Make sure the directory containing `gcc.exe` is in `PATH`. Use a desktop session that supports Windows Graphics Capture.
 
 Fish detection uses GoCV 0.43.0 with native OpenCV 4.13. Install OpenCV before building on every platform; see the [GoCV installation guides](https://gocv.io/getting-started/). On macOS or Linux, verify it with `pkg-config --modversion opencv4` (expect 4.13.x). Also check `go version` and `gcc --version`. If screen capture permission is missing on macOS, enable Screen & System Audio Recording for Terminal (or the built app) and restart it. The `click` and `run` modes also require Accessibility permission.
 
@@ -85,13 +85,15 @@ The example coordinates are placeholders. Use pixel coordinates from the saved s
 
 Use `-windowed` for a visible game window on one display on Windows or macOS. Start with `go run . -mode shot -windowed`, then use `go run . -mode run -windowed -progression -export-dir "C:\path\to\save-folder"`. The screenshot contains only the verified viewport; `-x/-y` in windowed mode use pixels from that crop. After a resize, restart with coordinates from a new viewport screenshot if monster clicks are enabled. Without `-windowed`, coordinates and capture keep their primary-display behavior.
 
-On macOS the bot uses ScreenCaptureKit directly. It streams the primary display or, with `-windowed`, only the selected game window. The bot takes pixels from the latest native surface when needed. After an action changes the interface, it waits for pixels produced after the settling period. If the screen stops changing, the bot requests a fresh sample of the same target. On Windows the bot uses GDI through RobotGo. In windowed mode it reads only the visible client rectangle. Keep the game unobstructed.
+The bot streams the primary display or, with `-windowed`, the selected game window. It uses Windows Graphics Capture with Direct3D 11 on Windows and ScreenCaptureKit on macOS, both inside the bot process. Windows may show its system capture border. Window capture excludes the title bar on Windows. The bot still requires the game in the foreground and checks that the game owns each windowed click target.
+
+The bot reads pixels on demand. After an action changes the interface, it waits for pixels produced after the settling period. If the screen stops changing, the bot requests a fresh sample of the same target. A failed window capture never switches to a desktop screenshot.
 
 Capture requests time out after 3 seconds. F8 and Ctrl+C interrupt a pending wait. `run` discards pending coordinates after an error and waits for a new frame before acting. A late reply cannot reach a new request. If an OS call stays blocked, the bot can open one replacement session. If both calls stall, it waits for either to return before retrying. Capture failure stops `shot` and `click -windowed` without writing a screenshot or clicking.
 
 Windowed detection verifies the HUD inside the client area or a centered/bottom-aligned 16:9 game area. Specific recognized game dialogs can also establish the viewport at startup. Unknown/ambiguous geometry and windows clipped or spanning displays suppress input while observation retries; lost focus can return to the previously recognized game window. Window movement or DPI changes discard queued decisions. macOS requires Screen Recording and Accessibility, plus Input Monitoring for the global F8 hook; Windows requires 64-bit Windows with per-monitor DPI awareness support. Cursor readback is checked before mouse-down. Native click/drag, permissions and mixed-display behavior still require validation in the installed game; fixture tests only establish recognition and coordinate math.
 
-During `run -stats`, `context` includes viewport discovery and HUD or dialog recognition. The bot uses that result only for the same frame and checks focus again before acting. On macOS, `source-age` measures pixel age after those checks. Polls without fresh pixels appear under `stream-idle` and do not count as captures.
+During `run -stats`, `context` includes viewport discovery and HUD or dialog recognition. The bot uses that result only for the same frame and checks focus again before acting. On Windows and macOS, `source-age` measures pixel age after those checks. Polls without fresh pixels appear under `stream-idle` and do not count as captures.
 
 `run` starts paused: press **F8** to start, and press F8 again to pause or resume from any window. On some Mac keyboards, press Fn+F8. Pausing blocks new input and invalidates decisions from earlier screenshots. An OCR or detection call already in progress can finish, but its result cannot trigger input after pause/resume. Without `-duration`, it runs until Ctrl+C; a positive `-duration` sets a wall-time limit that also counts while paused. If F8 does not resume the bot, check Accessibility permission for the app running it. Pause before switching away from the game. When native foreground identity is available, input requires the same foreground game process/title observed in the screenshot; if unavailable, the bot reports its visual-context/F8 fallback. This guard does not distinguish windows with identical process/title.
 
@@ -254,6 +256,14 @@ go build .
 
 On headless Linux, run tests with `xvfb-run -a go test ./...` because the keyboard hook needs an X display. `Dockerfile.gocv` includes OpenCV and Tesseract with English data and sets `REQUIRE_OCR_TESTS=1`, so missing OCR dependencies fail the test suite. For a native test environment, use `REQUIRE_OCR_TESTS=1 go test ./...` to require OCR checks too. When running `xvfb-run` as a Docker command, use `docker run --init` so its X server startup signal is handled correctly.
 
+On an interactive Windows desktop, run the following PowerShell commands to exercise native capture without the game. The test creates its own window, checks the colors and crop before and after a resize, and closes it. It sends no input and saves no images. The separate monitor test only runs on GitHub Actions.
+
+```powershell
+$env:CH_WGC_TEST = '1'
+go test -count=1 -v ./internal/windowcapture
+Remove-Item Env:CH_WGC_TEST
+```
+
 To replay the private macOS window captures, extract the original PNGs with their filenames intact and set `CH_SCREEN_DIR` to that folder. These optional tests use simulated input and never open the game.
 
 ```sh
@@ -274,6 +284,7 @@ The project uses one Go module and keeps `go run .` and `go build .` as its entr
 main.go                     Command launcher
 internal/bot/               CLI, shared pipeline, navigation, input and game controllers
 internal/vision/            OpenCV templates, alpha masks, SIFT fish detection and embedded assets
+internal/windowcapture/     In-process Windows Graphics Capture and ScreenCaptureKit streams
 internal/ancientcalc/       Save decoding, Ancient allocation and prestige/build calculations
 internal/achievementgoal/   Achievement goal rules
 internal/rubybudget/        Persisted ruby allowance and purchase ledger

@@ -19,12 +19,7 @@ import (
 	"unsafe"
 )
 
-const (
-	firstFrameTimeout = 3 * time.Second
-	idleRefreshDelay  = 150 * time.Millisecond
-	maxDisplayLead    = 50 * time.Millisecond
-	maxFrameBytes     = 128 << 20
-)
+const maxDisplayLead = 50 * time.Millisecond
 
 func NativeAvailable() error {
 	if !C.ch_supported() {

@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package bot
 
@@ -21,14 +21,10 @@ func primaryDisplayScene() (nativeScene, error) {
 	return nativeScene{Desktop: bounds, Bounds: bounds, Pixels: bounds.Size()}, nil
 }
 
-func (*displayCapture) read(ctx context.Context, scene nativeScene, _ bool) (image.Image, time.Time, error) {
+func (*displayCapture) read(ctx context.Context, _ nativeScene, _ bool) (image.Image, time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
-	if scene.Window == "" {
-		img, err := robotgo.CaptureImg()
-		return img, time.Time{}, err
-	}
-	img, err := captureNativeDisplay(scene)
+	img, err := robotgo.CaptureImg()
 	return img, time.Time{}, err
 }

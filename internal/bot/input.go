@@ -14,7 +14,12 @@ func mousePoint(point image.Point) (image.Point, error) {
 	if err != nil {
 		return image.Point{}, err
 	}
-	return desktopPoint(point, image.Rectangle{Max: scene.Pixels}, scene.Desktop)
+	desktop, err := desktopPoint(point, image.Rectangle{Max: scene.Pixels}, scene.Desktop)
+	if err != nil || scene.Display == 0 {
+		return desktop, err
+	}
+	// Match the native stream's physical pixels even for a direct click.
+	return nativeMouseArgument(desktop)
 }
 
 func moveAt(point image.Point) error {

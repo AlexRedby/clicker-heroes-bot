@@ -1,0 +1,99 @@
+name: Windows
+
+on:
+  push:
+    paths:
+      - '.github/workflows/windows.yml'
+      - 'scripts/build-windows-opencv.ps1'
+      - 'go.mod'
+      - 'go.sum'
+      - 'main.go'
+      - 'internal/**'
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  windowcapture:
+    name: Windows Graphics Capture
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test capture
+        env:
+          CH_WGC_TEST: '1'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          go test -count=1 -v ./internal/windowcapture 2>&1 | Tee-Object -Variable report
+          $status = $LASTEXITCODE
+          foreach ($line in $report) {
+            if ($line -match '^--- (PASS|SKIP|FAIL): Test(WindowsGraphicsCapture|WindowsPrimaryMonitor|D3D11Readback) ') {
+              Write-Output "::notice title=Native capture::$line"
+            } elseif ($line -match '^\s*\w+_test\.go:\d+:' -or $line -match '^\S+\.go:\d+:\d+:|^panic:|^Exception ') {
+              Write-Output "::notice title=Capture diagnostics::$line"
+            }
+          }
+          exit $status
+      - name: Vet capture
+        run: go vet ./internal/windowcapture
+
+  bot:
+    name: Build and test the bot
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/winlibs
+            ${{ runner.temp }}/opencv-install
+          key: windows-${{ runner.arch }}-opencv-${{ hashFiles('scripts/build-windows-opencv.ps1') }}
+      - name: Set up WinLibs and OpenCV
+        run: |
+          try {
+            ./scripts/build-windows-opencv.ps1 -BuildRoot $env:RUNNER_TEMP
+          } catch {
+            Write-Output "::error title=Windows dependencies::$($_.Exception.Message)"
+            throw
+          }
+      - name: Build and start the bot
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $exe = Join-Path $env:RUNNER_TEMP 'clicker-heroes-bot.exe'
+          go build -tags customenv -o $exe . 2>&1 | Tee-Object -Variable build
+          if ($LASTEXITCODE -ne 0) {
+            $detail = ($build | Select-Object -First 5) -join ' '
+            Write-Output "::error title=Windows build::$detail"
+            exit 1
+          }
+          & $exe -mode help
+      - name: Test bot capture integration
+        run: >-
+          go test -count=1 -v -tags customenv
+          -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPauseInterruptsReadAndPreservesInGenerationStream|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
+          ./internal/bot
+      - name: Test OpenCV recognition
+        run: go test -count=1 -tags customenv ./internal/vision

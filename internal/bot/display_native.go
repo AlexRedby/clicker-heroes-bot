@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package bot
 
 import (
@@ -65,8 +67,9 @@ func (d *displayCapture) read(ctx context.Context, scene nativeScene, afterInput
 			return nil, time.Time{}, err
 		}
 	}
-	if frame.Image == nil || frame.Taken.IsZero() || frame.Image.Bounds() != (image.Rectangle{Max: bounds.Size()}) {
-		return nil, time.Time{}, fmt.Errorf("ScreenCaptureKit returned an unexpected frame")
+	if frame.Image == nil || frame.Taken.IsZero() || frame.Image.Bounds() != (image.Rectangle{Max: bounds.Size()}) ||
+		frame.Image.Stride != 4*bounds.Dx() || len(frame.Image.Pix) != frame.Image.Stride*bounds.Dy() {
+		return nil, time.Time{}, fmt.Errorf("native capture returned an unexpected frame")
 	}
 	view := *frame.Image
 	view.Rect = bounds

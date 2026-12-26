@@ -100,30 +100,6 @@ func packViewport(view *image.RGBA) *image.RGBA {
 	return compactCrop(view, view.Bounds())
 }
 
-// On Windows both GetClientRect/ClientToScreen and BitBlt use physical pixels.
-// Read just the visible client, preserving display-relative coordinates so
-// the same viewport and hit tests work on monitors with negative origins.
-func captureVisibleClient(scene nativeScene, capture func(...int) (image.Image, error)) (image.Image, error) {
-	display := image.Rectangle{Max: scene.Pixels}
-	client, err := windowPixels(scene, display)
-	if err != nil || display.Size() != scene.Desktop.Size() {
-		return nil, fmt.Errorf("unverified client or display pixel scale")
-	}
-	b := scene.Bounds
-	img, err := capture(b.Min.X, b.Min.Y, b.Dx(), b.Dy())
-	if err != nil {
-		return nil, err
-	}
-	rgba, ok := img.(*image.RGBA)
-	if !ok || rgba == nil || rgba.Bounds() != (image.Rectangle{Max: client.Size()}) ||
-		rgba.Stride != 4*client.Dx() || len(rgba.Pix) != rgba.Stride*client.Dy() {
-		return nil, fmt.Errorf("unexpected client capture layout")
-	}
-	view := *rgba
-	view.Rect = client
-	return &view, nil
-}
-
 // Check the full client and centered or bottom-aligned 16:9 layouts against the HUD.
 func viewportCandidates(window image.Rectangle) []image.Rectangle {
 	w, h := window.Dx(), window.Dy()

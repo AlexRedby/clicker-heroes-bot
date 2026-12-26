@@ -9,14 +9,16 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
+
+	"clicker-heroes-bot/internal/windowcapture"
 
 	"github.com/go-vgo/robotgo"
 	"golang.org/x/sys/windows"
 )
 
-// The Win32 calls live here so the windowed path has no capture/input backend
-// of its own. Coordinates are physical pixels because the process is PMv2.
+// Keep input in the same PMv2 desktop pixels used by Windows Graphics Capture.
 var (
 	user32              = windows.NewLazySystemDLL("user32.dll")
 	setDPI              = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -24,28 +26,16 @@ var (
 	dpiContextsEqual    = user32.NewProc("AreDpiAwarenessContextsEqual")
 	getForeground       = user32.NewProc("GetForegroundWindow")
 	getWindowText       = user32.NewProc("GetWindowTextW")
-	getClientRect       = user32.NewProc("GetClientRect")
-	clientToScreen      = user32.NewProc("ClientToScreen")
-	monitorFromWindow   = user32.NewProc("MonitorFromWindow")
-	getMonitorInfo      = user32.NewProc("GetMonitorInfoW")
-	getDpiForWindow     = user32.NewProc("GetDpiForWindow")
 	windowFromPoint     = user32.NewProc("WindowFromPoint")
 	getAncestor         = user32.NewProc("GetAncestor")
 	setForeground       = user32.NewProc("SetForegroundWindow")
 	getCursorPos        = user32.NewProc("GetCursorPos")
 )
 
-type winRect struct{ left, top, right, bottom int32 }
 type winPoint struct{ x, y int32 }
-type monitorInfo struct {
-	cbSize            uint32
-	rcMonitor, rcWork winRect
-	flags             uint32
-}
 
 const (
 	dpiAwarenessContextPMv2 = ^uintptr(3) // (HANDLE)-4
-	monitorDefaultToNearest = 2
 	gaRoot                  = 2
 )
 
@@ -80,9 +70,9 @@ func windowTitle(hwnd windows.HWND) (string, error) {
 	return windows.UTF16ToString(buf[:n]), nil
 }
 
-func windowedPreflight() error {
+var prepareWindowsDPI = sync.OnceValue(func() error {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
-		return fmt.Errorf("-windowed requires 64-bit Windows")
+		return fmt.Errorf("desktop input and capture require 64-bit Windows")
 	}
 	for _, proc := range []*windows.LazyProc{setDPI, getThreadDPIContext, dpiContextsEqual} {
 		if err := proc.Find(); err != nil {
@@ -112,6 +102,28 @@ func windowedPreflight() error {
 		err = windows.ERROR_CALL_NOT_IMPLEMENTED
 	}
 	return winErr("SetProcessDpiAwarenessContext", err)
+})
+
+func capturePreflight() error {
+	if err := prepareWindowsDPI(); err != nil {
+		return err
+	}
+	return windowcapture.NativeAvailable()
+}
+
+func windowedPreflight() error { return nil }
+
+func windowsScene(g windowcapture.WindowsGeometry) nativeScene {
+	return nativeScene{Display: g.Monitor, Bounds: g.Bounds, Desktop: g.Desktop, Pixels: g.Desktop.Size(), DPI: g.DPI}
+}
+
+func primaryDisplayScene() (nativeScene, error) {
+	// A direct click can request primary monitor coordinates without capture.
+	if err := prepareWindowsDPI(); err != nil {
+		return nativeScene{}, err
+	}
+	g, err := windowcapture.PrimaryDisplay()
+	return windowsScene(g), err
 }
 
 func readNativeScene() (nativeScene, error) {
@@ -128,60 +140,16 @@ func readNativeScene() (nativeScene, error) {
 	if !isGameTitle(title) {
 		return scene, fmt.Errorf("foreground window %q is not the game", title)
 	}
-	vis, _, _ := user32.NewProc("IsWindowVisible").Call(h)
-	iconic, _, _ := user32.NewProc("IsIconic").Call(h)
-	if vis == 0 || iconic != 0 {
-		return scene, fmt.Errorf("game window is hidden or minimized")
+	g, err := windowcapture.WindowGeometry(hwnd)
+	if err != nil {
+		return scene, err
 	}
-	var pid uint32
-	if _, e := windows.GetWindowThreadProcessId(hwnd, &pid); e != nil {
-		return scene, winErr("GetWindowThreadProcessId", e)
+	if current, _, _ := getForeground.Call(); current != h {
+		return scene, fmt.Errorf("foreground window changed")
 	}
-	if pid == 0 {
-		return scene, fmt.Errorf("GetWindowThreadProcessId returned no process")
-	}
-	var client winRect
-	if r, _, e := getClientRect.Call(h, uintptr(unsafe.Pointer(&client))); r == 0 {
-		return scene, winErr("GetClientRect", e)
-	}
-	tl, br := winPoint{client.left, client.top}, winPoint{client.right, client.bottom}
-	if r, _, e := clientToScreen.Call(h, uintptr(unsafe.Pointer(&tl))); r == 0 {
-		return scene, winErr("ClientToScreen", e)
-	}
-	if r, _, e := clientToScreen.Call(h, uintptr(unsafe.Pointer(&br))); r == 0 {
-		return scene, winErr("ClientToScreen", e)
-	}
-	window := image.Rect(int(tl.x), int(tl.y), int(br.x), int(br.y))
-	if window.Empty() {
-		return scene, fmt.Errorf("game client rectangle is empty")
-	}
-	mon, _, e := monitorFromWindow.Call(h, monitorDefaultToNearest)
-	if mon == 0 {
-		return scene, winErr("MonitorFromWindow", e)
-	}
-	mi := monitorInfo{cbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
-	if r, _, e := getMonitorInfo.Call(mon, uintptr(unsafe.Pointer(&mi))); r == 0 {
-		return scene, winErr("GetMonitorInfoW", e)
-	}
-	desktop := image.Rect(int(mi.rcMonitor.left), int(mi.rcMonitor.top), int(mi.rcMonitor.right), int(mi.rcMonitor.bottom))
-	if !window.In(desktop) || !image.Pt(window.Max.X-1, window.Max.Y-1).In(desktop) {
-		return scene, fmt.Errorf("game client spans multiple monitors")
-	}
-	dpi, _, e := getDpiForWindow.Call(h)
-	if dpi == 0 {
-		return scene, winErr("GetDpiForWindow", e)
-	}
-	scene.Window = windowKey(hwnd, pid)
-	scene.Display = int(mon)
-	scene.Bounds = window
-	scene.Desktop = desktop
-	scene.Pixels = image.Pt(desktop.Dx(), desktop.Dy())
-	scene.DPI = uint32(dpi)
+	scene = windowsScene(g)
+	scene.Window = windowKey(hwnd, g.PID)
 	return scene, nil
-}
-
-func captureNativeDisplay(scene nativeScene) (image.Image, error) {
-	return captureVisibleClient(scene, robotgo.CaptureImg)
 }
 
 func nativeTargetVisible(scene nativeScene, point image.Point) bool {
