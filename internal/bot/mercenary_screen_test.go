@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -210,13 +211,23 @@ func TestMercenaryBatchOCRKeepsLabelsAtTheirRows(t *testing.T) {
 	calls := filepath.Join(dir, "calls")
 	t.Setenv("CH_MERCENARY_OCR_CALLS", calls)
 	t.Setenv("CH_MERCENARY_OCR_REAL", real)
-	tesseractExecutable = filepath.Join(dir, "tesseract")
-	if err := os.WriteFile(tesseractExecutable, []byte("#!/bin/sh\necho call >> \"$CH_MERCENARY_OCR_CALLS\"\nexec \"$CH_MERCENARY_OCR_REAL\" \"$@\"\n"), 0700); err != nil {
+	wrapper := filepath.Join(dir, "tesseract")
+	script := `#!/bin/sh
+echo call >> "$CH_MERCENARY_OCR_CALLS"
+for arg do
+    if [ "$arg" = tsv ] && [ -n "$CH_MERCENARY_OCR_TSV" ]; then
+        printf '%s\n' "$CH_MERCENARY_OCR_TSV"
+        exit 0
+    fi
+done
+exec "$CH_MERCENARY_OCR_REAL" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	for _, divisor := range []int{1, 4} {
-		tesseractExecutable = filepath.Join(dir, "tesseract")
+		tesseractExecutable = wrapper
 		if err := os.WriteFile(calls, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -241,6 +252,34 @@ func TestMercenaryBatchOCRKeepsLabelsAtTheirRows(t *testing.T) {
 		if o, err := readMercenaryObservation(ctx, frame); err == nil || o.readable {
 			t.Fatal("a blank first button was given another row's label")
 		}
+	}
+
+	im := mercenaryScaled(t, "../../testdata/mercenary-collect.png", 1)
+	frame := gameFrame{image: im}
+	scale := max(2, 4096/im.Bounds().Dx())
+	separator := gameTextPadding + scale*2*(im.Bounds().Dy()*27/1000)
+	for _, tc := range []struct {
+		name, label, wantError string
+		top                    int
+	}{
+		{"separator", "Collect", "ambiguous mercenary OCR word position", separator - 4},
+		{"paid hire", "HireNewMercenary", "unreadable mercenary row button", gameTextPadding + 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CH_MERCENARY_OCR_TSV", fmt.Sprintf("5\t1\t1\t1\t1\t1\t20\t%d\t60\t8\t90\t%s", tc.top, tc.label))
+			if err := os.WriteFile(calls, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			tesseractExecutable = wrapper
+			o, err := readMercenaryObservation(ctx, frame)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) || o.readable || len(o.collect) != 0 || len(o.start) != 0 {
+				t.Fatalf("unsafe batch result accepted: %+v err=%v", o, err)
+			}
+			count, err := os.ReadFile(calls)
+			if err != nil || strings.Count(string(count), "call") != 1 {
+				t.Fatalf("unsafe batch result was retried: %q err=%v", count, err)
+			}
+		})
 	}
 }
 

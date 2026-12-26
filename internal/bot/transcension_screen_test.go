@@ -70,7 +70,7 @@ func TestTranscensionLiveAcceptanceIsNotInferred(t *testing.T) {
 
 func TestOutsiderNativeBottomAndUnaffordableFeed(t *testing.T) {
 	requireAncientOCR(t)
-	for _, width := range []int{1280, 1920, 2560} {
+	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-bottom.png", width)
 			ui, err := readOutsiderObservation(context.Background(), gameFrame{image: screen, context: gameContext{outsiders: true}})

@@ -81,7 +81,8 @@ func fullCombatActive(states [9]skillState) bool {
 	return true
 }
 
-func readProgressionState(ctx context.Context, screen image.Image, states [9]skillState, modeOnly bool) (progressionState, error) {
+func readProgressionState(ctx context.Context, frame gameFrame, states [9]skillState, modeOnly bool) (progressionState, error) {
+	screen := frame.image
 	known, enabled, err := progressionMode(screen)
 	s := progressionState{Known: known, Enabled: enabled}
 	if err != nil || !known {
@@ -94,12 +95,12 @@ func readProgressionState(ctx context.Context, screen image.Image, states [9]ski
 	if err != nil {
 		return s, err
 	}
-	b := screen.Bounds()
-	w, h := b.Dx(), b.Dy()
 	s.Buffs = progressionBuffs(states)
 	s.FullCombat = fullCombatActive(states)
-	// Only farm decisions and boss baselines need damage OCR.
-	if !enabled || s.Zone%5 == 0 {
+	// The boot and zone stay visible across tabs. Only Heroes shows DPS and click damage.
+	if frame.context.heroes && (!enabled || s.Zone%5 == 0) {
+		b := screen.Bounds()
+		w, h := b.Dx(), b.Dy()
 		// Preserve antialiasing: a binary mask can turn small-font e into a digit.
 		region := image.Rect(b.Min.X+w*35/1000, b.Min.Y+h*243/1000, b.Min.X+w*150/1000, b.Min.Y+h*307/1000).Intersect(b)
 		damage := image.NewRGBA(image.Rect(0, 0, region.Dx()*2, region.Dy()*2))

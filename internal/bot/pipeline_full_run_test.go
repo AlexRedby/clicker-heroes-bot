@@ -33,7 +33,7 @@ func TestProgressionCycleResumesAllWorkers(t *testing.T) {
 			return autoClickerPool{known: true, total: 3}, nil // Already assigned; ordinary footer click is still valid.
 		},
 		skills: func(context.Context, image.Image) ([9]skillState, error) { return skillsReady(1), nil },
-		progression: func(context.Context, image.Image, [9]skillState, bool) (progressionState, error) {
+		progression: func(context.Context, gameFrame, [9]skillState, bool) (progressionState, error) {
 			return progressionState{Known: true, Enabled: true, Zone: 1}, nil
 		},
 	}, options)

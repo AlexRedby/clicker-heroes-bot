@@ -94,7 +94,7 @@ func TestProgressionReaderUsesSharedBuffsAndModeOnly(t *testing.T) {
 	if err != nil || !known {
 		t.Fatalf("global progression HUD on non-Heroes panel: known=%t err=%v", known, err)
 	}
-	state, err := readProgressionState(context.Background(), nonHeroes, states, true)
+	state, err := readProgressionState(context.Background(), gameFrame{image: nonHeroes}, states, true)
 	if err != nil || !state.Known || state.Zone != 0 || state.Buffs != 0 {
 		t.Fatalf("mode-only state=%+v err=%v", state, err)
 	}

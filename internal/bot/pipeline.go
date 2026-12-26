@@ -169,7 +169,7 @@ type pipelineReaders struct {
 	context      func(image.Image) (gameContext, error)
 	pickups      func(image.Image) (vision.Pickups, error)
 	skills       func(context.Context, image.Image) ([9]skillState, error)
-	progression  func(context.Context, image.Image, [9]skillState, bool) (progressionState, error)
+	progression  func(context.Context, gameFrame, [9]skillState, bool) (progressionState, error)
 	mercenaries  func(context.Context, gameFrame) (mercenaryObservation, error)
 	ascension    func(context.Context, gameFrame) (ascensionObservation, error)
 	ancients     func(context.Context, gameFrame) (ancientObservation, error)
@@ -398,7 +398,7 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 	case skillAnalysis:
 		out.skills, out.err = p.readers.skills(ctx, job.frame.image)
 	case progressionAnalysis:
-		out.progression, out.err = p.readers.progression(ctx, job.frame.image, job.skills, job.modeOnly || job.zoneOnly)
+		out.progression, out.err = p.readers.progression(ctx, job.frame, job.skills, job.modeOnly || job.zoneOnly)
 		if out.err == nil && job.zoneOnly {
 			out.progression.Zone, out.err = readProgressionZone(ctx, job.frame.image)
 		}

@@ -191,16 +191,35 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 			}
 		}
 		prefix, suffix := strings.ReplaceAll(field.prefix, " ", ""), strings.ReplaceAll(field.suffix, " ", "")
-		for _, scale := range scales {
-			raw, err = readGameText(ctx, screen, vision.Rect(screen, field.r), scale, 7, 230, chars)
+		region := vision.Rect(screen, field.r)
+		readValue := func(scale, threshold int) (string, error) {
+			raw, err := readGameText(ctx, screen, region, scale, 7, threshold, chars)
 			if err != nil {
-				return out, err
+				return "", err
 			}
 			label := strings.ReplaceAll(strings.TrimSpace(raw), " ", "")
 			if !strings.HasPrefix(label, prefix) || !strings.HasSuffix(label, suffix) {
-				return out, fmt.Errorf("unreadable Ancient Souls label %q", strings.TrimSpace(raw))
+				return "", fmt.Errorf("unreadable Ancient Souls label %q", strings.TrimSpace(raw))
 			}
-			*field.target, err = parseOutsiderInteger(strings.TrimSuffix(strings.TrimPrefix(label, prefix), suffix))
+			return strings.TrimSuffix(strings.TrimPrefix(label, prefix), suffix), nil
+		}
+		for _, scale := range scales {
+			value, readErr := readValue(scale, 230)
+			if readErr != nil {
+				return out, readErr
+			}
+			// Retain fainter glyph edges in a 2x retry of the native wallet
+			// crop. Only an explicit zero confirms the ambiguous reading.
+			if field.target == &out.wallet && scale == 1 && value == "O" {
+				value, readErr = readValue(2, 210)
+				if readErr != nil {
+					return out, readErr
+				}
+				if value != "0" {
+					return out, fmt.Errorf("unconfirmed Ancient Souls wallet %q", value)
+				}
+			}
+			*field.target, err = parseOutsiderInteger(value)
 			if err == nil {
 				break
 			}
@@ -295,12 +314,17 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 			}
 		}
 		if row.cost == 0 {
-			// Isolate the yellow price ink if OCR could not segment the native artwork.
-			raw, err := readGameText(ctx, screen, priceRegion, max(1, 3840/width), 13, 0, priceChars)
-			if err != nil {
-				return out, err
+			// Isolate the yellow price ink and try both line segmentation modes.
+			for _, mode := range []int{13, 7} {
+				raw, err := readGameText(ctx, screen, priceRegion, max(1, 3840/width), mode, 0, priceChars)
+				if err != nil {
+					return out, err
+				}
+				row.cost = parseOutsiderPrice(raw)
+				if row.cost > 0 {
+					break
+				}
 			}
-			row.cost = parseOutsiderPrice(raw)
 		}
 		// Keep unreadable prices inert without dropping the card's geometric position.
 		if row.cost > 0 && out.wallet >= row.cost {

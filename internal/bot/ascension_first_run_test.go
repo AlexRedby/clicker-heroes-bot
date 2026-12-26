@@ -363,7 +363,7 @@ func TestFirstAscensionObservesZoneDuringStartup(t *testing.T) {
 	p.options.progression = true
 	p.input.capture = func() (image.Image, error) { return screen, nil }
 	p.readers.context = func(image.Image) (gameContext, error) { return p.frame.context, nil }
-	p.readers.progression = func(_ context.Context, _ image.Image, _ [9]skillState, modeOnly bool) (progressionState, error) {
+	p.readers.progression = func(_ context.Context, _ gameFrame, _ [9]skillState, modeOnly bool) (progressionState, error) {
 		if !modeOnly {
 			t.Fatal("first run requested unrelated damage OCR")
 		}

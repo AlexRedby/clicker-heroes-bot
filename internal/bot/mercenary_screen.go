@@ -228,6 +228,35 @@ var mercenaryRewardText = regexp.MustCompile(`(?i)^reward:\s*(.+)$`)
 // OCR can append an isolated colon from the timer bar; other suffixes are invalid.
 var mercenaryTimer = regexp.MustCompile(`^[0-9]{1,2}:[0-5][0-9](?::[0-5][0-9])?(?:\s+:)?$`)
 
+type mercenaryButton int
+
+const (
+	mercenaryButtonUnknown mercenaryButton = iota
+	mercenaryButtonCollect
+	mercenaryButtonStart
+	mercenaryButtonTimer
+	mercenaryButtonRecovery
+	mercenaryButtonPaidHire
+)
+
+func classifyMercenaryButton(label string) mercenaryButton {
+	compact := strings.ToLower(strings.Join(strings.Fields(label), ""))
+	switch {
+	case compact == "collect":
+		return mercenaryButtonCollect
+	case compact == "startquest":
+		return mercenaryButtonStart
+	case mercenaryTimer.MatchString(label):
+		return mercenaryButtonTimer
+	case strings.Contains(compact, "revive") || strings.Contains(compact, "bury"):
+		return mercenaryButtonRecovery
+	case compact == "hirenewmercenary":
+		return mercenaryButtonPaidHire
+	default:
+		return mercenaryButtonUnknown
+	}
+}
+
 func parseMercenaryDuration(raw string) (time.Duration, bool) {
 	raw = strings.Join(strings.Fields(raw), " ")
 	match := mercenaryDurationText.FindStringSubmatch(raw)
@@ -329,15 +358,17 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 		rows = living // Dead-card timers never enter OCR or the running/dispatch plan.
 		// Pack buttons into one OCR request; TSV coordinates keep missing lines
 		// from shifting another button's label onto the wrong mercenary.
-		cropHeight := 2 * (h * 27 / 1000)
-		buttons := image.NewRGBA(image.Rect(0, 0, w*371/1000-w*237/1000, (cropHeight+2)*len(rows)))
+		left, right := b.Min.X+w*237/1000, b.Min.X+w*371/1000
+		halfHeight := h * 27 / 1000
+		cropHeight := 2 * halfHeight
+		scale := max(2, 4096/w)
+		buttons := image.NewRGBA(image.Rect(0, 0, right-left, (cropHeight+2)*len(rows)))
 		for i, point := range rows {
 			region := image.Rect(0, i*(cropHeight+2), buttons.Bounds().Dx(), i*(cropHeight+2)+cropHeight)
-			draw.Draw(buttons, region, screen, image.Pt(b.Min.X+w*237/1000, point.Y-h*27/1000), draw.Src)
+			draw.Draw(buttons, region, screen, image.Pt(left, point.Y-halfHeight), draw.Src)
 		}
 		labels := make([]string, len(rows))
 		if len(rows) > 0 {
-			scale := max(2, 4096/w)
 			raw, err := readMercenaryButtons(ctx, buttons, buttons.Bounds(), scale, 6, "tsv")
 			if err != nil {
 				return out, err
@@ -361,31 +392,32 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 		}
 		for i, point := range rows {
 			label := strings.TrimSpace(labels[i])
-			if label == "" {
-				// A blank crop stays attached to its own row; retry it individually.
-				region := image.Rect(b.Min.X+w*237/1000, point.Y-h*27/1000, b.Min.X+w*371/1000, point.Y+h*27/1000)
-				raw, err := readMercenaryButtons(ctx, screen, region, max(2, 4096/w), 7)
+			button := classifyMercenaryButton(label)
+			if button == mercenaryButtonUnknown {
+				// Retry only this row's crop and require the same exact labels.
+				region := image.Rect(left, point.Y-halfHeight, right, point.Y+halfHeight)
+				raw, err := readMercenaryButtons(ctx, screen, region, scale, 7)
 				if err != nil {
 					return out, err
 				}
 				label = strings.TrimSpace(raw)
+				button = classifyMercenaryButton(label)
 			}
-			compact := strings.ToLower(strings.Join(strings.Fields(label), ""))
-			switch {
-			case compact == "collect":
+			switch button {
+			case mercenaryButtonCollect:
 				if mercenaryRecruitIcon(screen, point) {
 					out.recruitReward = point
 				} else {
 					out.collect = append(out.collect, point)
 				}
-			case compact == "startquest":
+			case mercenaryButtonStart:
 				out.start = append(out.start, point)
-			case mercenaryTimer.MatchString(label):
+			case mercenaryButtonTimer:
 				out.running = append(out.running, point)
 				if mercenaryRecruitIcon(screen, point) {
 					out.recruiting = true
 				}
-			case strings.Contains(compact, "revive") || strings.Contains(compact, "bury"): // Never spend rubies or remove a mercenary.
+			case mercenaryButtonRecovery: // Only the separate dead-card path handles recovery.
 			default:
 				return out, fmt.Errorf("unreadable mercenary row button at (%d, %d): %q", point.X, point.Y, label)
 			}

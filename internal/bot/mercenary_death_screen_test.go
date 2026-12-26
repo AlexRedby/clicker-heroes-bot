@@ -77,3 +77,24 @@ func TestMercenaryDeadRowSkipsTimerOCR(t *testing.T) {
 		}
 	}
 }
+
+func TestMercenaryRosterRetriesUnreadableBatchLabel(t *testing.T) {
+	if os.Getenv("REQUIRE_OCR_TESTS") == "" {
+		t.Skip("set REQUIRE_OCR_TESTS=1")
+	}
+	// At this resolution, batch OCR can read the last Collect as Coliect.
+	im := exportFixture(t, "mercenary-dead.png", 3408)
+	rows := mercenaryRows(im)
+	if len(rows) != 4 {
+		t.Fatalf("roster rows=%v", rows)
+	}
+	o, err := readMercenaryObservation(context.Background(), gameFrame{image: im})
+	if err != nil || !o.readable {
+		t.Fatalf("roster unreadable: %v", err)
+	}
+	if len(o.collect) != 2 || o.collect[0] != rows[0] || o.collect[1] != rows[3] ||
+		len(o.dead) != 1 || o.dead[0] != rows[1] || len(o.running) != 1 || o.running[0] != rows[2] ||
+		len(o.start) != 0 || o.recruitReward != (image.Point{}) || o.recovery != nil {
+		t.Fatalf("wrong row association: %+v", o)
+	}
+}

@@ -71,7 +71,7 @@ func TestStartupCoveredFooterContinues(t *testing.T) {
 	draw.Draw(covered, covered.Bounds(), screen, screen.Bounds().Min, draw.Src)
 	draw.Draw(covered, heroUpgradeButtonRegion(screen, point), image.NewUniform(color.RGBA{R: 40, G: 40, B: 40, A: 255}), image.Point{}, draw.Src)
 	c := gameContext{known: true, heroes: true, bounds: screen.Bounds(), window: "game"}
-	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return covered, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }, progression: func(context.Context, image.Image, [9]skillState, bool) (progressionState, error) {
+	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return covered, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }, progression: func(context.Context, gameFrame, [9]skillState, bool) (progressionState, error) {
 		return progressionState{Known: true, Enabled: true}, nil
 	}}, pipelineOptions{heroes: true, progression: true, export: &saveExportOptions{}, fishInterval: time.Second})
 	p.startupCheck, p.startup, p.startupPassive = false, startupUpgrades, true

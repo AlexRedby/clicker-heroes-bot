@@ -79,7 +79,7 @@ func TestProgressionScreen(t *testing.T) {
 			if skillErr != nil {
 				t.Fatal(skillErr)
 			}
-			state, err := readProgressionState(context.Background(), screen, skills, false)
+			state, err := readProgressionState(context.Background(), gameFrame{image: screen, context: gameContext{heroes: true}}, skills, false)
 			wantDamageKnown := !tc.enabled || tc.zone%5 == 0
 			if err != nil || !state.Known || state.Enabled != tc.enabled || state.Zone != tc.zone || state.DamageKnown != wantDamageKnown || math.Abs(state.Damage-tc.damage) > .001 || state.Buffs != tc.buffs {
 				t.Errorf("%s /%d state=%+v err=%v", tc.path, divisor, state, err)
@@ -319,6 +319,45 @@ func TestProgressionInput(t *testing.T) {
 				state.Buffs = 1
 				if p.observe(state, now.Add(2*time.Minute)) {
 					t.Fatal("forgot previously tried buff")
+				}
+			}
+		})
+	}
+}
+
+func TestProgressionUsesDamageOnlyOnHeroes(t *testing.T) {
+	requireAncientOCR(t)
+	outsiders := loadTestImage(t, "../../testdata/outsiders-bottom.png")
+	ctx := t.Context()
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{progression: readProgressionState}, pipelineOptions{progression: true})
+	for _, tc := range []struct {
+		path    string
+		enabled bool
+		zone    int
+	}{
+		{"hero-tsuchi-x1.png", false, 12654},
+		{"hero-panel-max.png", true, 5595},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			heroes := loadTestImage(t, "../../testdata/"+tc.path)
+			other := image.NewRGBA(heroes.Bounds())
+			draw.Draw(other, other.Bounds(), heroes, heroes.Bounds().Min, draw.Src)
+			// Keep the same combat HUD while switching the left panel.
+			panel := image.Rect(0, 0, other.Bounds().Dx()*46/100, other.Bounds().Dy())
+			draw.Draw(other, panel, outsiders, outsiders.Bounds().Min, draw.Src)
+			for i, screen := range []image.Image{other, heroes} {
+				c, err := recognizedGame(screen)
+				if err != nil || !c.known || c.heroes != (i == 1) || c.outsiders != (i == 0) {
+					t.Fatalf("tab %d: %+v, %v", i, c, err)
+				}
+				job := analysisJob{frame: gameFrame{image: screen, context: c}}
+				for _, key := range []int{1, 2, 3, 7} {
+					job.skills[key-1] = skillState{Known: true, Active: true}
+				}
+				result := p.analyze(ctx, progressionAnalysis, job)
+				s := result.progression
+				if result.err != nil || !s.Known || s.Enabled != tc.enabled || s.Zone != tc.zone || !s.FullCombat || s.Buffs == 0 || s.DamageKnown != c.heroes {
+					t.Errorf("tab %d: state=%+v err=%v", i, s, result.err)
 				}
 			}
 		})

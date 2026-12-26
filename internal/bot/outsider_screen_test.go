@@ -14,7 +14,7 @@ import (
 
 func TestOutsiderRealScreen(t *testing.T) {
 	requireAncientOCR(t)
-	for _, width := range []int{1280, 1920, 2560} {
+	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-top.png", width)
 			c, err := recognizedGame(screen)
@@ -38,7 +38,7 @@ func TestOutsiderRealScreen(t *testing.T) {
 
 func TestOutsiderPostTranscensionScreen(t *testing.T) {
 	requireAncientOCR(t)
-	for _, width := range []int{1280, 1920, 2560} {
+	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-post-transcension.png", width)
 			c, err := recognizedGame(screen)
@@ -226,7 +226,7 @@ func TestOutsiderPipelineReadOnlyAndContextOwnership(t *testing.T) {
 
 func TestOutsiderFeedingMiddleScreen(t *testing.T) {
 	requireAncientOCR(t)
-	for _, width := range []int{1280, 1920, 2560} {
+	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-feeding-middle.png", width)
 			c, err := recognizedGame(screen)

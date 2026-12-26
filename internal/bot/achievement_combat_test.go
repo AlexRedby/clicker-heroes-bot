@@ -128,7 +128,7 @@ func TestAchievementCombatRevocation(t *testing.T) {
 func TestAchievementCombatEvidence(t *testing.T) {
 	requireAncientOCR(t)
 	frame := startupFrame(t, "../../testdata/hero-panel-max.png")
-	progress, err := readProgressionState(context.Background(), frame.image, [9]skillState{}, false)
+	progress, err := readProgressionState(context.Background(), frame, [9]skillState{}, false)
 	if err != nil || progress.Zone != 5595 {
 		t.Fatalf("boss frame: %+v %v", progress, err)
 	}

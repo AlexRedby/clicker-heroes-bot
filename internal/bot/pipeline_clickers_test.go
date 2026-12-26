@@ -115,7 +115,7 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 				autoClickers: func(context.Context, gameFrame) (autoClickerPool, error) {
 					return autoClickerPool{known: true, available: available, total: 3}, nil
 				},
-				progression: func(context.Context, image.Image, [9]skillState, bool) (progressionState, error) {
+				progression: func(context.Context, gameFrame, [9]skillState, bool) (progressionState, error) {
 					return progressionState{Known: true, Enabled: true}, nil
 				},
 			}, pipelineOptions{heroes: true, autoClickers: true, progression: true, export: &saveExportOptions{}, fishInterval: time.Second})
