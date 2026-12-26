@@ -1,11 +1,16 @@
 package bot
 
 import (
+	"context"
 	"fmt"
 	"image"
 )
 
-type windowCapture struct{ geometry viewportGeometry }
+type screenCapture struct {
+	windowed bool
+	display  displayCapture
+	geometry viewportGeometry
+}
 
 func viewportHUD(screen image.Image) bool {
 	if screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
@@ -88,7 +93,13 @@ func findViewport(screen image.Image, window image.Rectangle) (image.Rectangle, 
 	return found, nil
 }
 
-func (v *windowCapture) capture() (image.Image, error) {
+func (v *screenCapture) capture(ctx context.Context) (image.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !v.windowed {
+		return v.display.read(ctx, nativeScene{})
+	}
 	currentScene := nativeScene{Window: "!outside-game"}
 	unavailable := func(reason string) (image.Image, error) {
 		v.geometry = viewportGeometry{}
@@ -100,9 +111,10 @@ func (v *windowCapture) capture() (image.Image, error) {
 		return unavailable(err.Error())
 	}
 	currentScene = scene
-	screen, err := captureNativeDisplay(scene)
+	screen, err := v.display.read(ctx, scene)
 	if err != nil {
-		return unavailable(fmt.Sprintf("capture game display: %v", err))
+		v.geometry = viewportGeometry{}
+		return nil, fmt.Errorf("capture game display: %w", err)
 	}
 	if screen == nil || screen.Bounds().Empty() {
 		return unavailable("capture returned no pixels")

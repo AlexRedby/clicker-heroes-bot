@@ -28,5 +28,4 @@
 
 ## Windowed platform support
 
-- Bound macOS capture waits in `shot`, `click` and `run`. A `click -windowed` process waited over 40 seconds in RobotGo's `copyMMBitmapFromDisplayInRect` during a focus change. Isolate blocking display capture in a reusable process of the same executable. Cancel on timeout, F8 or shutdown, reject late results and clear pending pickup coordinates on failure. Verify no late click and recovery with a fresh process.
 - Check HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI. Verify secondary displays with native window and capture dimensions plus cursor readback.

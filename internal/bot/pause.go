@@ -14,6 +14,32 @@ type pauseControl struct {
 	resumeBlocked bool
 	pauseReason   string
 	generation    uint64
+	cancelCapture context.CancelFunc
+}
+
+// F8 interrupts a pending read. Only the pipeline owns the capture process
+// and can start the next request, even if pause and resume happen together.
+func (control *pauseControl) captureContext(parent context.Context, generation uint64) context.Context {
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	ctx, cancel := context.WithCancel(parent)
+	if control.paused || control.generation != generation {
+		cancel()
+		return ctx
+	}
+	if control.cancelCapture != nil {
+		control.cancelCapture()
+	}
+	control.cancelCapture = cancel
+	return ctx
+}
+
+func (control *pauseControl) changeGenerationLocked() {
+	control.generation++
+	if control.cancelCapture != nil {
+		control.cancelCapture()
+		control.cancelCapture = nil
+	}
 }
 
 func (control *pauseControl) toggle() bool {
@@ -27,7 +53,7 @@ func (control *pauseControl) toggle() bool {
 	if control.paused {
 		control.pauseReason = "F8"
 	}
-	control.generation++
+	control.changeGenerationLocked()
 	return control.paused
 }
 
@@ -50,7 +76,7 @@ func (control *pauseControl) pauseLocked(reason string, blocked bool) {
 	control.paused = true
 	control.pauseReason = reason
 	control.resumeBlocked = blocked
-	control.generation++
+	control.changeGenerationLocked()
 	fmt.Printf("paused: %s\n", reason)
 }
 func (control *pauseControl) message() string {

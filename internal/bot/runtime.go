@@ -41,9 +41,14 @@ func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
 			return err
 		}
 	}
+	controls := pauseControl{paused: true}
+	capture := screenCapture{windowed: options.windowed}
+	defer capture.display.close()
+	captureCtx := controls.captureContext(ctx, controls.snapshot())
 	input := heroInput{
 		focus:        focusGameWindow,
-		capture:      func() (image.Image, error) { return robotgo.CaptureImg() },
+		capture:      func() (image.Image, error) { return capture.capture(captureCtx) },
+		resetCapture: func(generation uint64) { captureCtx = controls.captureContext(ctx, generation) },
 		monsterClick: func(p image.Point) error { return clickAt(ctx, p.X, p.Y) },
 		move:         moveAt,
 		click:        func(p image.Point) error { return clickGameAt(ctx, p) },
@@ -64,15 +69,12 @@ func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
 			return runNativeDrag(ctx, from, to, robotDragInput(moveAt, mousePoint, nil, nil))
 		},
 	}
-	controls := pauseControl{paused: true}
 	windowReader := foregroundGameWindow
 	if options.windowed {
 		if err := windowedHookPreflight(); err != nil {
 			cancel()
 			return err
 		}
-		capture := &windowCapture{}
-		input.capture = capture.capture
 		input.focus = focusNativeWindow
 		base := input
 		input.bind = func(g viewportGeometry) heroInput { return bindViewportInput(ctx, base, g) }

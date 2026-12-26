@@ -24,6 +24,9 @@ import (
 // Main runs the command-line modes and the shared game automation pipeline.
 func Main() {
 	robotgo.Scale = false
+	if runDisplayWorker() {
+		return
+	}
 	mode := flag.String("mode", "help", "help, shot, click, run, ancients-plan, relics-plan, transcension-plan, timelapse-plan, or achievements-plan")
 	output := flag.String("out", "artifacts/screenshot.png", "screenshot file for shot or preview JSON for transcension-plan, timelapse-plan or achievements-plan mode")
 	save := flag.String("save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
@@ -154,40 +157,18 @@ func Main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		err = previewRelics(ctx, *save, os.Stdout)
-	case "shot":
-		if *windowed {
-			var capture windowCapture
-			var img image.Image
-			img, err = capture.capture()
-			if err == nil {
-				if shot := img.(*viewportImage); shot.reason != "" {
-					err = errors.New(shot.reason)
-				} else {
-					err = saveImage(*output, shot.Image)
-					if err == nil {
-						fmt.Println("saved viewport pixels", *output)
-					}
-				}
-			}
+	case "shot", "click":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		if *mode == "click" && !*windowed {
+			err = clickAt(ctx, *x, *y)
 		} else {
-			err = saveScreenshot(*output)
+			capture := screenCapture{windowed: *windowed}
+			err = captureOnce(ctx, capture.capture, *mode, *output, image.Pt(*x, *y), func(geometry viewportGeometry, point image.Point) error {
+				return bindViewportInput(ctx, heroInput{}, geometry).click(point)
+			})
+			capture.display.close()
 		}
-	case "click":
-		if *windowed {
-			var capture windowCapture
-			var img image.Image
-			img, err = capture.capture()
-			if err == nil {
-				shot := img.(*viewportImage)
-				if shot.reason != "" {
-					err = errors.New(shot.reason)
-				} else {
-					err = bindViewportInput(context.Background(), heroInput{}, shot.geometry).click(image.Pt(*x, *y))
-				}
-			}
-		} else {
-			err = clickAt(context.Background(), *x, *y)
-		}
+		stop()
 	case "run":
 		var export *saveExportOptions
 		if *exportDir != "" {
@@ -279,13 +260,27 @@ func Main() {
 	}
 }
 
-func saveScreenshot(path string) error {
-	img, err := robotgo.CaptureImg()
+func captureOnce(ctx context.Context, capture func(context.Context) (image.Image, error), mode, path string, point image.Point, click func(viewportGeometry, image.Point) error) error {
+	img, err := capture(ctx)
 	if err != nil {
 		return fmt.Errorf("capture screen: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if img == nil {
 		return errors.New("capture screen returned no image")
+	}
+	if shot, ok := img.(*viewportImage); ok {
+		if shot.reason != "" {
+			return errors.New(shot.reason)
+		}
+		if mode == "click" {
+			return click(shot.geometry, point)
+		}
+		img = shot.Image
+	} else if mode == "click" {
+		return errors.New("windowed click requires a game viewport")
 	}
 	if err := saveImage(path, img); err != nil {
 		return err

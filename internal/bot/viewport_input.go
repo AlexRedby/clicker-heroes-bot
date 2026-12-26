@@ -86,6 +86,9 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 				if err := verify(p); err != nil {
 					return err
 				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 			}
 			return robotgo.Toggle(args...)
 		})

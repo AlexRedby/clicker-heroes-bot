@@ -106,6 +106,7 @@ func withHeldKey(ctx context.Context, input heroInput, key string, delay time.Du
 type heroInput struct {
 	bind         func(viewportGeometry) heroInput
 	capture      func() (image.Image, error)
+	resetCapture func(uint64)
 	monsterClick func(image.Point) error
 	move         func(image.Point) error
 	drag         func(image.Point, image.Point) error

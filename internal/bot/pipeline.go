@@ -488,6 +488,9 @@ func replaceJob(ch chan analysisJob, job analysisJob) {
 func (p *gamePipeline) reset(generation uint64) {
 	p.metrics.returnRate.breakSegment()
 	if generation != p.generation {
+		if p.input.resetCapture != nil {
+			p.input.resetCapture(generation)
+		}
 		p.presents = clickmasCollector{}
 		p.interruptTimelapse()
 		p.prestige.interrupt()
@@ -692,13 +695,11 @@ func (p *gamePipeline) run(ctx context.Context) error {
 			now := time.Now()
 			if !p.busy && !now.Before(p.nextCapture) && !now.Before(p.settleUntil) {
 				if err := p.capture(ctx, now, jobs); err != nil {
-					p.navigation.report(err.Error() + "; retrying capture")
-					p.treeActive = false
-					p.queue = make(map[actionKind]gameAction)
-					p.layout++
-					p.frame.layout = p.layout
-					p.frame.context = gameContext{window: p.frame.context.window, bounds: p.frame.context.bounds, geometry: p.frame.context.geometry}
-					p.nextCapture = now.Add(time.Second)
+					if p.controls.valid(ctx, generation) {
+						p.navigation.report(err.Error() + "; retrying capture")
+					}
+					p.captureFailed(time.Now())
+					continue
 				}
 			}
 		}
@@ -723,6 +724,26 @@ func (p *gamePipeline) run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+func (p *gamePipeline) clearPickups() {
+	p.fishTarget, p.baubleTarget = nil, nil
+	p.metrics.response.fishSource = time.Time{}
+	p.barriers[fishAnalysis] = max(p.barriers[fishAnalysis], p.frame.id+1)
+	p.nextFish = time.Time{}
+}
+
+func (p *gamePipeline) captureFailed(now time.Time) {
+	p.treeActive = false
+	clear(p.queue)
+	p.layout++
+	p.frame.layout = p.layout
+	c := p.frame.context
+	p.frame.context = gameContext{window: c.window, bounds: c.bounds, geometry: c.geometry}
+	// Pickups survive ordinary tab changes, but a failed capture cannot
+	// establish continuity. Reject SIFT results from before the failure.
+	p.clearPickups()
+	p.nextCapture = now.Add(time.Second)
 }
 
 func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan analysisJob) error {
@@ -808,8 +829,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 					p.save = saveSnapshot{}
 					p.ascension.firstRun = false
 				}
-				p.fishTarget, p.baubleTarget = nil, nil
-				p.metrics.response.fishSource = time.Time{}
+				p.clearPickups()
 				p.ascension.interrupt()
 				if p.relic.active {
 					p.relicFailed("game geometry changed", now)

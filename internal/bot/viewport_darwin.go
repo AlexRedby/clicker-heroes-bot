@@ -193,10 +193,6 @@ func readNativeScene() (nativeScene, error) {
 		Bounds: cgRectangle(s.bounds), Desktop: cgRectangle(s.desktop), Pixels: image.Pt(int(s.pw), int(s.ph))}, nil
 }
 
-func captureNativeDisplay(s nativeScene) (image.Image, error) {
-	return robotgo.CaptureImg(0, 0, s.Desktop.Dx(), s.Desktop.Dy(), s.Display)
-}
-
 func nativeTargetVisible(s nativeScene, p image.Point) bool {
 	_, id, ok := strings.Cut(s.Window, ":")
 	window, err := strconv.ParseUint(id, 10, 32)
