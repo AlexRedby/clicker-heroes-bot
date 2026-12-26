@@ -308,16 +308,16 @@ func (f *wgcTestFixture) run(ctx context.Context, ready chan<- wgcTestWindow) er
 	}
 	defer restore()
 
+	// Match a normal game's top-level window. WGC can reject tool windows
+	// even when they are visible. SWP_NOACTIVATE below keeps focus intact.
 	const (
-		wsExNoActivate = 0x08000000
-		wsExToolWindow = 0x00000080
-		wsCaption      = 0x00c00000
-		wsThickFrame   = 0x00040000
+		wsExAppWindow      = 0x00040000
+		wsOverlappedWindow = 0x00cf0000
 	)
 	class, _ := windows.UTF16PtrFromString("STATIC")
 	title, _ := windows.UTF16PtrFromString("Graphics Capture integration fixture")
-	hwnd, _, err := wgcTestUser32.NewProc("CreateWindowExW").Call(wsExNoActivate|wsExToolWindow,
-		uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)), wsCaption|wsThickFrame, 32, 32, 420, 280, 0, 0, 0, 0)
+	hwnd, _, err := wgcTestUser32.NewProc("CreateWindowExW").Call(wsExAppWindow,
+		uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(title)), wsOverlappedWindow, 32, 32, 420, 280, 0, 0, 0, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("CreateWindowExW: %w", err)
 	}
@@ -355,6 +355,10 @@ func (f *wgcTestFixture) run(ctx context.Context, ready chan<- wgcTestWindow) er
 	if err := paintWGCTestFixture(window, brushes, 0, 0); err != nil {
 		return err
 	}
+	flush := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmFlush")
+	if hr, _, _ := flush.Call(); int32(hr) < 0 {
+		return fmt.Errorf("DwmFlush after show: 0x%08x", uint32(hr))
+	}
 	ready <- window
 
 	peek := wgcTestUser32.NewProc("PeekMessageW")
@@ -373,6 +377,9 @@ func (f *wgcTestFixture) run(ctx context.Context, ready chan<- wgcTestWindow) er
 			window, err = wgcTestClient(hwnd)
 			if err != nil {
 				return err
+			}
+			if hr, _, _ := flush.Call(); int32(hr) < 0 {
+				return fmt.Errorf("DwmFlush after resize: 0x%08x", uint32(hr))
 			}
 			f.resized <- window
 		case <-tick.C:

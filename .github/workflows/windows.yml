@@ -56,6 +56,9 @@ jobs:
     name: Build and test the bot
     runs-on: windows-latest
     timeout-minutes: 90
+    concurrency:
+      group: windows-bot-${{ github.ref }}
+      cancel-in-progress: false
     env:
       CGO_ENABLED: '1'
     steps:
@@ -65,7 +68,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: opencv
         with:
           path: |
             ${{ runner.temp }}/winlibs
@@ -79,6 +83,13 @@ jobs:
             Write-Output "::error title=Windows dependencies::$($_.Exception.Message)"
             throw
           }
+      - uses: actions/cache/save@v4
+        if: steps.opencv.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ runner.temp }}/winlibs
+            ${{ runner.temp }}/opencv-install
+          key: ${{ steps.opencv.outputs.cache-primary-key }}
       - name: Build and start the bot
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
