@@ -28,12 +28,16 @@ func TestTimelapseOfferReport(t *testing.T) {
 			"Hybrid Ancient purchases remain unapplied",
 		},
 	}}
+	preview.State.Build = timelapse.SteamBuild
+	preview.State.Ancients = map[string]string{"32": "1"}
+	preview.State.Outsiders = map[string]string{"1": "0"}
+	preview.Nogardnit = timelapse.EstimateNogardnit(preview.State)
 	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 205, TimelapsePrices: map[int]int{8: 100, 24: 220}}
 	got := timelapseOfferReport(preview, row, ui, 1, "no allowance")
 	for _, want := range []string{
 		"Timelapse 24h offer preview", "displayed price 220 rubies (no allowance)", "forecast used 200 rubies",
 		"ruby balance mismatch (shop 205, save 210)", "insufficient rubies in save and shop",
-		"80000 zones", "2h0m0s at the measured Active speed", "1 free / 3 owned",
+		"80000 zones", "2h0m0s at the measured Active speed", "1 free / 3 owned", "estimated Nogardnit idle DPS x1.1 (x1.3 with all free)",
 		"Hybrid Ancient purchases remain unapplied", "native Nogardnit behavior unverified",
 		"old or late hero DPS is outside the comparison model", "conditional comparison +80 zones (Atlas-Madzi hero subset at saved levels)",
 	} {

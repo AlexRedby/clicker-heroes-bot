@@ -1,0 +1,217 @@
+package bot
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/timelapse"
+)
+
+func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls string) []byte {
+	t.Helper()
+	save := timelapseFixture(t)
+	save["readPatchNumber"], save["transcensionTimestamp"] = build, 10
+	save["rubies"], save["currentZoneHeight"], save["numWorldResets"] = rubies, zone, resets
+	save["heroSouls"], save["transcendent"], save["ancientSoulsTotal"] = souls, true, 310
+	save["ancients"].(map[string]any)["ancients"].(map[string]any)["32"] = map[string]any{"level": 1, "spentHeroSouls": 1}
+	save["outsiders"].(map[string]any)["outsiders"].(map[string]any)["1"] = map[string]any{"level": 0}
+	save["items"] = map[string]any{"equipmentSlots": 4, "items": map[string]any{}, "slots": map[string]any{}}
+	heroes := map[string]any{}
+	for id := 1; id <= 54; id++ {
+		level := 0
+		if id == 1 {
+			level = 1000
+		}
+		heroes[strconv.Itoa(id)] = map[string]any{"id": id, "uid": id, "level": level, "locked": level == 0, "epicLevel": 0}
+	}
+	save["heroCollection"], save["upgrades"] = map[string]any{"heroes": heroes}, map[string]bool{}
+	raw, err := json.Marshal(save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(base64.StdEncoding.EncodeToString(raw))
+}
+
+func TestQuickOfferComparisonKeepsSteamAdvisory(t *testing.T) {
+	for _, build := range []string{timelapse.QuickAscensionBuild, timelapse.SteamBuild, "unknown"} {
+		t.Run(build, func(t *testing.T) {
+			data := offerTestExport(t, build, 700, 40, 4, "1000")
+			p, err := calculateTimelapsePreview(t.Context(), data, ancientcalc.BuildOptions{Reserve: "100%"}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native := build == timelapse.QuickAscensionBuild
+			if (p.QuickAscension != nil) != native || (p.QuickAscensionError == "") != native || p.QuickComparison != nil {
+				t.Fatalf("unexpected reward policy on %s: %v, %q", build, p.QuickAscension, p.QuickAscensionError)
+			}
+			ui := rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: "7"}
+			p.observeShop(ui)
+			if build == "unknown" {
+				if p.QuickComparison != nil || p.Nogardnit != nil {
+					t.Fatal("compared an unknown build")
+				}
+				return
+			}
+			if p.Nogardnit == nil || p.Nogardnit.WithAllFree != "1.3" || p.Nogardnit.WithOneFree != "1.1" {
+				t.Fatalf("idle estimate did not use saved levels: %+v", p.Nogardnit)
+			}
+			q := p.QuickComparison
+			if q == nil || q.MatchesDisplay || q.ReferenceOnly == native || q.ModelBuild != timelapse.QuickAscensionBuild ||
+				!strings.Contains(p.quickOfferReport(), "differs") {
+				t.Fatalf("missing mismatch on %s: %+v", build, q)
+			}
+			ui.Rubies++
+			p.observeShop(ui)
+			if p.QuickComparison != nil || !strings.Contains(p.quickOfferReport(), "balance changed") {
+				t.Fatal("compared an offer from a different wallet")
+			}
+		})
+	}
+}
+
+func TestSavedOfferComparesDisplayedPriceAndSelectedDuration(t *testing.T) {
+	const build = timelapse.SteamBuild
+	before := offerTestExport(t, build, 700, 40, 4, "1000")
+	after := offerTestExport(t, build, 563, 59, 4, "1000")
+	p := timelapsePreview{Strategy: timelapse.Strategy{
+		State:    rubyBudgetState("1/4", 40),
+		Forecast: timelapse.Forecast{FirstIdleGain: 90000, Rows: []timelapse.Row{{Hours: 24}}},
+	}}
+	p.State.Rubies = 700
+	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 700, TimelapsePrices: map[int]int{8: 137, 24: 200}}
+	p.observeShop(ui)
+	for _, hours := range []int{0, 12, 24, 168} {
+		if err := p.compareOutcome(t.Context(), before, after, hours); err == nil || p.Outcome != nil {
+			t.Fatalf("accepted unobserved, mismatched or unsupported offer %dh", hours)
+		}
+	}
+	if err := p.compareOutcome(t.Context(), before, after, 8); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Outcome; got == nil || got.Hours != 8 || got.RubyDebit != 137 || got.ZoneDelta != 19 ||
+		got.ForecastZones == nil || *got.ForecastZones != 36000 || got.ZonesMinusForecast == nil || *got.ZonesMinusForecast != -35981 {
+		t.Fatalf("wrong comparison: %+v", got)
+	}
+	ui.Rubies = 699
+	p.observeShop(ui)
+	if err := p.compareOutcome(t.Context(), before, after, 8); err == nil {
+		t.Fatal("used a mismatched screenshot")
+	}
+}
+
+func TestSavedOfferQuickAscensionUsesActualCredit(t *testing.T) {
+	const build = timelapse.SteamBuild
+	before := offerTestExport(t, build, 700, 40, 4, "1000.25")
+	after := offerTestExport(t, build, 200, 40, 5, "42500289256561.25")
+	p := timelapsePreview{steamReference: "43000000000000"}
+	p.State.Rubies, p.State.Build = 700, build
+	for _, reward := range []string{"4.250e13", "4.300e13"} {
+		ui := rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: reward}
+		p.observeShop(ui)
+		if err := p.compareOutcome(t.Context(), before, after, 0); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Outcome; got == nil || got.HeroSoulsDelta != "42500289255561" || got.SoulCreditMatchesDisplay == nil ||
+			*got.SoulCreditMatchesDisplay != (reward == "4.250e13") || *got.SoulCreditMatchesDisplay == p.QuickComparison.MatchesDisplay ||
+			got.ForecastZones != nil {
+			t.Fatalf("display comparison used a forecast instead of the saved credit: %+v", got)
+		}
+	}
+}
+
+func TestSavedOfferRequiresAllInputs(t *testing.T) {
+	for _, in := range []timelapseInputs{
+		{afterSave: "after"}, {afterSave: "after", save: "before"}, {afterSave: "after", screenshot: "shop"}, {hours: 8},
+	} {
+		var out bytes.Buffer
+		if err := previewTimelapse(t.Context(), in, "", &out, ancientcalc.BuildOptions{}, 0); err == nil ||
+			!strings.Contains(err.Error(), "-after-save") || out.Len() != 0 {
+			t.Fatalf("did not reject incomplete comparison: %v", err)
+		}
+	}
+}
+
+func TestShopOutcomeNativeScreensAndSyntheticSaves(t *testing.T) {
+	dir := os.Getenv("CH_OFFER_SCREEN_DIR")
+	if dir == "" {
+		t.Skip("set CH_OFFER_SCREEN_DIR to replay local shop captures")
+	}
+	requireAncientOCR(t)
+	const build = timelapse.SteamBuild
+	tmp := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(tmp, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	before := write("before", offerTestExport(t, build, 5679, 40, 4, "1000"))
+	t.Run("no starting capital", func(t *testing.T) {
+		noCapital := func(name string, rubies, zone int) string {
+			data := offerTestExport(t, build, rubies, zone, 4, "1000")
+			raw, err := base64.StdEncoding.DecodeString(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = bytes.Replace(raw, []byte(`"heroSoulsStart":"2.339e58"`), []byte(`"heroSoulsStart":"0"`), 1)
+			return write(name, []byte(base64.StdEncoding.EncodeToString(raw)))
+		}
+		in := timelapseInputs{
+			save: noCapital("zero-before", 5679, 40), afterSave: noCapital("zero-after", 5579, 50),
+			screenshot: filepath.Join(dir, "offer-durations.png"), hours: 8,
+		}
+		var buf bytes.Buffer
+		if err := previewTimelapse(t.Context(), in, "", &buf, ancientcalc.BuildOptions{}, 0); err != nil {
+			t.Fatal(err)
+		}
+		var report timelapsePreview
+		if err := json.Unmarshal(buf.Bytes(), &report); err != nil || !report.PreviewOnly || report.ForecastError == "" ||
+			report.Outcome == nil || report.Outcome.RubyDebit != 100 || report.Outcome.ZoneDelta != 10 ||
+			report.Outcome.ForecastZones != nil || report.Outcome.ZonesMinusForecast != nil {
+			t.Fatalf("zero-capital observation lost or given a forecast: %+v, %v", report.Outcome, err)
+		}
+	})
+	for _, tc := range []struct {
+		screen string
+		hours  int
+		after  []byte
+	}{
+		{"offer-durations.png", 8, offerTestExport(t, build, 5579, 50, 4, "1000")},
+		{"offer-shop.png", 0, offerTestExport(t, build, 5179, 40, 5, "42500289256561")},
+	} {
+		t.Run(tc.screen, func(t *testing.T) {
+			in := timelapseInputs{save: before, afterSave: write("after", tc.after), screenshot: filepath.Join(dir, tc.screen), hours: tc.hours}
+			var buf bytes.Buffer
+			options := ancientcalc.BuildOptions{Reserve: "100%"}
+			if err := previewTimelapse(t.Context(), in, "", &buf, options, 0); err != nil {
+				t.Fatal(err)
+			}
+			var report timelapsePreview
+			if err := json.Unmarshal(buf.Bytes(), &report); err != nil || !report.PreviewOnly || report.Outcome == nil || report.Outcome.Hours != tc.hours || report.QuickAscension != nil {
+				t.Fatalf("incomplete diagnostic preview: %+v, %v", report.Outcome, err)
+			}
+			if tc.hours > 0 {
+				if got := report.Outcome; got.ZoneDelta != 10 || got.ForecastZones == nil || *got.ForecastZones != int64(report.Forecast.FirstIdleGain) {
+					t.Fatal("missing immediate estimate on an ordinary progression row")
+				}
+			} else if report.Outcome.SoulCreditMatchesDisplay == nil || !*report.Outcome.SoulCreditMatchesDisplay || report.QuickComparison == nil || !report.QuickComparison.ReferenceOnly {
+				t.Fatal("missing Quick Ascension diagnostic")
+			}
+			if err := previewTimelapse(t.Context(), in, in.afterSave, nil, options, 0); err == nil || !strings.Contains(err.Error(), "overwrite") {
+				t.Fatal("allowed overwriting the subsequent export", err)
+			}
+			if data, err := os.ReadFile(in.afterSave); err != nil || !bytes.Equal(data, tc.after) {
+				t.Fatal("modified an input export")
+			}
+		})
+	}
+}

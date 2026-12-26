@@ -225,12 +225,8 @@ func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc
 	// https://clickerheroes.fandom.com/wiki/Siyalatas,_Ancient_of_Abandon
 	// https://clickerheroes.fandom.com/wiki/Nogardnit,_Ancient_of_Moderation
 	xyl := float64(in.Xyliqil) * math.Log10(1.5)
-	clickers := math.Inf(-1)
-	if in.AutoClickers > 0 {
-		clickers = math.Max(math.Log10(float64(in.AutoClickers)), float64(in.AutoClickers-1)*math.Log10(1.5))
-	}
 	idle := logSum(0, logSum(logLevel(5)+math.Log10(.15), math.Log10(5.4))+xyl) +
-		logSum(0, logLevel(32)-1+clickers+xyl)
+		logNogardnitMultiplier(logLevel(32), in.AutoClickers, xyl)
 	argaiv := logLevel(28)
 	total := math.Inf(-1)
 	for _, hero := range g.Heroes {
@@ -260,5 +256,5 @@ func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc
 		return 0, fmt.Errorf("saved hero DPS unavailable")
 	}
 	end := bossAligned(highestZone(total))
-	return min(row.Hours*4500, max(0, end-row.StartZone)), nil
+	return min(row.Hours*MaxZonesPerHour, max(0, end-row.StartZone)), nil
 }

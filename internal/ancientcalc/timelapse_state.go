@@ -26,6 +26,11 @@ type TimelapseState struct {
 	Ancients, Outsiders          map[string]string
 	QuickEffects                 QuickAscensionEffects `json:"-"`
 	QuickError                   error                 `json:"-"`
+	// Extra counters are optional on older exports. Only pair comparisons
+	// use them, never ledger identity or spending authorization.
+	AscensionsThisTranscension *int64 `json:"-"`
+	Transcendent               *bool  `json:"-"`
+	Timelapses                 *int64 `json:"-"`
 }
 
 type timelapseSave struct {
@@ -33,22 +38,37 @@ type timelapseSave struct {
 	UniqueID                                string `json:"uniqueId"`
 	CurrentZoneHeight, Rubies, Autoclickers json.Number
 	TotalHeroSoulsFromAscensions            json.RawMessage
+	Timelapses                              json.RawMessage
 	Stats                                   struct {
 		CurrentAscension struct{ HeroSoulsStart json.Number }
 	} `json:"stats"`
 }
 
+type timelapseReadMode uint8
+
+const (
+	rubyWallet timelapseReadMode = iota
+	timelapseForecast
+	offerObservation
+)
+
 // ReadRubyState also works immediately after Transcension, when there is no
 // starting soul capital for a forecast. It never grants spending permission.
 func ReadRubyState(ctx context.Context, exported []byte) (TimelapseState, error) {
-	return readTimelapseSave(ctx, exported, true)
+	return readTimelapseSave(ctx, exported, rubyWallet)
 }
 
 func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, error) {
-	return readTimelapseSave(ctx, exported, false)
+	return readTimelapseSave(ctx, exported, timelapseForecast)
 }
 
-func readTimelapseSave(ctx context.Context, exported []byte, walletOnly bool) (TimelapseState, error) {
+// ReadOfferState checks exported balances and progression independently of
+// the capital needed to predict how many zones a Timelapse could skip.
+func ReadOfferState(ctx context.Context, exported []byte) (TimelapseState, error) {
+	return readTimelapseSave(ctx, exported, offerObservation)
+}
+
+func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadMode) (TimelapseState, error) {
 	var out TimelapseState
 	payload, err := decodeSavePayload(ctx, exported)
 	if err != nil {
@@ -88,17 +108,35 @@ func readTimelapseSave(ctx context.Context, exported []byte, walletOnly bool) (T
 		return TimelapseState{}, fmt.Errorf("unsupported Timelapse zone/clicker state")
 	}
 	out.AscensionID = fmt.Sprintf("%d/%d", trans, resets)
-	if walletOnly {
+	if mode == rubyWallet {
 		return out, nil
 	}
+	if mode == offerObservation {
+		out.Transcendent = save.Transcendent
+		if raw := save.AscensionsThisTranscension; raw != "" {
+			n, err := gildInteger(raw, "Ascensions this Transcension")
+			if err != nil {
+				return TimelapseState{}, err
+			}
+			out.AscensionsThisTranscension = &n
+		}
+		// Record a raw delta without assuming the counter's units.
+		var count json.Number
+		if json.Unmarshal(save.Timelapses, &count) == nil {
+			if n, err := gildInteger(count, "timelapses"); err == nil {
+				out.Timelapses = &n
+			}
+		}
+	}
 	souls, err := Value(string(save.Stats.CurrentAscension.HeroSoulsStart))
-	if err != nil || souls.Sign() <= 0 {
+	if err == nil && souls.Sign() > 0 {
+		mantissa := new(big.Float)
+		exponent := souls.MantExp(mantissa)
+		m, _ := mantissa.Float64()
+		out.LogAscensionStartSouls = math.Log10(m) + float64(exponent)*math.Log10(2)
+	} else if mode == timelapseForecast {
 		return TimelapseState{}, fmt.Errorf("Ascension-start soul capital unavailable")
 	}
-	mantissa := new(big.Float)
-	exponent := souls.MantExp(mantissa)
-	m, _ := mantissa.Float64()
-	out.LogAscensionStartSouls = math.Log10(m) + float64(exponent)*math.Log10(2)
 	// Optional capital for the reference allocation check. A missing or
 	// malformed value must not suppress the independent zone or QA forecasts.
 	var total json.Number

@@ -3,9 +3,7 @@ package timelapse
 import (
 	"context"
 	"errors"
-	"maps"
 	"math/big"
-	"slices"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 )
@@ -29,40 +27,15 @@ func PreviewAfterQuickAscension(ctx context.Context, before, after []byte, exact
 	if !ok || !reward.IsInt() || reward.Cmp(big.NewRat(7, 1)) < 0 {
 		return empty, errors.New("invalid Quick Ascension reward")
 	}
-	old, err := ancientcalc.ReadTimelapseState(ctx, before)
+	observed, err := CompareOfferOutcome(ctx, before, after, 0, QuickAscensionRubyCost)
 	if err != nil {
 		return empty, err
 	}
-	next, err := ancientcalc.ReadTimelapseState(ctx, after)
-	if err != nil {
-		return empty, err
+	if observed.Build != QuickAscensionBuild {
+		return empty, errors.New("unsupported Quick Ascension build for replanning")
 	}
-	if old.ProfileID != next.ProfileID || old.Build != QuickAscensionBuild || next.Build != old.Build ||
-		old.Zone != next.Zone || old.HighestZone != next.HighestZone || old.AutoClickers != next.AutoClickers ||
-		!maps.Equal(old.Ancients, next.Ancients) || !maps.Equal(old.Outsiders, next.Outsiders) {
-		return empty, errors.New("Quick Ascension profile, build or progression changed")
-	}
-	if old.Rubies < QuickAscensionRubyCost || next.Rubies != old.Rubies-QuickAscensionRubyCost {
-		return empty, errors.New("Quick Ascension ruby debit mismatch")
-	}
-	// The gild reader validates every hero and retains the original soul
-	// decimal. No transfer or purchase is requested by reading these plans.
-	prior, err := ancientcalc.CalculateGilds(ctx, before, "0")
-	if err != nil {
-		return empty, err
-	}
-	current, err := ancientcalc.CalculateGilds(ctx, after, "0")
-	if err != nil {
-		return empty, err
-	}
-	if current.Ascensions != prior.Ascensions+1 || current.Transcensions != prior.Transcensions ||
-		current.TranscensionTimestamp != prior.TranscensionTimestamp || prior.Target.ID == 0 ||
-		!slices.Equal(prior.Heroes, current.Heroes) {
-		return empty, errors.New("Quick Ascension counters or heroes mismatch")
-	}
-	wallet, validBefore := new(big.Rat).SetString(prior.Souls)
-	credited, validAfter := new(big.Rat).SetString(current.Souls)
-	if !validBefore || !validAfter || credited.Sub(credited, wallet).Cmp(reward) != 0 {
+	credited, ok := new(big.Rat).SetString(observed.HeroSoulsDelta)
+	if !ok || credited.Cmp(reward) != 0 {
 		return empty, errors.New("Quick Ascension Hero Soul credit mismatch")
 	}
 	plan, err := ancientcalc.CalculateBuild(ctx, after, options)

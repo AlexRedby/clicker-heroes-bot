@@ -85,13 +85,17 @@ func TestEconomicsAndRowInvariants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if poor.Rubies != 0 {
+	if poor.Rubies != 0 || poor.FirstIdleGain <= 0 || poor.FirstIdleGain > 20000 {
 		t.Fatalf("poor-value return unexpectedly buys %+v", poor)
 	}
 	for _, hs := range []float64{400, 1000, 6400, 25600} {
 		plan, err := Calculate(context.Background(), Input{LogHeroSouls: hs, AutoClickers: 4})
 		if err != nil {
 			t.Fatal(err)
+		}
+		first := plan.Rows[0]
+		if first.Hours > 0 && min(plan.FirstIdleGain, first.Hours*4500) != first.Zone-first.StartZone {
+			t.Fatalf("immediate gain %d inconsistent with first offer %+v", plan.FirstIdleGain, first)
 		}
 		cost, last := 0, 40
 		for _, row := range plan.Rows {
@@ -135,7 +139,7 @@ func TestAlreadyBeyondIdealCapDoesNotForecastGoingBackward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Rubies != 0 || len(f.Rows) != 1 || f.Rows[0].Zone < 20000 || f.Rows[0].WaitSeconds != 0 {
+	if f.Rubies != 0 || f.FirstIdleGain != 0 || len(f.Rows) != 1 || f.Rows[0].Zone < 20000 || f.Rows[0].WaitSeconds != 0 {
 		t.Fatal(f)
 	}
 }

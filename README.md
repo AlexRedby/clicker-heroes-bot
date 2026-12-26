@@ -157,7 +157,9 @@ Combat goals shorten the requested interval between ordinary monster clicks from
 go run . -mode run -progression -export-dir "path/to/export" -timelapse -stats
 ```
 
-`-timelapse` evaluates the next step from fresh gameplay exports. It can request a forecast-only export during ordinary play after the zone advances, with a five-minute cooldown between those exports. When the forecast identifies a Timelapse, it checks the free Auto Clicker count and the current zone, opens the Ruby Shop and the duration chooser, reads the displayed price and balance, then closes both screens. The report shows the estimated zones, measured Active time when available, and missing preparation. Offer checks never spend rubies, detach clickers, switch builds or move gilds. F8 or a changed window cancels the visit.
+`-timelapse` reuses fresh progression exports. During an ordinary climb the bot waits for the next predicted Timelapse zone before requesting a dedicated export, with a five-minute cooldown between requests. A forecast without a useful offer leaves the climb uninterrupted until another gameplay export.
+
+When a Timelapse is worth checking, the bot reads the free Auto Clicker count and the current zone, opens the Ruby Shop and the duration chooser, reads the price and balance, then closes both screens. It also checks the Quick Ascension reward on the same Shop frame when an estimate is available. The duration check proceeds independently if that read fails. The report shows the estimated zones, measured Active time when available, and missing preparation. Offer checks never spend rubies, detach clickers, switch builds or move gilds. F8 or a changed window cancels the visit.
 
 By default no spending allowance is created. To test affordability on a supported platform, add `-ruby-budget 300 -ruby-reserve 500 -ruby-per-ascension 100`. This example limits the total to 300 rubies, protects a balance of 500 and caps each ordinary Ascension at 100. Omitting the last option sets the cap to the total. These checks cover Timelapse and Quick Ascension offers only. `-mercenaries` can spend rubies independently on revivals.
 
@@ -179,7 +181,20 @@ To read a saved English Ruby Shop or Timelapse selector screenshot offline, use 
 go run . -mode timelapse-plan -screenshot "artifacts/shop.png"
 ```
 
-The JSON includes the ruby balance and visible offers. Add `-save "path/to/fresh-save.txt"` to include the forecast and compare balances (`balanceMatches`). The displayed Quick Ascension reward is rounded. During ordinary play the bot can close the active shop window and resume play. It never selects a paid offer.
+Add `-save "path/to/fresh-save.txt"` to compare the visible ruby balance with the export. For a matching Ruby Shop balance, `quickAscensionComparison` checks the reward at the displayed precision. On Steam build `1.0e12-5684`, `referenceOnly` marks a comparison with the `1.0e12-6144` model. A match cannot establish the exact reward or enable a purchase.
+
+`forecast.firstIdleGain` estimates the immediate gain under ideal Hybrid preparation, before duration limits and the minimum gain threshold. When saved levels are available, `nogardnit` estimates the idle DPS multiplier with one free Auto Clicker and with all owned clickers free. Only the HUD can confirm how many are currently free. The effect inside a Timelapse still needs verification.
+
+### Compare an observed offer offline
+
+Use adjacent exports from the same run and a screenshot of the offer taken before the ruby debit. For a Timelapse, use the duration chooser and specify the selected hours (`8`, `24`, `48` or `168`). For Quick Ascension, use the main Ruby Shop.
+
+```sh
+go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/durations.png -after-save "path/to/after.txt" -timelapse-hours 8
+go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/shop.png -after-save "path/to/after.txt"
+```
+
+The report checks the profile, build, reset counters, hero progression and exact ruby debit. For Timelapse, `outcome.zonesMinusForecast` compares the saved zone change with the estimate capped at the selected duration. A positive value means the run advanced farther than predicted. For Quick Ascension, `outcome.heroSoulsDelta` uses the saved decimal balances and `soulCreditMatchesDisplay` compares that credit with the displayed reward. A missing forecast is reported as `forecastError` without discarding the observed changes. Keep the native result screen as separate evidence. These commands read local files only and never update the spending ledger.
 
 ### Ancient purchases
 
@@ -237,6 +252,12 @@ To replay the private macOS window captures, extract the original PNGs with thei
 
 ```sh
 CH_SCREEN_DIR=artifacts/window-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestNative(WindowFrames|WelcomeRecovery|RosterFrames)|TestRubyShop|TestDimmedHUD|TestObscuredOverlays|TestTimelapsePreview'
+```
+
+To replay the optional offer tests, point `CH_OFFER_SCREEN_DIR` at the private capture folder containing the original `offer-before.png`, `offer-shop.png`, `offer-durations.png`, `offer-shop-restored.png` and `offer-return.png` files. The outcome tests pair the screenshots with synthetic saves.
+
+```sh
+CH_OFFER_SCREEN_DIR=artifacts/offer-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestTimelapseOfferNativeReplay|TestShopOutcomeNativeScreensAndSyntheticSaves' -count=1
 ```
 
 ## Project layout

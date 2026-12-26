@@ -756,7 +756,7 @@ func planAncientsBuildWithPrice(ctx context.Context, save ancientSave, reserve s
 	if spent.Sign() < 0 || spent.Cmp(available) > 0 {
 		return p, errors.New("calculated spend exceeds available Hero Souls")
 	}
-	p.Souls, p.Reserve = planDecimal(souls), planDecimal(reserved)
+	p.Souls, p.Reserve = ExactDecimal(souls), ExactDecimal(reserved)
 	if investedKnown {
 		p.Invested = aString(invested)
 	}

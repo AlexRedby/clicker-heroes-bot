@@ -1,0 +1,134 @@
+package timelapse
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math/big"
+	"slices"
+
+	"clicker-heroes-bot/internal/ancientcalc"
+)
+
+// SteamBuild supports observations independently of the desktop forecast.
+const SteamBuild = "1.0e12-5684"
+
+// OfferOutcome reports observations at the precision stored in two exports.
+type OfferOutcome struct {
+	Build                  string   `json:"build"`
+	Kind                   string   `json:"kind"`
+	Hours                  int      `json:"hours"`
+	RubyDebit              uint64   `json:"rubyDebit"`
+	ZoneDelta              int64    `json:"zoneDelta"`
+	HighestZoneDelta       int64    `json:"highestZoneDelta"`
+	TimelapsesCounterDelta *int64   `json:"timelapsesCounterDelta,omitempty"`
+	HeroSoulsDelta         string   `json:"heroSoulsDelta,omitempty"`
+	Limitations            []string `json:"limitations"`
+}
+
+// CompareOfferOutcome compares two supplied exports for diagnostics. Hours is
+// zero for Quick Ascension. The caller must obtain price from the matching shop
+// screenshot. Attribution requires timely captures and native result evidence.
+// This comparison cannot authorize input or settle a ruby reservation.
+func CompareOfferOutcome(ctx context.Context, before, after []byte, hours int, price int) (OfferOutcome, error) {
+	var empty OfferOutcome
+	if hours != 0 && offerForHours(hours).Hours == 0 {
+		return empty, errors.New("unsupported Timelapse duration")
+	}
+	if price <= 0 {
+		return empty, errors.New("positive observed offer price required")
+	}
+	if hours == 0 && price != QuickAscensionRubyCost {
+		return empty, errors.New("unexpected Quick Ascension price")
+	}
+
+	prior, err := ancientcalc.ReadOfferState(ctx, before)
+	if err != nil {
+		return empty, fmt.Errorf("before export: %w", err)
+	}
+	current, err := ancientcalc.ReadOfferState(ctx, after)
+	if err != nil {
+		return empty, fmt.Errorf("after export: %w", err)
+	}
+	if current.ProfileID != prior.ProfileID || current.Build != prior.Build {
+		return empty, errors.New("offer profile or build changed")
+	}
+	// These builds share the exported hero roster shape. Only saved fields
+	// from the reader are used here, independently of any forecast effects.
+	if prior.Build != QuickAscensionBuild && prior.Build != SteamBuild {
+		return empty, errors.New("unsupported offer outcome build")
+	}
+	if current.AutoClickers != prior.AutoClickers ||
+		!maps.Equal(prior.Ancients, current.Ancients) || !maps.Equal(prior.Outsiders, current.Outsiders) {
+		return empty, errors.New("offer Auto Clicker ownership or Ancient/Outsider levels changed")
+	}
+	if current.Rubies > prior.Rubies || prior.Rubies-current.Rubies != uint64(price) {
+		return empty, errors.New("saved ruby debit does not match the observed offer price")
+	}
+
+	priorRun, err := ancientcalc.CalculateGilds(ctx, before, "0")
+	if err != nil {
+		return empty, fmt.Errorf("before export: %w", err)
+	}
+	currentRun, err := ancientcalc.CalculateGilds(ctx, after, "0")
+	if err != nil {
+		return empty, fmt.Errorf("after export: %w", err)
+	}
+	if currentRun.Transcensions != priorRun.Transcensions || currentRun.TranscensionTimestamp != priorRun.TranscensionTimestamp {
+		return empty, errors.New("offer Transcension context changed")
+	}
+
+	if a, b := prior.Transcendent, current.Transcendent; (a == nil) != (b == nil) || a != nil && *a != *b {
+		return empty, errors.New("offer Transcension status changed")
+	}
+	if a, b := prior.AscensionsThisTranscension, current.AscensionsThisTranscension; (a == nil) != (b == nil) ||
+		a != nil && *b-*a != currentRun.Ascensions-priorRun.Ascensions {
+		return empty, errors.New("inconsistent Ascension counters within this Transcension")
+	}
+
+	out := OfferOutcome{
+		Build: prior.Build, Kind: "timelapse", Hours: hours, RubyDebit: prior.Rubies - current.Rubies,
+		ZoneDelta: current.Zone - prior.Zone, HighestZoneDelta: current.HighestZone - prior.HighestZone,
+		Limitations: []string{"Attributing saved changes to the offer requires adjacent captures and a matching native result."},
+	}
+	if prior.Timelapses != nil && current.Timelapses != nil {
+		delta := *current.Timelapses - *prior.Timelapses
+		out.TimelapsesCounterDelta = &delta
+	}
+	heroesUnchanged := slices.Equal(priorRun.Heroes, currentRun.Heroes)
+	if hours != 0 {
+		if currentRun.Ascensions != priorRun.Ascensions || out.ZoneDelta < 0 || out.HighestZoneDelta < 0 {
+			return empty, errors.New("Timelapse reset count changed or zone progression regressed")
+		}
+		for i, old := range priorRun.Heroes {
+			next := currentRun.Heroes[i]
+			if next.Level < old.Level || next.Locked && !old.Locked {
+				return empty, errors.New("Timelapse hero progression regressed")
+			}
+		}
+		if out.ZoneDelta > int64(hours*MaxZonesPerHour) {
+			out.Limitations = append(out.Limitations, "Zone gain exceeds the duration limit of the reference forecast.")
+		}
+		if !heroesUnchanged {
+			out.Limitations = append(out.Limitations, "Heroes or gilds changed between exports, which limits attribution to the offer.")
+		}
+		return out, nil
+	}
+
+	if currentRun.Ascensions != priorRun.Ascensions+1 {
+		return empty, errors.New("Quick Ascension requires one additional world reset count")
+	}
+	if out.ZoneDelta != 0 || out.HighestZoneDelta != 0 || priorRun.Target.ID == 0 || !heroesUnchanged {
+		return empty, errors.New("Quick Ascension zone, highest zone or heroes changed")
+	}
+	oldWallet, okBefore := new(big.Rat).SetString(priorRun.Souls)
+	newWallet, okAfter := new(big.Rat).SetString(currentRun.Souls)
+	if !okBefore || !okAfter || newWallet.Sub(newWallet, oldWallet).Sign() <= 0 {
+		return empty, errors.New("Quick Ascension requires a positive saved Hero Soul credit")
+	}
+	out.Kind = "quick-ascension"
+	out.HeroSoulsDelta = ancientcalc.ExactDecimal(newWallet)
+	out.Limitations = append(out.Limitations, "The Hero Soul delta reflects the decimal precision in the exports.")
+	return out, nil
+}

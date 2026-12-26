@@ -94,17 +94,11 @@ func Assess(now time.Time, policy Policy, prep Preparation, row Row) Readiness {
 	if row.Hours == 0 {
 		return fail("ordinary progression row")
 	}
-	price := 0
-	for _, offer := range Offers() {
-		if row.Hours == offer.Hours {
-			price = offer.Rubies
-			break
-		}
-	}
+	price := offerForHours(row.Hours).Rubies
 	if price == 0 {
 		return fail("unsupported duration")
 	}
-	if row.Rubies != price || row.Hero == "" || row.Level < 1 || prep.Zone < 1 || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*4500 {
+	if row.Rubies != price || row.Hero == "" || row.Level < 1 || prep.Zone < 1 || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*MaxZonesPerHour {
 		return fail("invalid or stale forecast row")
 	}
 	age := policy.MaxEvidenceAge

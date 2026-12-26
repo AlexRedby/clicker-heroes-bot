@@ -55,9 +55,12 @@ type Row struct {
 }
 
 type Forecast struct {
-	Reference string `json:"reference"`
-	Rows      []Row  `json:"rows"`
-	Rubies    int    `json:"rubies"`
+	// FirstIdleGain is the ideal immediate gain before the duration cap and
+	// efficiency threshold. It also covers offers the strategy would skip.
+	FirstIdleGain int    `json:"firstIdleGain"`
+	Reference     string `json:"reference"`
+	Rows          []Row  `json:"rows"`
+	Rubies        int    `json:"rubies"`
 	// No mercenary earnings are subtracted from costs; earnings are not permission.
 	Assumptions []string `json:"assumptions"`
 }
@@ -116,6 +119,9 @@ func Calculate(ctx context.Context, in Input) (Forecast, error) {
 		level := heroLevel(gold, hero, kind)
 		m.highest = bossAligned(m.idleZone(heroDPS(hero, level, kind, m.gilds)))
 		gained := m.highest - start
+		if iteration == 0 {
+			out.FirstIdleGain = max(0, gained)
+		}
 		hours, cost, capacity := offer(gained, in.MinZones)
 		if hours > 0 {
 			gained = min(gained, capacity)
@@ -178,6 +184,9 @@ func displayHero(hero string) string {
 	return hero
 }
 
+// MaxZonesPerHour is the desktop reference limit for each Timelapse.
+const MaxZonesPerHour = 4500
+
 type Offer struct {
 	Hours, Rubies int
 	minGain       int
@@ -188,6 +197,15 @@ func Offers() [4]Offer {
 	return [...]Offer{{8, 100, 0}, {24, 200, 72000}, {48, 300, 162000}, {168, 500, 360000}}
 }
 
+func offerForHours(hours int) Offer {
+	for _, o := range Offers() {
+		if o.Hours == hours {
+			return o
+		}
+	}
+	return Offer{}
+}
+
 func offer(gain, minimum int) (hours, cost, capacity int) {
 	if gain <= minimum {
 		return
@@ -195,8 +213,8 @@ func offer(gain, minimum int) (hours, cost, capacity int) {
 	offers := Offers()
 	for i := len(offers) - 1; i >= 0; i-- {
 		o := offers[i]
-		if gain >= o.minGain && minimum <= o.Hours*4500 {
-			return o.Hours, o.Rubies, o.Hours * 4500
+		if gain >= o.minGain && minimum <= o.Hours*MaxZonesPerHour {
+			return o.Hours, o.Rubies, o.Hours * MaxZonesPerHour
 		}
 	}
 	return

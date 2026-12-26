@@ -134,6 +134,23 @@ func readTimelapseOffer(ctx context.Context, job analysisJob, out *observation) 
 	}
 }
 
+// A successful read may cross the Shop-to-chooser layout change. Keep it
+// bound to the exact frame that submitted the free entry during this visit.
+func (p *gamePipeline) acceptQuickOffer(out observation, now time.Time) {
+	t := p.options.timelapse
+	if t == nil || t.check == nil || t.check.visit == nil || out.err != nil || out.rubyShop.Dialog != "shop" {
+		return
+	}
+	c, v, f := t.check, t.check.visit, out.frame
+	if v.step != readTimelapsePrice || f.id != v.after || f.generation != p.generation || !now.Before(c.deadline) ||
+		f.context.window != c.source.context.window || f.context.bounds != c.source.context.bounds ||
+		f.context.geometry != c.source.context.geometry {
+		return
+	}
+	v.preview.observeShop(out.rubyShop)
+	fmt.Println(v.preview.quickOfferReport())
+}
+
 func (p *gamePipeline) acceptTimelapseOffer(out observation, now time.Time) {
 	p.expireTimelapseCheck(now)
 	t := p.options.timelapse
@@ -142,7 +159,7 @@ func (p *gamePipeline) acceptTimelapseOffer(out observation, now time.Time) {
 	}
 	c := t.check
 	v := c.visit
-	if v.job != out.frame.id {
+	if v.job == 0 || v.job != out.frame.id {
 		return
 	}
 	if out.frame.layout != p.layout || out.frame.context != p.frame.context {
@@ -212,6 +229,11 @@ func (p *gamePipeline) timelapseOfferSent(a gameAction) {
 			v.step = openTimelapseChooser
 		case openTimelapseChooser:
 			v.step = readTimelapsePrice
+			// Reuse the exact Shop frame whose free asterisk was rechecked
+			// at dispatch. Never wait for this read before opening the chooser.
+			if t.quickJobs != nil && (v.preview.QuickAscension != nil || v.preview.steamReference != "") {
+				replaceJob(t.quickJobs, analysisJob{frame: a.frame})
+			}
 		}
 	}
 }
@@ -248,7 +270,7 @@ func (p *gamePipeline) planTimelapseOfferExport(now time.Time) bool {
 	last := p.state[progressionAnalysis]
 	if last.progression.Zone < 1 || last.frame.context != f.context || last.frame.layout != f.layout ||
 		last.frame.at.After(now) || now.Sub(last.frame.at) > 10*time.Second ||
-		int64(last.progression.Zone) <= t.lastOfferZone {
+		t.nextOfferZone == 0 || int64(last.progression.Zone) < t.nextOfferZone {
 		return false
 	}
 	t.nextOfferExport = now.Add(5 * time.Minute)

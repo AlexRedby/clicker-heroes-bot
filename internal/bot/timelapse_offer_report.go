@@ -50,6 +50,14 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 	}
 	if free >= 0 {
 		fmt.Fprintf(&b, ". Auto Clickers %d free / %d owned", free, v.State.AutoClickers)
+		if n := v.Nogardnit; n != nil {
+			if multiplier := n.WithFree(free); multiplier != "" {
+				fmt.Fprintf(&b, ", estimated Nogardnit idle DPS x%s", multiplier)
+				if free < n.Owned {
+					fmt.Fprintf(&b, " (x%s with all free)", n.WithAllFree)
+				}
+			}
+		}
 		if int64(free) < v.State.AutoClickers {
 			b.WriteString(", forecast assumes the entire pool is free")
 		}
@@ -111,4 +119,21 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 	}
 	b.WriteByte('.')
 	return b.String()
+}
+
+func (p *timelapsePreview) quickOfferReport() string {
+	ui := p.Shop
+	offer := fmt.Sprintf("Quick Ascension offer on %s at HZE %d: %s Hero Souls for %d rubies", p.State.Build, p.State.HighestZone, ui.QuickAscensionReward, ui.QuickAscensionPrice)
+	if p.BalanceMatches != nil && !*p.BalanceMatches {
+		return offer + ". Ruby balance changed, skipping comparison."
+	}
+	q := p.QuickComparison
+	if q == nil {
+		return offer + ". No comparable estimate."
+	}
+	comparison := "differs from"
+	if q.MatchesDisplay {
+		comparison = "agrees with"
+	}
+	return fmt.Sprintf("%s. Display %s the %s estimate of %s at the shown precision (preview only).", offer, comparison, q.ModelBuild, q.HeroSoulsEstimate)
 }

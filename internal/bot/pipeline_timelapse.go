@@ -18,11 +18,11 @@ import (
 // clicker reservation. Forecast workers never own input or ledger access.
 type timelapseRun struct {
 	budget          *rubyBudget
-	jobs            chan analysisJob
+	jobs, quickJobs chan analysisJob
 	resetZone       int
 	check           *timelapseCheck
 	nextOfferExport time.Time
-	lastOfferZone   int64
+	nextOfferZone   int64
 }
 
 type timelapseSource struct {
@@ -127,7 +127,7 @@ func (p *gamePipeline) timelapseReset() {
 	if t := p.options.timelapse; t != nil {
 		p.cancelTimelapseCheck()
 		t.resetZone = 1
-		t.lastOfferZone = 0
+		t.nextOfferZone = 0
 		t.nextOfferExport = time.Time{}
 	}
 }
@@ -172,7 +172,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		fmt.Println("Timelapse: no verified source for this export")
 		return
 	}
-	t.lastOfferZone = s.wallet.Zone
+	t.nextOfferZone = 0
 	if t.nextOfferExport.IsZero() {
 		t.nextOfferExport = now.Add(time.Minute)
 	}
@@ -240,20 +240,29 @@ func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 		return
 	}
 	if v == nil || v.Hybrid.SaveHash != c.saveHash || v.State.ProfileID != c.wallet.ProfileID ||
-		v.State.AscensionID != c.wallet.AscensionID || v.State.Zone != c.wallet.Zone || v.State.Rubies != c.wallet.Rubies ||
+		v.State.AscensionID != c.wallet.AscensionID || v.State.Zone != c.wallet.Zone || v.State.HighestZone != c.wallet.HighestZone || v.State.Rubies != c.wallet.Rubies ||
 		v.State.Build != c.wallet.Build || v.State.AutoClickers != c.wallet.AutoClickers || v.Gilds != nil && v.Gilds.SaveHash != c.saveHash {
 		p.cancelTimelapseCheck()
 		return
 	}
 	if q := v.QuickAscension; q != nil && q.RushWindow {
-		fmt.Printf("Quick Ascension preview: ~%s Hero Souls for %d rubies, %s. Shop input disabled.\n", q.HeroSoulsEstimate, q.Rubies, c.budgetStatus(q.Rubies))
+		fmt.Printf("Quick Ascension preview: ~%s Hero Souls for %d rubies, %s. Purchases disabled.\n", q.HeroSoulsEstimate, q.Rubies, c.budgetStatus(q.Rubies))
 	}
 	if len(v.Forecast.Rows) == 0 || v.Forecast.Rows[0].Hours == 0 {
-		fmt.Println("Timelapse: ordinary progression first")
+		// Shared saves always refresh the forecast. Only interrupt a climb
+		// for a dedicated export once a predicted offer is within reach.
+		for _, row := range v.Forecast.Rows {
+			if row.Hours > 0 {
+				t.nextOfferZone = max(c.wallet.Zone+1, int64(row.StartZone))
+				break
+			}
+		}
+		fmt.Printf("Timelapse: ordinary progression first (ideal immediate gain before duration limits: %d zones)\n", v.Forecast.FirstIdleGain)
 		p.cancelTimelapseCheck()
 		return
 	}
 	row := v.Forecast.Rows[0]
+	t.nextOfferZone = c.wallet.Zone + 1
 	fmt.Println(c.summary(v, row))
 	if row.Rubies <= 0 || !bootstrapHeroes(p.frame.context) || !p.offerLaneFree() {
 		p.cancelTimelapseCheck()

@@ -27,6 +27,8 @@ func Main() {
 	mode := flag.String("mode", "help", "help, shot, click, run, ancients-plan, relics-plan, transcension-plan, timelapse-plan, or achievements-plan")
 	output := flag.String("out", "artifacts/screenshot.png", "screenshot file for shot or preview JSON for transcension-plan, timelapse-plan or achievements-plan mode")
 	save := flag.String("save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
+	afterSave := flag.String("after-save", "", "subsequent export for offline comparison with -save and -screenshot in timelapse-plan")
+	timelapseHours := flag.Int("timelapse-hours", 0, "observed duration for -after-save (8, 24, 48, 168 hours, or 0 for Quick Ascension)")
 	activeZonesPerHour := flag.Float64("active-zones-per-hour", 0, "observed Active return rate from -stats for timelapse-plan (0 omits the time estimate)")
 	achievementGoals := flag.String("achievement-goals", "", "ordered goal state/config JSON for achievements-plan or run (run persists progress)")
 	screenshot := flag.String("screenshot", "", "existing Outsiders (transcension-plan) or Ruby Shop (timelapse-plan) screenshot, read only")
@@ -41,7 +43,7 @@ func Main() {
 	interval := flag.Duration("interval", 100*time.Millisecond, "time between optional monster clicks in run mode")
 	fishInterval := flag.Duration("fish-interval", time.Second, "time between fish and golden bauble scans in run mode")
 	progression := flag.Bool("progression", false, "automate heroes, skills, owned Auto Clickers, gild gifts, boss progression, Ascension and Ancients; requires -export-dir")
-	prepare := flag.Bool("timelapse", false, "assess Timelapse preparation on shared progression exports without shop input")
+	prepare := flag.Bool("timelapse", false, "inspect Timelapse and Quick Ascension offers during progression without buying")
 	allowance := flag.Uint64("ruby-budget", 0, "total ruby allowance for offer checks across restarts (0 means preview only)")
 	protected := flag.Uint64("ruby-reserve", 0, "minimum ruby balance to retain when evaluating offers")
 	capPerRun := flag.Uint64("ruby-per-ascension", 0, "ruby limit between verified resets (defaults to the total allowance)")
@@ -64,6 +66,9 @@ func Main() {
 	tl, tlErr := configureTimelapse(*mode, *prepare, *allowance, *protected, *capPerRun, *ancientPlanOutput, *achievementGoals)
 	if tlErr != nil {
 		log.Fatal(tlErr)
+	}
+	if (*afterSave != "" || *timelapseHours != 0) && *mode != "timelapse-plan" {
+		log.Fatal("-after-save and -timelapse-hours require timelapse-plan")
 	}
 	if *activeZonesPerHour != 0 && (*mode != "timelapse-plan" || *activeZonesPerHour < 0 || math.IsNaN(*activeZonesPerHour) || math.IsInf(*activeZonesPerHour, 0)) {
 		log.Fatal("-active-zones-per-hour requires timelapse-plan and a positive finite measurement")
@@ -135,7 +140,9 @@ func Main() {
 		case "achievements-plan":
 			err = previewAchievements(ctx, *save, *achievementGoals, path, os.Stdout)
 		case "timelapse-plan":
-			err = previewTimelapse(ctx, *save, *screenshot, path, os.Stdout, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k}, *activeZonesPerHour)
+			in := timelapseInputs{save: *save, screenshot: *screenshot, afterSave: *afterSave, hours: *timelapseHours}
+			options := ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k}
+			err = previewTimelapse(ctx, in, path, os.Stdout, options, *activeZonesPerHour)
 		case "transcension-plan":
 			if *screenshot != "" {
 				err = previewOutsiders(ctx, *save, *screenshot, path, os.Stdout)

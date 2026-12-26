@@ -138,7 +138,7 @@ func TestTimelapseRunReleasesAndRejectsLateResults(t *testing.T) {
 	f := clickerPreparationFrame(t)
 	f.context.window = "game"
 	now := time.Now()
-	for _, tc := range []string{"F8", "new export", "timeout", "window", "old save", "ordinary", "failed forecast", "different wallet", "controlled reset", "no forecast"} {
+	for _, tc := range []string{"F8", "new export", "timeout", "window", "old save", "ordinary", "failed forecast", "different wallet", "different HZE", "controlled reset", "no forecast"} {
 		t.Run(tc, func(t *testing.T) {
 			wallet := rubyBudgetState("1/4", 40)
 			wallet.AutoClickers = 3
@@ -155,6 +155,8 @@ func TestTimelapseRunReleasesAndRejectsLateResults(t *testing.T) {
 				preview.Forecast.Rows[0].Hours = 0
 			case "failed forecast":
 				out.err = errors.New("bad forecast")
+			case "different HZE":
+				preview.State.HighestZone++
 			case "different wallet":
 				preview.State.Rubies++
 			case "no forecast":
@@ -236,4 +238,50 @@ func TestTimelapseExportOptInAndReceiptIsolation(t *testing.T) {
 			t.Fatal("default path changed")
 		}
 	}
+}
+
+func TestTimelapseExportWaitsForForecastWindow(t *testing.T) {
+	f := testPipelineFrame()
+	f.context.heroes = true
+	opt := &timelapseRun{jobs: make(chan analysisJob, 1)}
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: opt, export: &saveExportOptions{}})
+	p.export.requested = false
+	p.frame, p.layout = f, f.layout
+	accept := func(zone int64, rows ...timelapse.Row) {
+		t.Helper()
+		wallet := rubyBudgetState("1/1", zone)
+		p.acceptTimelapseSave(exportResult{at: f.at, forecast: &timelapseSource{wallet: wallet, data: []byte("synthetic"), saveHash: "hash"}}, f, f.at)
+		if len(opt.jobs) != 1 {
+			t.Fatal("a normal export did not refresh the forecast")
+		}
+		job := <-opt.jobs
+		preview := &timelapsePreview{Strategy: timelapse.Strategy{State: wallet, Hybrid: ancientcalc.BuildPlan{SaveHash: "hash"}, Forecast: timelapse.Forecast{Rows: rows}}}
+		p.acceptTimelapseForecast(observation{frame: job.frame, forecast: preview}, f.at)
+	}
+	check := func(zone int, want bool) {
+		t.Helper()
+		p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Zone: zone}}
+		if got := p.planTimelapseOfferExport(f.at); got != want || p.export.requested != want {
+			t.Fatalf("dedicated export at zone %d = %t, want %t", zone, got, want)
+		}
+	}
+	accept(40, timelapse.Row{StartZone: 40, Zone: 1000})
+	f.at = f.at.Add(10 * time.Minute)
+	check(2000, false)
+	accept(2000, timelapse.Row{StartZone: 2000, Zone: 3000}, timelapse.Row{StartZone: 3000, Hours: 8})
+	check(2999, false)
+	check(3000, true)
+	p.export = saveExporter{}
+	f.at = f.at.Add(10 * time.Minute)
+	p.acceptTimelapseSave(exportResult{at: f.at, forecast: &timelapseSource{wallet: rubyBudgetState("1/1", 3000), data: []byte("synthetic"), saveHash: "hash"}}, f, f.at)
+	if len(opt.jobs) != 1 {
+		t.Fatal("failed to schedule forecast")
+	}
+	job := <-opt.jobs
+	p.acceptTimelapseForecast(observation{frame: job.frame, err: errors.New("no capital")}, f.at)
+	check(3001, false)
+	accept(3000, timelapse.Row{StartZone: 3000, Zone: 3001}, timelapse.Row{Hours: 8, StartZone: 3001})
+	p.timelapseReset()
+	f.at = f.at.Add(10 * time.Minute)
+	check(3001, false)
 }

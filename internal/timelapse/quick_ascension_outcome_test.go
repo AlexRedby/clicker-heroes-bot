@@ -88,3 +88,12 @@ func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
 		t.Fatal("canceled comparison", err)
 	}
 }
+
+func TestQuickAscensionSteamComparisonCannotReplan(t *testing.T) {
+	steam := func(s map[string]any) { s["readPatchNumber"] = SteamBuild }
+	before, after := qaExport(t, false, steam), qaExport(t, true, steam)
+	got, err := PreviewAfterQuickAscension(t.Context(), before, after, "7", ancientcalc.BuildOptions{Reserve: "10%"})
+	if err == nil || got.SaveHash != "" {
+		t.Fatal("observations on an unverified build produced an Ancient plan")
+	}
+}

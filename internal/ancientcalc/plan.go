@@ -53,8 +53,8 @@ func spendableSouls(wallet, reserve *big.Rat) *big.Float {
 	return aNew().SetMode(big.ToNegativeInf).SetInt(new(big.Int).Quo(available.Num(), available.Denom()))
 }
 
-// Keep compact scientific notation whenever it preserves the exact ledger.
-func planDecimal(amount *big.Rat) string {
+// ExactDecimal formats a finite decimal, using scientific notation when it preserves the exact value.
+func ExactDecimal(amount *big.Rat) string {
 	short := aString(aNew().SetRat(amount))
 	if parsed, ok := new(big.Rat).SetString(short); ok && parsed.Cmp(amount) == 0 {
 		return short
@@ -78,7 +78,7 @@ func (p Plan) withTotals() (Plan, error) {
 	if spent.Cmp(wallet) > 0 {
 		return Plan{}, errors.New("calculated spend exceeds wallet")
 	}
-	p.Spent, p.Remaining = planDecimal(spent), planDecimal(new(big.Rat).Sub(wallet, spent))
+	p.Spent, p.Remaining = ExactDecimal(spent), ExactDecimal(new(big.Rat).Sub(wallet, spent))
 	return p, p.Validate()
 }
 

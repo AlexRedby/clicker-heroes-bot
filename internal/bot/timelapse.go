@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -9,21 +10,53 @@ import (
 	"clicker-heroes-bot/internal/timelapse"
 )
 
+type timelapseInputs struct {
+	save, screenshot, afterSave string
+	hours                       int
+}
+
 type timelapsePreview struct {
 	timelapse.Strategy
 	Shop                *rubyShopObservation              `json:"shop,omitempty"`
 	BalanceMatches      *bool                             `json:"balanceMatches,omitempty"`
 	QuickAscension      *timelapse.QuickAscensionForecast `json:"quickAscension,omitempty"`
+	ForecastError       string                            `json:"forecastError,omitempty"`
 	QuickAscensionError string                            `json:"quickAscensionError,omitempty"`
+	Nogardnit           *timelapse.NogardnitEstimate      `json:"nogardnit,omitempty"`
+	QuickComparison     *quickOfferComparison             `json:"quickAscensionComparison,omitempty"`
+	Outcome             *offerComparison                  `json:"outcome,omitempty"`
+	// A cross-build comparison is only exposed alongside a matching shop
+	// observation. Never pass it to the Quick Ascension policy.
+	steamReference string
+}
+
+type quickOfferComparison struct {
+	ModelBuild        string `json:"modelBuild"`
+	ReferenceOnly     bool   `json:"referenceOnly"`
+	HeroSoulsEstimate string `json:"heroSoulsEstimate"`
+	MatchesDisplay    bool   `json:"matchesDisplay"`
+}
+
+type offerComparison struct {
+	timelapse.OfferOutcome
+	ForecastZones            *int64 `json:"forecastZones,omitempty"`
+	ZonesMinusForecast       *int64 `json:"zonesMinusForecast,omitempty"`
+	SoulCreditMatchesDisplay *bool  `json:"soulCreditMatchesDisplay,omitempty"`
 }
 
 // This report never acquires game input, allocates a spending allowance or
 // treats the reference's ideal hero/gild assumptions as observed preparation.
-func previewTimelapse(ctx context.Context, savePath, screenshotPath, output string, stdout io.Writer, options ancientcalc.BuildOptions, activeZonesPerHour float64) error {
+func previewTimelapse(ctx context.Context, in timelapseInputs, output string, stdout io.Writer, options ancientcalc.BuildOptions, activeZonesPerHour float64) error {
+	if in.afterSave != "" && (in.save == "" || in.screenshot == "") {
+		return errors.New("-after-save requires a before export (-save) and its offer screenshot (-screenshot)")
+	}
+	if in.hours != 0 && in.afterSave == "" {
+		return errors.New("-timelapse-hours requires -after-save")
+	}
 	var shop *rubyShopObservation
 	inputs := []string{}
-	if screenshotPath != "" {
-		screen, err := readPreviewScreenshot(screenshotPath)
+	if in.screenshot != "" {
+		screen, err := readPreviewScreenshot(in.screenshot)
 		if err != nil {
 			return err
 		}
@@ -36,27 +69,96 @@ func previewTimelapse(ctx context.Context, savePath, screenshotPath, output stri
 			return err
 		}
 		shop = &ui
-		inputs = append(inputs, screenshotPath)
-		if savePath == "" {
+		inputs = append(inputs, in.screenshot)
+		if in.save == "" {
 			return writeReadOnlyPreview(ctx, shop, output, stdout, inputs)
 		}
 	}
-	exported, err := readPreviewSave(savePath)
+	exported, err := readPreviewSave(in.save)
 	if err != nil {
 		return err
 	}
 	preview, err := calculateTimelapsePreview(ctx, exported, options, activeZonesPerHour)
 	if err != nil {
-		return err
+		if (in.afterSave == "" && shop == nil) || ctx.Err() != nil {
+			return err
+		}
+		// A zero-capital start or an incomplete Hybrid roster can prevent
+		// planning without invalidating the observed shop or saved balances.
+		state, readErr := ancientcalc.ReadOfferState(ctx, exported)
+		if readErr != nil {
+			return fmt.Errorf("before export: %w", readErr)
+		}
+		preview = timelapsePreview{Strategy: timelapse.Strategy{PreviewOnly: true, State: state}, ForecastError: err.Error()}
+		preview.addSavedEstimates(ctx)
 	}
 	if shop != nil {
-		matches := uint64(shop.Rubies) == preview.State.Rubies
-		preview.Shop, preview.BalanceMatches = shop, &matches
-		if !matches {
-			preview.Blocked = append(preview.Blocked, "screenshot ruby balance differs from the save")
+		preview.observeShop(*shop)
+	}
+	if in.afterSave != "" {
+		after, err := readPreviewSave(in.afterSave)
+		if err != nil {
+			return err
+		}
+		if err := preview.compareOutcome(ctx, exported, after, in.hours); err != nil {
+			return err
+		}
+		inputs = append(inputs, in.afterSave)
+	}
+	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, in.save))
+}
+
+func (p *timelapsePreview) observeShop(ui rubyShopObservation) {
+	matches := ui.Rubies >= 0 && uint64(ui.Rubies) == p.State.Rubies
+	p.Shop, p.BalanceMatches, p.QuickComparison, p.Outcome = &ui, &matches, nil, nil
+	if !matches {
+		p.Blocked = append(p.Blocked, "screenshot ruby balance differs from the save")
+		return
+	}
+	if ui.Dialog != "shop" || ui.QuickAscensionPrice != timelapse.QuickAscensionRubyCost || ui.QuickAscensionReward == "" {
+		return
+	}
+	estimate := p.steamReference
+	if q := p.QuickAscension; q != nil {
+		estimate = q.HeroSoulsEstimate
+	}
+	if estimate != "" {
+		p.QuickComparison = &quickOfferComparison{
+			ModelBuild: timelapse.QuickAscensionBuild, ReferenceOnly: p.State.Build != timelapse.QuickAscensionBuild,
+			HeroSoulsEstimate: estimate, MatchesDisplay: ancientDisplayMatches(ui.QuickAscensionReward, estimate),
 		}
 	}
-	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, savePath))
+}
+
+func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []byte, hours int) error {
+	p.Outcome = nil
+	if p.Shop == nil || p.BalanceMatches == nil || !*p.BalanceMatches {
+		return errors.New("offer screenshot balance must match the before export")
+	}
+	price := p.Shop.QuickAscensionPrice
+	if hours != 0 {
+		price = p.Shop.TimelapsePrices[hours]
+		if p.Shop.Dialog != "timelapse" || price <= 0 {
+			return errors.New("the specified duration must appear in the Timelapse chooser screenshot")
+		}
+	} else if p.Shop.Dialog != "shop" || p.Shop.QuickAscensionReward == "" {
+		return errors.New("supply -timelapse-hours for the duration chooser or a Ruby Shop screenshot for Quick Ascension")
+	}
+	observed, err := timelapse.CompareOfferOutcome(ctx, before, after, hours, price)
+	if err != nil {
+		return err
+	}
+	result := &offerComparison{OfferOutcome: observed}
+	if hours > 0 && p.ForecastError == "" {
+		zones := int64(min(p.Forecast.FirstIdleGain, hours*timelapse.MaxZonesPerHour))
+		difference := observed.ZoneDelta - zones
+		result.ForecastZones, result.ZonesMinusForecast = &zones, &difference
+	} else if hours == 0 {
+		match := ancientDisplayMatches(p.Shop.QuickAscensionReward, observed.HeroSoulsDelta)
+		result.SoulCreditMatchesDisplay = &match
+	}
+	p.Outcome = result
+	return nil
 }
 
 func calculateTimelapsePreview(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, activeZonesPerHour float64) (timelapsePreview, error) {
@@ -67,24 +169,32 @@ func calculateTimelapsePreview(ctx context.Context, exported []byte, options anc
 	if err != nil {
 		return p, err
 	}
+	p.addSavedEstimates(ctx)
+	return p, ctx.Err()
+}
+
+func (p *timelapsePreview) addSavedEstimates(ctx context.Context) {
+	p.Nogardnit = timelapse.EstimateNogardnit(p.State)
 	if p.State.QuickError != nil {
 		p.QuickAscensionError = p.State.QuickError.Error()
+	} else if p.State.Build != timelapse.QuickAscensionBuild && p.State.Build != timelapse.SteamBuild {
+		p.QuickAscensionError = "unsupported Quick Ascension build"
 	} else {
 		effects := p.State.QuickEffects
 		forecast, err := timelapse.CalculateQuickAscension(ctx, timelapse.QuickAscensionInput{
-			Build: p.State.Build, HighestZone: int(p.State.HighestZone),
+			Build: timelapse.QuickAscensionBuild, HighestZone: int(p.State.HighestZone),
 			AncientSoulsTotal:        effects.AncientSoulsTotal,
 			LogSolomonMultiplier:     effects.LogSoulMultiplier,
 			PrimalChanceBonusPercent: effects.PrimalChanceBonusPercent,
 		})
-		if err != nil {
+		switch {
+		case err != nil:
 			p.QuickAscensionError = err.Error()
-		} else {
+		case p.State.Build == timelapse.SteamBuild:
+			p.steamReference = forecast.HeroSoulsEstimate
+			p.QuickAscensionError = "Steam reward model unverified, comparison only"
+		default:
 			p.QuickAscension = &forecast
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return p, err
-	}
-	return p, nil
 }

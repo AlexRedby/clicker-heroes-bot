@@ -33,6 +33,7 @@ const (
 	transcensionAnalysis
 	gildRedistributionAnalysis
 	timelapseAnalysis
+	quickOfferAnalysis
 	analysisCount
 )
 
@@ -436,6 +437,11 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 		} else {
 			out.ancient, out.err = p.readers.ancients(ctx, job.frame)
 		}
+	case quickOfferAnalysis:
+		// Best effort on the previous Shop frame, independent of the chooser.
+		readCtx, cancel := context.WithTimeout(ctx, time.Second)
+		out.rubyShop, out.err = readRubyShop(readCtx, job.frame.image)
+		cancel()
 	case timelapseAnalysis:
 		if job.forecast != nil {
 			out.forecast, out.err = job.forecast.calculate(ctx)
@@ -564,12 +570,15 @@ func (p *gamePipeline) run(ctx context.Context) error {
 	results := make(chan observation, 8)
 	jobs := make([]chan analysisJob, analysisCount)
 	for kind := analysisKind(0); kind < analysisCount; kind++ {
-		if kind == timelapseAnalysis && p.options.timelapse == nil {
+		if (kind == timelapseAnalysis || kind == quickOfferAnalysis) && p.options.timelapse == nil {
 			continue
 		}
 		jobs[kind] = make(chan analysisJob, 1)
-		if kind == timelapseAnalysis {
+		switch kind {
+		case timelapseAnalysis:
 			p.options.timelapse.jobs = jobs[kind]
+		case quickOfferAnalysis:
+			p.options.timelapse.quickJobs = jobs[kind]
 		}
 		wg.Add(1)
 		go func(kind analysisKind) {
@@ -822,7 +831,11 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.mercenaryJobFrame = 0
 			p.nextMercenary = time.Time{}
 			p.layout++
-			for _, ch := range jobs {
+			for kind, ch := range jobs {
+				// This optional read belongs to the preceding Shop frame.
+				if analysisKind(kind) == quickOfferAnalysis && !geometryChanged {
+					continue
+				}
 				select {
 				case <-ch:
 				default:
@@ -1058,6 +1071,10 @@ func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Tim
 }
 
 func (p *gamePipeline) applyObservation(ctx context.Context, out observation, now time.Time) error {
+	if out.kind == quickOfferAnalysis {
+		p.acceptQuickOffer(out, now)
+		return nil
+	}
 	if out.kind == timelapseAnalysis {
 		if out.forecast == nil && p.options.timelapse != nil && p.options.timelapse.check != nil && p.options.timelapse.check.visit != nil && !p.options.timelapse.check.waitingForPool {
 			p.acceptTimelapseOffer(out, now)
@@ -2379,7 +2396,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	p.nextCapture = time.Time{}
 }
 
-var pipelineAnalyzerNames = [...]string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer", "timelapse"}
+var pipelineAnalyzerNames = [...]string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer", "timelapse", "quick-offer"}
 
 func (m *pipelineMetrics) String() string {
 	parts := []string{fmt.Sprintf("captures=%d capture=%s actions=%d input=%s queue=%s stale=%d", m.captures, m.captureTime, m.actions, m.inputTime, m.queueTime, m.dropped)}
