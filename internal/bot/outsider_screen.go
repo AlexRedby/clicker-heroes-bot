@@ -192,8 +192,8 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		}
 		prefix, suffix := strings.ReplaceAll(field.prefix, " ", ""), strings.ReplaceAll(field.suffix, " ", "")
 		region := vision.Rect(screen, field.r)
-		readValue := func(scale, threshold int) (string, error) {
-			raw, err := readGameText(ctx, screen, region, scale, 7, threshold, chars)
+		readValue := func(scale int, alphabet string) (string, error) {
+			raw, err := readGameText(ctx, screen, region, scale, 7, 230, alphabet)
 			if err != nil {
 				return "", err
 			}
@@ -204,14 +204,14 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 			return strings.TrimSuffix(strings.TrimPrefix(label, prefix), suffix), nil
 		}
 		for _, scale := range scales {
-			value, readErr := readValue(scale, 230)
+			value, readErr := readValue(scale, chars)
 			if readErr != nil {
 				return out, readErr
 			}
-			// Retain fainter glyph edges in a 2x retry of the native wallet
-			// crop. Only an explicit zero confirms the ambiguous reading.
+			// The wallet has no uppercase O. Re-read the full label with
+			// its own alphabet, and never infer spendable souls from a retry.
 			if field.target == &out.wallet && scale == 1 && value == "O" {
-				value, readErr = readValue(2, 210)
+				value, readErr = readValue(2, "0123456789, AncientSouls")
 				if readErr != nil {
 					return out, readErr
 				}
