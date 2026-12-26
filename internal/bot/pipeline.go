@@ -1089,9 +1089,11 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			return nil
 		}
 		if c.outsiders && p.readers.outsiders != nil && p.outsiderJobFrame == 0 && !now.Before(p.nextOutsider) {
-			p.outsiderJobFrame = p.frame.id
-			replaceJob(jobs[outsiderAnalysis], analysisJob{frame: p.frame, outsiderBase: p.outsiderBase})
 			p.nextOutsider = now.Add(5 * time.Second)
+			if !p.outsiderReportCurrent() {
+				p.outsiderJobFrame = p.frame.id
+				replaceJob(jobs[outsiderAnalysis], analysisJob{frame: p.frame, outsiderBase: p.outsiderBase})
+			}
 		}
 		if p.firstAscensionRequired() && c.heroes && p.hero.pending == nil && p.heroJobFrame == 0 && !now.Before(p.ascension.nextUnlockRead) {
 			_, spiral, err := ascensionControl(p.frame.image, ascensionSpiral)
@@ -1503,11 +1505,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 		if ctx.Err() != nil {
 			return nil
 		}
-		sourceHash := ""
-		if p.outsiderBase != nil {
-			sourceHash = p.outsiderBase.SaveHash
-		}
-		if out.err == nil && out.outsiderPlan.SaveHash != sourceHash {
+		if out.err == nil && out.outsiderPlan.SaveHash != p.outsiderSaveHash() {
 			p.metrics.dropped++
 			p.nextOutsider = time.Time{}
 			return nil

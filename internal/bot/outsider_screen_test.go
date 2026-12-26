@@ -10,6 +10,9 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/vision"
 )
 
 func TestOutsiderRealScreen(t *testing.T) {
@@ -98,6 +101,20 @@ func TestOutsiderRejectsOtherTabsAndUnreadableFields(t *testing.T) {
 	}
 }
 
+// The Steam build draws this whole line six reference pixels farther left.
+// Clipping the leading 2 used to produce a plausible but incorrect 1.789e78.
+func TestOutsiderSteamSacrificedSouls(t *testing.T) {
+	requireAncientOCR(t)
+	im := exportFixture(t, "outsiders-post-transcension.png", 3408)
+	screen := compactCrop(im, im.Bounds())
+	line := vision.Rect(im, image.Rect(35, 216, 364, 235))
+	draw.Draw(screen, line, im, line.Min.Add(image.Pt(16, 0)), draw.Src)
+	out, err := readOutsiderObservation(t.Context(), gameFrame{image: screen, context: gameContext{outsiders: true}})
+	if err != nil || !out.known || out.sacrificed != "2.789e78" || out.nextAS != "1.191e78" {
+		t.Fatalf("shifted header: sacrificed=%q next AS=%q err=%v", out.sacrificed, out.nextAS, err)
+	}
+}
+
 func TestOutsiderQuantityMetadata(t *testing.T) {
 	source := exportFixture(t, "outsiders-top.png", 1280)
 	screen := image.NewRGBA(source.Bounds())
@@ -151,7 +168,7 @@ func TestOutsiderPipelineReadOnlyAndContextOwnership(t *testing.T) {
 		context: func(image.Image) (gameContext, error) { return current, nil },
 		window:  func() string { return current.window },
 		outsiders: func(_ context.Context, f gameFrame) (outsiderObservation, error) {
-			return outsiderObservation{frame: f, known: true, wallet: 0, gain: 20, power: 4.04, quantity: "x1"}, nil
+			return outsiderObservation{frame: f, known: true, wallet: 0, gain: 20, power: 4.04, quantity: "x1", rows: []outsiderScreenRow{{name: "Borb", cost: 5}}}, nil
 		},
 	}, pipelineOptions{fishInterval: time.Second})
 	jobs := make([]chan analysisJob, analysisCount)
@@ -173,47 +190,80 @@ func TestOutsiderPipelineReadOnlyAndContextOwnership(t *testing.T) {
 	if err := p.accept(ctx, out, now); err != nil || !p.state[outsiderAnalysis].outsider.known || len(p.queue) != 0 {
 		t.Fatal("read-only observation", err)
 	}
-	if err := p.capture(ctx, now.Add(7*time.Second), jobs); err != nil {
-		t.Fatal(err)
+	// Only the read-only report can skip work. The prestige controller must
+	// still obtain a new reading for the current frame.
+	calls := 0
+	read := p.readers.outsiders
+	p.readers.outsiders = func(ctx context.Context, f gameFrame) (outsiderObservation, error) {
+		calls++
+		return read(ctx, f)
+	}
+	changed := compactCrop(frame.image, frame.image.Bounds())
+	changed.Set(86, 45, color.White) // Combat animation outside the panel.
+	frame.image = changed
+	if err := p.capture(ctx, now.Add(7*time.Second), jobs); err != nil || len(jobs[outsiderAnalysis]) != 0 {
+		t.Fatal("unchanged Outsiders panel triggered another OCR pass", err)
+	}
+	fresh := p.analyze(ctx, transcensionAnalysis, analysisJob{frame: p.frame})
+	if calls != 1 || !fresh.outsider.known || fresh.outsider.frame.id != p.frame.id {
+		t.Fatal("prestige reused an advisory reading")
+	}
+	changed = compactCrop(changed, changed.Bounds())
+	changed.Set(40, 26, color.White)
+	frame.image = changed
+	if err := p.capture(ctx, now.Add(12*time.Second), jobs); err != nil || len(jobs[outsiderAnalysis]) != 1 {
+		t.Fatal("changed Outsiders wallet did not trigger a new report", err)
 	}
 	job = <-jobs[outsiderAnalysis]
 	// An OCR failure invalidates the previous values without stopping the bot.
-	if err := p.accept(ctx, observation{kind: outsiderAnalysis, frame: job.frame, err: errors.New("clipped cost")}, now); err != nil || p.state[outsiderAnalysis].outsider.known {
+	if err := p.accept(ctx, observation{kind: outsiderAnalysis, frame: job.frame, err: errors.New("clipped cost")}, now.Add(12*time.Second)); err != nil || p.state[outsiderAnalysis].outsider.known {
 		t.Fatal("stale values survived failed OCR", err)
 	}
+	if err := p.capture(ctx, now.Add(17*time.Second), jobs); err != nil || len(jobs[outsiderAnalysis]) != 1 {
+		t.Fatal("failed report prevented retry", err)
+	}
+	job = <-jobs[outsiderAnalysis]
+	if err := p.accept(ctx, p.analyze(ctx, outsiderAnalysis, job), now.Add(17*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	p.outsiderBase = &ancientcalc.TranscensionPreview{SaveHash: "new-save"}
+	if err := p.capture(ctx, now.Add(22*time.Second), jobs); err != nil || len(jobs[outsiderAnalysis]) != 1 {
+		t.Fatal("new save did not invalidate the report", err)
+	}
+	job = <-jobs[outsiderAnalysis]
 	current.outsiders, current.heroes = false, true
-	if err := p.capture(ctx, now.Add(8*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(23*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.accept(ctx, p.analyze(ctx, outsiderAnalysis, job), now); err != nil || p.state[outsiderAnalysis].outsider.known || len(p.queue) != 0 {
 		t.Fatal("stale tab result accepted", err)
 	}
 	current.outsiders, current.heroes = true, false
-	if err := p.capture(ctx, now.Add(9*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(24*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	job = <-jobs[outsiderAnalysis]
 	current.window = "!outside-game"
-	if err := p.capture(ctx, now.Add(10*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(25*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.accept(ctx, p.analyze(ctx, outsiderAnalysis, job), now); err != nil || p.state[outsiderAnalysis].outsider.known || len(jobs[outsiderAnalysis]) != 0 {
 		t.Fatal("foreground context loss accepted or scheduled Outsider OCR", err)
 	}
 	current.window = "game"
-	if err := p.capture(ctx, now.Add(11*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(26*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	job = <-jobs[outsiderAnalysis]
 	current.modal = unknownGiftModal
-	if err := p.capture(ctx, now.Add(12*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(27*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.accept(ctx, p.analyze(ctx, outsiderAnalysis, job), now); err != nil || p.state[outsiderAnalysis].outsider.known || len(jobs[outsiderAnalysis]) != 0 {
 		t.Fatal("modal accepted or scheduled Outsider OCR", err)
 	}
 	current.modal = noGiftModal
-	if err := p.capture(ctx, now.Add(13*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(28*time.Second), jobs); err != nil {
 		t.Fatal(err)
 	}
 	job = <-jobs[outsiderAnalysis]

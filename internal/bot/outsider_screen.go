@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -232,7 +233,9 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		r      image.Rectangle
 		target *string
 	}{
-		{image.Rect(268, 216, 355, 235), &out.sacrificed},
+		// This boundary falls between the label and the leading digit in
+		// both Steam layouts. The number starts at x=262 or x=268.
+		{image.Rect(260, 216, 355, 235), &out.sacrificed},
 		{image.Rect(516, 225, 605, 244), &out.nextAS},
 	} {
 		raw, err := readOutsiderText(ctx, screen, vision.Rect(screen, field.r), max(1, 5120/screen.Bounds().Dx()), 7, "0123456789.eE")
@@ -357,6 +360,27 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 	}
 	out.known = true
 	return out, nil
+}
+
+// Compare only the opaque panel. Combat animations outside it should not
+// restart the read-only report. Purchases always use a fresh analysis.
+func sameOutsiderPanel(before, after image.Image) bool {
+	a, aOK := before.(*image.RGBA)
+	b, bOK := after.(*image.RGBA)
+	if !aOK || !bOK || a.Bounds() != b.Bounds() {
+		return false
+	}
+	r := vision.Rect(a, image.Rect(35, 172, 605, 718))
+	if r.Empty() {
+		return false
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		i, j := a.PixOffset(r.Min.X, y), b.PixOffset(r.Min.X, y)
+		if !bytes.Equal(a.Pix[i:i+4*r.Dx()], b.Pix[j:j+4*r.Dx()]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (o outsiderObservation) String() string {

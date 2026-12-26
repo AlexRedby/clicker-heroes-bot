@@ -157,3 +157,23 @@ func (o outsiderAdvice) String() string {
 	}
 	return strings.Join(parts, "\n")
 }
+
+func (p *gamePipeline) outsiderSaveHash() string {
+	if p.outsiderBase == nil {
+		return ""
+	}
+	return p.outsiderBase.SaveHash
+}
+
+func (p *gamePipeline) outsiderReportCurrent() bool {
+	last := p.state[outsiderAnalysis]
+	if !last.outsider.known || last.outsiderPlan.SaveHash != p.outsiderSaveHash() {
+		return false
+	}
+	for _, row := range last.outsider.rows {
+		if row.cost == 0 {
+			return false
+		}
+	}
+	return sameOutsiderPanel(last.frame.image, p.frame.image)
+}
