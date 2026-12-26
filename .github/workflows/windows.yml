@@ -70,7 +70,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         id: opencv
         with:
           path: |
@@ -85,7 +85,7 @@ jobs:
             Write-Output "::error title=Windows dependencies::$($_.Exception.Message)"
             throw
           }
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: steps.opencv.outputs.cache-hit != 'true'
         with:
           path: |
@@ -104,8 +104,17 @@ jobs:
           }
           & $exe -mode help
       - name: Capture the game fixture with the built bot
-        shell: powershell
-        run: ./scripts/test-windows-shot.ps1
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:CH_TEST_BOT_EXE = Join-Path $env:RUNNER_TEMP 'clicker-heroes-bot.exe'
+          go test -count=1 -tags customenv -v -run '^TestWindowsWindowedShot$' ./internal/bot 2>&1 | Tee-Object -Variable report
+          $status = $LASTEXITCODE
+          if ($status -ne 0 -or !($report -match '^--- PASS: TestWindowsWindowedShot ')) {
+            $detail = ($report | Select-Object -Last 12) -join ' '
+            Write-Output "::error title=Windowed shot::$detail"
+            exit 1
+          }
+          Write-Output '::notice title=Windowed shot::Verified raw WGC pixels, HUD and viewport from the built bot'
       - name: Test bot capture integration
         run: >-
           go test -count=1 -v -tags customenv
