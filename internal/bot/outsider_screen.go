@@ -72,6 +72,18 @@ func parseOutsiderInteger(raw string) (int, error) {
 	return int(v), nil
 }
 
+func parseOutsiderPrice(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(raw), "x") {
+		return 0
+	}
+	cost, err := parseOutsiderInteger(raw[1:])
+	if err != nil {
+		return 0
+	}
+	return cost
+}
+
 func outsiderQuantity(screen image.Image) string {
 	selected := ""
 	for i, x := range []int{122, 220, 320, 420, 525} {
@@ -219,12 +231,15 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 	if out.quantity == "" {
 		return out, fmt.Errorf("unreadable Outsider quantity")
 	}
-	lineScale := max(1, (3840+screen.Bounds().Dx()-1)/screen.Bounds().Dx())
-	// Short outlined prices can need a different scale or raw-line segmentation.
-	priceAttempts := []struct{ scale, mode int }{{6, 7}, {3, 7}, {4, 7}, {lineScale, 13}}
-	if screen.Bounds().Dx() >= 2048 {
-		priceAttempts = priceAttempts[1:]
+	width := screen.Bounds().Dx()
+	lineScale := max(1, (3840+width-1)/width)
+	// Upscaling can obscure short outlined prices. Try the native crop first.
+	type priceAttempt struct{ scale, mode int }
+	priceAttempts := []priceAttempt{{1, 7}}
+	if width < 2048 {
+		priceAttempts = append(priceAttempts, priceAttempt{6, 7})
 	}
+	priceAttempts = append(priceAttempts, priceAttempt{3, 7}, priceAttempt{4, 7}, priceAttempt{lineScale, 13})
 	for _, top := range outsiderCardTops(screen) {
 		nameRegion := image.Rect(238, top+10, 390, top+36)
 		name := ""
@@ -267,18 +282,25 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		if err != nil {
 			return out, err
 		}
+		priceRegion := vision.Rect(screen, image.Rect(480, top+94, 530, top+117))
+		const priceChars = "0123456789,xX"
 		for _, attempt := range priceAttempts {
-			raw, err := readOutsiderText(ctx, screen, vision.Rect(screen, image.Rect(480, top+94, 530, top+117)), attempt.scale, attempt.mode, "0123456789,xX")
+			raw, err := readOutsiderText(ctx, screen, priceRegion, attempt.scale, attempt.mode, priceChars)
 			if err != nil {
 				return out, err
 			}
-			if strings.HasPrefix(strings.ToLower(raw), "x") {
-				cost, err := parseOutsiderInteger(raw[1:])
-				if err == nil && cost > 0 {
-					row.cost = cost
-					break
-				}
+			row.cost = parseOutsiderPrice(raw)
+			if row.cost > 0 {
+				break
 			}
+		}
+		if row.cost == 0 {
+			// Isolate the yellow price ink if OCR could not segment the native artwork.
+			raw, err := readGameText(ctx, screen, priceRegion, max(1, 3840/width), 13, 0, priceChars)
+			if err != nil {
+				return out, err
+			}
+			row.cost = parseOutsiderPrice(raw)
 		}
 		// Keep unreadable prices inert without dropping the card's geometric position.
 		if row.cost > 0 && out.wallet >= row.cost {

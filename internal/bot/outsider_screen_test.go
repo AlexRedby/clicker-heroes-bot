@@ -264,3 +264,15 @@ func TestOutsiderUnknownPricePreservesCardPositions(t *testing.T) {
 		t.Fatal("neighbor price changed target coordinates", point, found, tops)
 	}
 }
+
+func TestOutsiderPriceRequiresCompleteLabel(t *testing.T) {
+	for raw, expected := range map[string]int{
+		"x1": 1, "X4": 4, " x18\n": 18, "x1,024": 1024,
+		"": 0, "4": 0, "x": 0, "x0": 0, "xx4": 0, "x1x": 0,
+		"x1,2": 0, "x-1": 0, "x1.2": 0, "x4\nx8": 0, "xO": 0,
+	} {
+		if got := parseOutsiderPrice(raw); got != expected {
+			t.Errorf("price %q = %d, want %d", raw, got, expected)
+		}
+	}
+}
