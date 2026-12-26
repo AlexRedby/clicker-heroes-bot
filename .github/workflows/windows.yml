@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/windows.yml'
       - 'scripts/build-windows-opencv.ps1'
+      - 'scripts/test-windows-shot.ps1'
+      - 'testdata/hero-panel-max.png'
       - 'go.mod'
       - 'go.sum'
       - 'main.go'
@@ -101,6 +103,9 @@ jobs:
             exit 1
           }
           & $exe -mode help
+      - name: Capture the game fixture with the built bot
+        shell: powershell
+        run: ./scripts/test-windows-shot.ps1
       - name: Test bot capture integration
         run: >-
           go test -count=1 -v -tags customenv

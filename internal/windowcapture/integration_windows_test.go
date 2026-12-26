@@ -355,9 +355,30 @@ func (f *wgcTestFixture) run(ctx context.Context, ready chan<- wgcTestWindow) er
 	if err := paintWGCTestFixture(window, brushes, 0, 0); err != nil {
 		return err
 	}
+	// Cover two of the exact color probes with a separate black window.
+	// A desktop crop would now read the obstruction instead of the game.
+	const (
+		exToolNoActivate = 0x08000080
+		popupBlackRect   = 0x80000104 // WS_POPUP | SS_NOTIFY | SS_BLACKRECT for hit testing
+	)
+	point := wgcTestPoint{int32(window.bounds.Min.X + window.bounds.Dx()/2), int32(window.bounds.Min.Y + window.bounds.Dy()/4)}
+	cover, _, err := wgcTestUser32.NewProc("CreateWindowExW").Call(exToolNoActivate,
+		uintptr(unsafe.Pointer(class)), 0, popupBlackRect, uintptr(point.x-16), uintptr(point.y-16), 32, 32, 0, 0, 0, 0)
+	if cover == 0 {
+		return fmt.Errorf("create probe cover: %w", err)
+	}
+	defer wgcTestUser32.NewProc("DestroyWindow").Call(cover)
+	if ok, _, err := pos.Call(cover, hwndTopmost, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoActivate|swpShowWindow); ok == 0 {
+		return fmt.Errorf("show probe cover: %w", err)
+	}
+	wgcTestUser32.NewProc("UpdateWindow").Call(cover)
 	flush := windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmFlush")
 	if hr, _, _ := flush.Call(); int32(hr) < 0 {
 		return fmt.Errorf("DwmFlush after show: 0x%08x", uint32(hr))
+	}
+	hit, _, _ := wgcTestUser32.NewProc("WindowFromPoint").Call(*(*uintptr)(unsafe.Pointer(&point)))
+	if hit != cover {
+		return fmt.Errorf("test point is not obscured by the probe cover")
 	}
 	ready <- window
 
@@ -385,7 +406,7 @@ func (f *wgcTestFixture) run(ctx context.Context, ready chan<- wgcTestWindow) er
 		case <-tick.C:
 			var msg wgcTestMessage
 			for {
-				ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&msg)), hwnd, 0, 0, pmRemove)
+				ok, _, _ := peek.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, pmRemove)
 				if ok == 0 {
 					break
 				}
