@@ -16,6 +16,7 @@ const captureTimeout = 3 * time.Second
 // cannot publish a result to another request or race a replacement reader.
 type screenCapture struct {
 	windowed, afterInput bool
+	window               func() string
 	epoch                uint64
 	requests             chan captureRequest
 	stopped, retiring    <-chan struct{}
@@ -56,7 +57,9 @@ func (s *screenCapture) waitForSlot(ctx context.Context) error {
 	return nil
 }
 
-func (s *screenCapture) start(ctx context.Context, read func(context.Context, bool) (image.Image, error), release func()) error {
+type captureReader func(context.Context, bool) (image.Image, error)
+
+func (s *screenCapture) start(ctx context.Context, read captureReader, release func()) error {
 	if err := s.waitForSlot(ctx); err != nil {
 		return err
 	}
@@ -65,6 +68,9 @@ func (s *screenCapture) start(ctx context.Context, read func(context.Context, bo
 	}
 	requests, stopped := make(chan captureRequest), make(chan struct{})
 	s.requests, s.stopped = requests, stopped
+	if s.window != nil {
+		read = withCaptureFocus(read, s.window, s.windowed)
+	}
 	go func() {
 		defer close(stopped)
 		defer release()

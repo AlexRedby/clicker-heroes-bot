@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"clicker-heroes-bot/internal/vision"
@@ -91,6 +92,7 @@ func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
 			return scene.Window
 		}
 	}
+	capture.window = windowReader
 	// GoHook's End crashes on macOS when Accessibility is denied; this CLI releases the hook on exit.
 	events := hook.Start()
 	hookDone := make(chan struct{})
@@ -132,7 +134,13 @@ func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
 	return err
 }
 
+// RobotGo shares the active window handle between GetTitle and GetPid.
+// A timed-out native query can still be returning on the previous reader.
+var foregroundMu sync.Mutex
+
 func foregroundGameWindow() string {
+	foregroundMu.Lock()
+	defer foregroundMu.Unlock()
 	title, pid := robotgo.GetTitle(), robotgo.GetPid()
 	if title == "" || pid <= 0 {
 		return ""

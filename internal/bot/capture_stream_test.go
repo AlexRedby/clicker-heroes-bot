@@ -262,40 +262,54 @@ func TestPrimaryDisplayFrameCarriesSourceTimeAndInvalidatesLateInput(t *testing.
 }
 
 func TestPrimaryDisplayFocusBarrierAndMidCaptureSwitch(t *testing.T) {
-	now := time.Now()
-	hud := testPipelineFrame()
+	hud := exportFixture(t, "hero-panel-max.png", 1280)
 	focus := "game A"
-	changeDuringCapture := false
-	idle := false
-	var barriers int
+	changeDuringCapture, idle := false, false
+	barriers := 0
+	stream := screenCapture{window: func() string { return focus }}
+	defer stream.close()
+	read := func(ctx context.Context, after bool) (image.Image, error) {
+		if after {
+			barriers++
+		}
+		if idle {
+			return nil, windowcapture.ErrNoFreshFrame
+		}
+		if changeDuringCapture {
+			focus = "game B"
+		}
+		return &viewportImage{Image: hud}, nil
+	}
+	start := func() {
+		t.Helper()
+		if err := stream.start(t.Context(), read, func() {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
 	p := newGamePipeline(&pauseControl{}, heroInput{
-		afterInput: func() { barriers++ },
-		capture: func() (image.Image, error) {
-			if idle {
-				return nil, windowcapture.ErrNoFreshFrame
-			}
-			if changeDuringCapture {
-				focus = "game B"
-			}
-			return hud.image, nil
-		},
+		capture: func() (image.Image, error) { return stream.capture(t.Context()) },
 	}, pipelineReaders{
-		window:  func() string { return focus },
-		context: func(image.Image) (gameContext, error) { return hud.context, nil },
+		window: func() string { t.Fatal("foreground lookup on coordinator"); return "" },
+		context: func(image.Image) (gameContext, error) {
+			t.Fatal("duplicate HUD recognition")
+			return gameContext{}, nil
+		},
 	}, pipelineOptions{fishInterval: time.Second})
 	jobs := mercenaryRecoveryJobs()
-	capture := func() error { now = now.Add(time.Second); return p.capture(t.Context(), now, jobs) }
+	capture := func() error { return p.capture(t.Context(), time.Now(), jobs) }
 	if err := capture(); err != nil || p.frame.context.window != "game A" || barriers != 1 {
-		t.Fatal("missing initial focus barrier", err)
+		t.Fatal("missing initial focus barrier", err, barriers)
 	}
 	before := p.frame
 	changeDuringCapture = true
 	if err := capture(); !errors.Is(err, errInputContext) || p.frame != before {
 		t.Fatal("attributed old pixels to new window", err)
 	}
-	p.captureFailed(now)
+	p.captureFailed(time.Now())
 	changeDuringCapture = false
 	idle = true
+	start()
 	for i := 0; i < 2; i++ {
 		if err := capture(); err != nil {
 			t.Fatal(err)
@@ -307,6 +321,68 @@ func TestPrimaryDisplayFocusBarrierAndMidCaptureSwitch(t *testing.T) {
 	idle = false
 	if err := capture(); err != nil || p.frame.context.window != "game B" || !p.frame.context.known || p.awaitingFrame || barriers != 2 {
 		t.Fatalf("new foreground frame not usable: err=%v barriers=%d", err, barriers)
+	}
+}
+
+func TestCaptureDeadlineIncludesForeground(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		windowed, pause bool
+	}{
+		{"primary timeout", false, false}, {"window F8", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				controls := pauseControl{}
+				ctx := controls.captureContext(t.Context(), controls.snapshot())
+				hold, entered := make(chan struct{}), make(chan struct{})
+				stream := screenCapture{windowed: tc.windowed, window: func() string {
+					close(entered)
+					<-hold // Simulate a native call that ignores cancellation.
+					return "previous"
+				}}
+				defer stream.close()
+				shot := &viewportImage{Image: testPipelineFrame().image}
+				var reads int
+				if err := stream.start(ctx, func(context.Context, bool) (image.Image, error) {
+					reads++
+					return shot, nil
+				}, func() {}); err != nil {
+					t.Fatal(err)
+				}
+				old := stream.stopped
+				if tc.pause {
+					go func() { <-entered; controls.toggle() }()
+				}
+				start := time.Now()
+				got, err := stream.capture(ctx)
+				want, duration := context.DeadlineExceeded, captureTimeout
+				if tc.pause {
+					want, duration = context.Canceled, 0
+					controls.toggle()
+				}
+				if !errors.Is(err, want) || got != nil || time.Since(start) != duration {
+					t.Fatalf("blocked focus: img=%v err=%v elapsed=%s", got, err, time.Since(start))
+				}
+				stream.windowed = true
+				stream.window = func() string { return "next" }
+				ctx = controls.captureContext(t.Context(), controls.snapshot())
+				if err := stream.start(ctx, func(context.Context, bool) (image.Image, error) {
+					return &viewportImage{Image: shot.Image}, nil
+				}, func() {}); err != nil {
+					t.Fatal(err)
+				}
+				fresh, err := stream.capture(ctx)
+				close(hold)
+				<-old
+				if err != nil || fresh == nil || fresh == shot || *fresh.(*viewportImage).focus != "next" {
+					t.Fatal("replacement inherited an old identity", err)
+				}
+				if !tc.windowed && reads != 0 || tc.windowed && reads != 1 {
+					t.Fatalf("cancelled request submitted native reads: %d", reads)
+				}
+			})
+		})
 	}
 }
 

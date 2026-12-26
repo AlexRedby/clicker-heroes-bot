@@ -11,6 +11,7 @@ type viewportImage struct {
 	image.Image
 	geometry viewportGeometry
 	reason   string
+	focus    *string // nil for a one-shot capture without a foreground reader.
 	taken    time.Time
 	// Belongs to this exact immutable crop. Only geometry survives into the
 	// next capture, which must recognize the HUD or modal again.
@@ -101,6 +102,48 @@ func locateViewport(screen image.Image, window image.Rectangle) (image.Rectangle
 		return found, gameContext{}, fmt.Errorf("game viewport HUD not recognized; show an unobscured HUD")
 	}
 	return found, recognized, nil
+}
+
+// Keep foreground identity local to one stream. A native lookup can outlive
+// cancellation, so it must run under the same deadline as the pixel read.
+func withCaptureFocus(read captureReader, window func() string, windowed bool) captureReader {
+	var displayFocus string
+	return func(ctx context.Context, afterInput bool) (image.Image, error) {
+		if !windowed {
+			// The stream can still hold pixels from the previous application.
+			if focus := window(); focus != displayFocus {
+				displayFocus, afterInput = focus, true
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		img, err := read(ctx, afterInput)
+		if err != nil {
+			return nil, err
+		}
+		shot, ok := img.(*viewportImage)
+		if !ok || shot == nil || shot.Image == nil {
+			return nil, fmt.Errorf("capture returned an empty viewport")
+		}
+		if !windowed {
+			start := time.Now()
+			shot.recognized, err = recognizedGame(shot.Image)
+			if err != nil {
+				return nil, err
+			}
+			shot.recognitionTime = time.Since(start)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		focus := window()
+		if !windowed && focus != displayFocus {
+			return nil, fmt.Errorf("%w: foreground changed during display capture", errInputContext)
+		}
+		shot.focus = &focus
+		return shot, ctx.Err()
+	}
 }
 
 type captureSession struct {

@@ -263,7 +263,6 @@ type gamePipeline struct {
 	nextCapture, nextFish, nextProgression, nextMonster time.Time
 	busy                                                bool
 	awaitingFrame                                       bool
-	displayFocus                                        string
 	settleUntil                                         time.Time
 	diagnostics                                         chan heroDiagnostic
 	progressionJobs                                     chan analysisJob
@@ -780,15 +779,6 @@ func (p *gamePipeline) requirePostInputFrame(done actionResult) {
 
 func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan analysisJob) error {
 	start := time.Now()
-	// A display stream may already hold pixels from the previous foreground
-	// application. Require a later surface once per focus transition.
-	checkFocus := !p.options.windowed && p.readers.window != nil && p.input.afterInput != nil
-	if checkFocus {
-		if focus := p.readers.window(); focus != p.displayFocus {
-			p.displayFocus = focus
-			p.input.afterInput()
-		}
-	}
 	image, err := p.input.capture()
 	captureElapsed := time.Since(start)
 	if errors.Is(err, windowcapture.ErrNoFreshFrame) {
@@ -804,9 +794,9 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 	if tagged && (shot == nil || shot.Image == nil) {
 		return errors.New("capture returned an empty viewport")
 	}
-	verified := tagged && shot.verifiedContext()
+	verified := tagged && (shot.verifiedContext() || !p.options.windowed && shot.focus != nil)
 	if verified {
-		// Window capture already classified these pixels. Attribute that
+		// Native capture already classified these pixels. Attribute that
 		// work to context time once, including discovery on layout changes.
 		captureElapsed = max(0, captureElapsed-shot.recognitionTime)
 	}
@@ -845,9 +835,10 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		}
 	}
 	if p.readers.window != nil {
-		c.window = p.readers.window()
-		if checkFocus && c.window != p.displayFocus {
-			return fmt.Errorf("%w: foreground changed during display capture", errInputContext)
+		if tagged && shot.focus != nil {
+			c.window = *shot.focus
+		} else {
+			c.window = p.readers.window()
 		}
 		if c.window == "!outside-game" {
 			c = gameContext{window: c.window, bounds: c.bounds}
