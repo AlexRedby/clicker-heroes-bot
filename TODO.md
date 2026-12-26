@@ -29,3 +29,4 @@
 ## Windowed platform support
 
 - Check HUD, dialogs, clicks, drags and F8 on Windows per-monitor DPI. Verify secondary displays with native window and capture dimensions plus cursor readback.
+- Check windowed GDI client capture at negative desktop origins and mixed DPI. Verify the first frame after input and F8 cancellation on Windows.

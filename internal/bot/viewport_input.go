@@ -11,7 +11,12 @@ import (
 
 // Each transaction gets closures bound to its immutable frame, never the latest capture.
 func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) heroInput {
+	return bindNativeInput(ctx, base, g, readNativeScene)
+}
+
+func bindNativeInput(ctx context.Context, base heroInput, g viewportGeometry, current func() (nativeScene, error)) heroInput {
 	valid := g.valid()
+	primary := g.Scene.Window == ""
 	guard := func() error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -19,11 +24,14 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 		if !valid {
 			return errInputContext
 		}
-		scene, err := readNativeScene()
+		scene, err := current()
 		if err != nil || scene != g.Scene {
 			return errInputContext
 		}
-		return nil
+		return ctx.Err()
+	}
+	visible := func(p image.Point) bool {
+		return p.In(g.Scene.Bounds) && (primary || nativeTargetVisible(g.Scene, p))
 	}
 	argument := func(p image.Point) (image.Point, error) {
 		if err := guard(); err != nil {
@@ -33,7 +41,7 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 		if err != nil {
 			return image.Point{}, err
 		}
-		if !nativeTargetVisible(g.Scene, desktop) {
+		if !visible(desktop) {
 			return image.Point{}, errInputContext
 		}
 		return nativeMouseArgument(desktop)
@@ -61,7 +69,7 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 		if absDiff(actual.X, want.X) > 1 || absDiff(actual.Y, want.Y) > 1 {
 			return fmt.Errorf("%w: native cursor %v did not reach %v", errInputContext, actual, want)
 		}
-		if actual != want && (!actual.In(g.Scene.Bounds) || !nativeTargetVisible(g.Scene, actual)) {
+		if actual != want && !visible(actual) {
 			return errInputContext
 		}
 		return nil
@@ -94,6 +102,18 @@ func bindViewportInput(ctx context.Context, base heroInput, g viewportGeometry) 
 		})
 	}
 	base.monsterClick = base.click
+	if primary {
+		// Keep the short monster-click cadence of the full-screen mode.
+		base.monsterClick = func(p image.Point) error {
+			if err := settle(p, 50*time.Millisecond); err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return robotgo.Click("left")
+		}
+	}
 	base.scroll = func(p image.Point, direction int) error {
 		if err := settle(p, 50*time.Millisecond); err != nil {
 			return err

@@ -181,18 +181,7 @@ func readNativeScene() (nativeScene, error) {
 }
 
 func captureNativeDisplay(scene nativeScene) (image.Image, error) {
-	if scene.Desktop.Empty() {
-		return nil, fmt.Errorf("display bounds are empty")
-	}
-	r := scene.Desktop
-	img, err := robotgo.CaptureImg(r.Min.X, r.Min.Y, r.Dx(), r.Dy())
-	if err != nil {
-		return nil, winErr("CaptureImg", err)
-	}
-	if img == nil {
-		return nil, fmt.Errorf("CaptureImg returned no image")
-	}
-	return img, nil
+	return captureVisibleClient(scene, robotgo.CaptureImg)
 }
 
 func nativeTargetVisible(scene nativeScene, point image.Point) bool {

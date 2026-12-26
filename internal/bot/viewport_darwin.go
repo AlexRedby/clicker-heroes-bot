@@ -1,7 +1,9 @@
 package bot
 
 /*
+#cgo CFLAGS: -x objective-c
 #cgo LDFLAGS: -framework AppKit -framework ApplicationServices -framework CoreGraphics
+#import <AppKit/AppKit.h>
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
@@ -36,7 +38,23 @@ typedef struct { int pid; unsigned int window, display; CGRect bounds, desktop; 
 
 // A command-line process may receive kAXErrorCannotComplete from the
 // system-wide focused application query even with Accessibility access.
-extern pid_t frontmostApplicationPID(void);
+static pid_t frontmostApplicationPID(void) {
+	@autoreleasepool {
+		return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+	}
+}
+
+static bool display_mode(R7Scene *out, CGDirectDisplayID display) {
+	if (!display) return false;
+	CGDisplayModeRef mode=CGDisplayCopyDisplayMode(display);
+	if (!mode) return false;
+	out->display=display;
+	out->desktop=CGDisplayBounds(display);
+	out->pw=CGDisplayModeGetPixelWidth(mode);
+	out->ph=CGDisplayModeGetPixelHeight(mode);
+	CGDisplayModeRelease(mode);
+	return out->pw && out->ph && r7_integral_rect(out->desktop);
+}
 
 static int r7_scene(R7Scene *out) {
 	out->pid = frontmostApplicationPID();
@@ -71,12 +89,7 @@ static int r7_scene(R7Scene *out) {
 		CGRect desktop = CGDisplayBounds(displays[i]);
 		if (!CGRectContainsRect(desktop,out->bounds)) continue;
 		if (out->display) { out->display=0; break; }
-		out->display=displays[i]; out->desktop=desktop;
-		// Match RobotGo's backing pixel scale, including scaled Retina modes.
-		CGDisplayModeRef mode=CGDisplayCopyDisplayMode(displays[i]);
-		if (!mode) goto done;
-		out->pw=CGDisplayModeGetPixelWidth(mode); out->ph=CGDisplayModeGetPixelHeight(mode);
-		CGDisplayModeRelease(mode);
+		if (!display_mode(out, displays[i])) goto done;
 	}
 	// NSWorkspace can lag a focus change. Verify the same application via AX.
 	if (out->display && out->pw && out->ph && r7_integral_rect(out->desktop) && r7_integral_rect(out->bounds)
@@ -157,6 +170,8 @@ import (
 	"strings"
 	"time"
 
+	"clicker-heroes-bot/internal/windowcapture"
+
 	"github.com/go-vgo/robotgo"
 )
 
@@ -164,10 +179,26 @@ func windowedPreflight() error {
 	if C.AXIsProcessTrusted() == 0 {
 		return fmt.Errorf("-windowed requires Accessibility permission for the app running the bot")
 	}
+	return nil
+}
+
+func capturePreflight() error {
+	if err := windowcapture.NativeAvailable(); err != nil {
+		return err
+	}
 	if !bool(C.CGPreflightScreenCaptureAccess()) {
-		return fmt.Errorf("-windowed requires Screen Recording permission for the app running the bot")
+		return fmt.Errorf("grant Screen Recording permission to the app running the bot")
 	}
 	return nil
+}
+
+func primaryDisplayScene() (nativeScene, error) {
+	var s C.R7Scene
+	if !bool(C.display_mode(&s, C.CGMainDisplayID())) {
+		return nativeScene{}, fmt.Errorf("primary display mode unavailable")
+	}
+	desktop := cgRectangle(s.desktop)
+	return nativeScene{Display: int(s.display), Bounds: desktop, Desktop: desktop, Pixels: image.Pt(int(s.pw), int(s.ph))}, nil
 }
 
 func cgRectangle(r C.CGRect) image.Rectangle {

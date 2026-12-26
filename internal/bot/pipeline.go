@@ -14,6 +14,7 @@ import (
 	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/transcension"
 	"clicker-heroes-bot/internal/vision"
+	"clicker-heroes-bot/internal/windowcapture"
 )
 
 type analysisKind uint8
@@ -203,6 +204,7 @@ type pipelineMetrics struct {
 	captureTime, inputTime, queueTime             time.Duration
 	actions, dropped                              uint64
 	contextTime, actionQueueTime                  timingSamples
+	streamIdle, sourceAge                         timingSamples
 	captureSamples, ocrWaitTime, ocrExecutionTime timingSamples
 	analysisTime, analyzerQueueTime               [analysisCount]timingSamples
 	waitReasons                                   waitReasonCounters
@@ -260,6 +262,8 @@ type gamePipeline struct {
 	generation, layout                                  uint64
 	nextCapture, nextFish, nextProgression, nextMonster time.Time
 	busy                                                bool
+	awaitingFrame                                       bool
+	displayFocus                                        string
 	settleUntil                                         time.Time
 	diagnostics                                         chan heroDiagnostic
 	progressionJobs                                     chan analysisJob
@@ -294,6 +298,10 @@ func newGamePipeline(controls *pauseControl, input heroInput, readers pipelineRe
 }
 
 func recognizedGame(screen image.Image) (gameContext, error) {
+	return readGameContext(screen, false)
+}
+
+func readGameContext(screen image.Image, requireHUD bool) (gameContext, error) {
 	c := gameContext{}
 	if screen == nil {
 		return c, errors.New("capture returned no image")
@@ -355,6 +363,16 @@ func recognizedGame(screen image.Image) (gameContext, error) {
 	// Immediately after Ascension the progression control can still be locked.
 	// The selected Heroes tab and quantity bar remain valid HUD anchors.
 	c.known = known || heroQuantityBarPresent(screen)
+	if requireHUD {
+		// In a window the relic panel alone cannot establish the crop. Require
+		// both the progression/quantity anchor above and the Settings control.
+		if err != nil || !c.known {
+			return gameContext{}, err
+		}
+		if _, settings, err := saveControl(screen, 2); err != nil || !settings {
+			return gameContext{}, err
+		}
+	}
 	c.heroes = c.known && heroTabSelected(screen)
 	c.mercenaries = known && mercenaryTabSelected(screen)
 	c.ancients = known && ancientTabSelected(screen)
@@ -490,6 +508,7 @@ func (p *gamePipeline) reset(generation uint64) {
 	if generation != p.generation {
 		if p.input.resetCapture != nil {
 			p.input.resetCapture(generation)
+			p.awaitingFrame = true
 		}
 		p.presents = clickmasCollector{}
 		p.interruptTimelapse()
@@ -639,6 +658,7 @@ func (p *gamePipeline) run(ctx context.Context) error {
 			}
 		case done := <-actionDone:
 			p.busy = false
+			p.requirePostInputFrame(done)
 			p.rememberCompletedSave(done)
 			if done.err != nil {
 				if done.action.kind == handleGildRedistribution {
@@ -660,14 +680,14 @@ func (p *gamePipeline) run(ctx context.Context) error {
 					p.exportFailed(done.err)
 					continue
 				}
-				if done.action.kind == navigateGame || p.options.windowed && errors.Is(done.err, errInputContext) && done.action.kind != handleAncient {
+				if done.action.kind == navigateGame || errors.Is(done.err, errInputContext) && done.action.kind != handleAncient {
 					p.navigation.report(fmt.Sprintf("%v; refreshing the game frame", done.err))
 					p.nextCapture = time.Time{}
 					p.settleUntil = time.Now().Add(100 * time.Millisecond)
 					p.navigation.nextAction = time.Now().Add(time.Second)
 					continue
 				}
-				if p.options.windowed && errors.Is(done.err, errInputContext) {
+				if errors.Is(done.err, errInputContext) {
 					p.ancient.fail("native window context changed during input")
 					p.ancient.interrupt()
 					continue
@@ -735,6 +755,7 @@ func (p *gamePipeline) clearPickups() {
 
 func (p *gamePipeline) captureFailed(now time.Time) {
 	p.treeActive = false
+	p.awaitingFrame = true
 	clear(p.queue)
 	p.layout++
 	p.frame.layout = p.layout
@@ -746,34 +767,88 @@ func (p *gamePipeline) captureFailed(now time.Time) {
 	p.nextCapture = now.Add(time.Second)
 }
 
+func (p *gamePipeline) requirePostInputFrame(done actionResult) {
+	// Repeated monster and tree clicks have their own cadence. For other
+	// gestures, even an error may mean the UI changed. A late analysis must
+	// not dispatch another action before a post-settle frame is accepted.
+	if p.input.afterInput == nil || done.err == nil && (!done.acted || done.action.kind == clickMonster || done.action.kind == clickTree) {
+		return
+	}
+	p.input.afterInput()
+	p.awaitingFrame = true
+}
+
 func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan analysisJob) error {
 	start := time.Now()
+	// A display stream may already hold pixels from the previous foreground
+	// application. Require a later surface once per focus transition.
+	checkFocus := !p.options.windowed && p.readers.window != nil && p.input.afterInput != nil
+	if checkFocus {
+		if focus := p.readers.window(); focus != p.displayFocus {
+			p.displayFocus = focus
+			p.input.afterInput()
+		}
+	}
 	image, err := p.input.capture()
 	captureElapsed := time.Since(start)
-	p.metrics.captureTime += captureElapsed
-	p.metrics.captureSamples.Record(captureElapsed)
-	p.metrics.captures++
+	if errors.Is(err, windowcapture.ErrNoFreshFrame) {
+		p.metrics.streamIdle.Record(captureElapsed)
+		p.awaitingFrame = true
+		p.nextCapture = now.Add(captureElapsed + 100*time.Millisecond)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("capture game: %w", err)
 	}
+	shot, tagged := image.(*viewportImage)
+	if tagged && (shot == nil || shot.Image == nil) {
+		return errors.New("capture returned an empty viewport")
+	}
+	verified := tagged && shot.verifiedContext()
+	if verified {
+		// Window capture already classified these pixels. Attribute that
+		// work to context time once, including discovery on layout changes.
+		captureElapsed = max(0, captureElapsed-shot.recognitionTime)
+	}
+	p.metrics.captureTime += captureElapsed
+	p.metrics.captureSamples.Record(captureElapsed)
+	p.metrics.captures++
 	if !p.controls.valid(ctx, p.generation) {
 		return nil
 	}
 	var geometry viewportGeometry
-	if shot, ok := image.(*viewportImage); ok {
+	taken := now
+	if tagged {
 		image, geometry = shot.Image, shot.geometry
+		if !shot.taken.IsZero() {
+			taken = shot.taken
+		}
 		if shot.reason != "" {
 			p.navigation.report(shot.reason)
 		}
 	}
-	contextStart := time.Now()
-	c, err := p.readers.context(image)
-	p.metrics.contextTime.Record(time.Since(contextStart))
-	if err != nil {
-		return err
+	var c gameContext
+	switch {
+	case verified:
+		c = shot.recognized
+		p.metrics.contextTime.Record(shot.recognitionTime)
+	case tagged && (shot.reason != "" || shot.recognized.known):
+		// An unavailable or inconsistent viewport must never be treated as
+		// a fresh, actionable whole-screen observation.
+		c.bounds = image.Bounds()
+	default:
+		contextStart := time.Now()
+		c, err = p.readers.context(image)
+		p.metrics.contextTime.Record(time.Since(contextStart))
+		if err != nil {
+			return err
+		}
 	}
 	if p.readers.window != nil {
 		c.window = p.readers.window()
+		if checkFocus && c.window != p.displayFocus {
+			return fmt.Errorf("%w: foreground changed during display capture", errInputContext)
+		}
 		if c.window == "!outside-game" {
 			c = gameContext{window: c.window, bounds: c.bounds}
 		}
@@ -786,6 +861,9 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 	if p.options.windowed && c.window != geometry.Scene.Window {
 		p.navigation.report("native window changed after capture; retrying observation")
 		c = gameContext{window: "!outside-game", bounds: image.Bounds(), geometry: geometry}
+	}
+	if tagged && c.known && !shot.taken.IsZero() {
+		p.metrics.sourceAge.Record(time.Since(shot.taken))
 	}
 	if c.known && c.window != "" && c.window != "!outside-game" {
 		p.navigation.window = c.window
@@ -871,7 +949,8 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.progression.wantAction = false
 			p.nextFish, p.nextProgression = time.Time{}, time.Time{}
 		}
-		p.frame = gameFrame{p.frame.id + 1, p.generation, p.layout, now, image, c}
+		p.frame = gameFrame{p.frame.id + 1, p.generation, p.layout, taken, image, c}
+		p.awaitingFrame = false
 		p.mercenary.captured(p.frame, now)
 		if p.ascension.active && p.ascension.step == cancelAscension && c.known && !c.ascension && !c.relicJunk {
 			p.ascension.observe(ascensionObservation{frame: p.frame}, nil, now)
@@ -1610,6 +1689,9 @@ func (p *gamePipeline) waitReason(now time.Time) actionWaitReason {
 	if now.Before(p.settleUntil) {
 		return waitSettling
 	}
+	if p.awaitingFrame {
+		return waitAwaitingConfirmation
+	}
 	if !p.frame.context.known {
 		return waitUnknownContext
 	}
@@ -1627,7 +1709,7 @@ func gameScreenVisible(c gameContext) bool {
 
 func (p *gamePipeline) plan(now time.Time) {
 	p.expireTimelapseCheck(now)
-	if p.treeActive || now.Before(p.settleUntil) {
+	if p.awaitingFrame || p.treeActive || now.Before(p.settleUntil) {
 		return
 	}
 	if p.planTimelapseOffer(now) {
@@ -1718,7 +1800,7 @@ func (p *gamePipeline) plan(now time.Time) {
 }
 
 func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
-	if now.Before(p.settleUntil) {
+	if p.awaitingFrame || now.Before(p.settleUntil) {
 		return gameAction{}, false
 	}
 	if p.treeActive {
@@ -1974,11 +2056,24 @@ var errInputContext = errors.New("input context changed")
 
 func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) {
 	input := p.input
+	geometry := a.frame.context.geometry
+	primary := !p.options.windowed && geometry.Scene.Display != 0
+	focusChanged := func() bool {
+		return p.readers.window != nil && p.readers.window() != a.frame.context.window
+	}
 	if input.bind != nil && !a.restoresFocus() {
-		input = input.bind(a.frame.context.geometry)
+		input = input.bind(geometry)
+	} else if primary && !a.restoresFocus() {
+		// Recheck before each gesture, including the second click of a quest.
+		input = bindNativeInput(ctx, input, geometry, func() (nativeScene, error) {
+			if focusChanged() {
+				return nativeScene{}, errInputContext
+			}
+			return primaryDisplayScene()
+		})
 	}
 	acted, err := p.controls.runClick(ctx, a.frame.generation, func() error {
-		if !a.restoresFocus() && p.readers.window != nil && p.readers.window() != a.frame.context.window {
+		if !a.restoresFocus() && focusChanged() {
 			return errInputContext
 		}
 		if a.kind == inspectTimelapseOffer {
@@ -2156,7 +2251,7 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 			if p.frame.context != a.frame.context {
 				return errInputContext
 			}
-			if p.readers.window != nil && p.readers.window() != a.frame.context.window {
+			if focusChanged() {
 				return errInputContext
 			}
 			if err := input.click(mercenaryPoint(a.frame.context.bounds, 710, 500)); err != nil {
@@ -2166,7 +2261,7 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 		})
 	}
 	if errors.Is(err, errInputContext) {
-		if p.options.windowed {
+		if p.options.windowed || primary {
 			return false, err
 		}
 		return false, nil
@@ -2421,6 +2516,9 @@ var pipelineAnalyzerNames = [...]string{"fish", "skills", "progression", "heroes
 func (m *pipelineMetrics) String() string {
 	parts := []string{fmt.Sprintf("captures=%d capture=%s actions=%d input=%s queue=%s stale=%d", m.captures, m.captureTime, m.actions, m.inputTime, m.queueTime, m.dropped)}
 	parts = append(parts, fmt.Sprintf("timings=capture=%s context=%s action-queue=%s ocr-wait=%s ocr-exec=%s wait-polls={%s}", m.captureSamples.Snapshot(), m.contextTime.Snapshot(), m.actionQueueTime.Snapshot(), m.ocrWaitTime.Snapshot(), m.ocrExecutionTime.Snapshot(), m.waitReasons.String()))
+	if age, idle := m.sourceAge.Snapshot(), m.streamIdle.Snapshot(); age.Count > 0 || idle.Count > 0 {
+		parts = append(parts, fmt.Sprintf("source-age={%s} stream-idle={%s}", age, idle))
+	}
 	parts = append(parts, m.ocrExecutionTime.timeoutRate(), m.response.String())
 	if rate := m.returnRate.summary(); rate != "" {
 		parts = append(parts, rate)

@@ -19,12 +19,8 @@ type nativeScene struct {
 type viewportGeometry struct {
 	Scene        nativeScene
 	Capture, ROI image.Rectangle
-}
-
-type viewportImage struct {
-	image.Image
-	geometry viewportGeometry
-	reason   string
+	// A replacement capture session cannot inherit decisions from the old one.
+	Epoch uint64
 }
 
 func isGameTitle(title string) bool {
@@ -40,6 +36,10 @@ func desktopPoint(point image.Point, pixels, desktop image.Rectangle) (image.Poi
 }
 
 func (g viewportGeometry) valid() bool {
+	if g.Scene.Window == "" {
+		return g.Scene.Display != 0 && !g.Scene.Desktop.Empty() && g.Scene.Bounds == g.Scene.Desktop &&
+			!g.Capture.Empty() && g.Capture == (image.Rectangle{Max: g.Scene.Pixels}) && g.ROI == g.Capture
+	}
 	window, err := windowPixels(g.Scene, g.Capture)
 	return err == nil && !g.ROI.Empty() && g.ROI.In(window)
 }
@@ -75,6 +75,53 @@ func compactCrop(screen image.Image, roi image.Rectangle) *image.RGBA {
 	crop := image.NewRGBA(image.Rectangle{Max: roi.Size()})
 	draw.Draw(crop, crop.Bounds(), screen, roi.Min, draw.Src)
 	return crop
+}
+
+func viewportCrop(screen image.Image, g viewportGeometry) *image.RGBA {
+	return packViewport(viewportView(screen, g.ROI))
+}
+
+// viewportView rebases a validated ROI for read-only recognition.
+// GoCV conversion requires packing the full view or a local patch first.
+func viewportView(screen image.Image, roi image.Rectangle) *image.RGBA {
+	if rgba, ok := screen.(*image.RGBA); ok && !roi.Empty() {
+		start := rgba.PixOffset(roi.Min.X, roi.Min.Y)
+		end := rgba.PixOffset(roi.Max.X-1, roi.Max.Y-1) + 4
+		return &image.RGBA{Pix: rgba.Pix[start:end:end], Stride: rgba.Stride, Rect: image.Rectangle{Max: roi.Size()}}
+	}
+	return compactCrop(screen, roi)
+}
+
+func packViewport(view *image.RGBA) *image.RGBA {
+	// GoCV needs adjacent rows. Owned full-width crops already meet that requirement.
+	if view.Stride == 4*view.Bounds().Dx() {
+		return view
+	}
+	return compactCrop(view, view.Bounds())
+}
+
+// On Windows both GetClientRect/ClientToScreen and BitBlt use physical pixels.
+// Read just the visible client, preserving display-relative coordinates so
+// the same viewport and hit tests work on monitors with negative origins.
+func captureVisibleClient(scene nativeScene, capture func(...int) (image.Image, error)) (image.Image, error) {
+	display := image.Rectangle{Max: scene.Pixels}
+	client, err := windowPixels(scene, display)
+	if err != nil || display.Size() != scene.Desktop.Size() {
+		return nil, fmt.Errorf("unverified client or display pixel scale")
+	}
+	b := scene.Bounds
+	img, err := capture(b.Min.X, b.Min.Y, b.Dx(), b.Dy())
+	if err != nil {
+		return nil, err
+	}
+	rgba, ok := img.(*image.RGBA)
+	if !ok || rgba == nil || rgba.Bounds() != (image.Rectangle{Max: client.Size()}) ||
+		rgba.Stride != 4*client.Dx() || len(rgba.Pix) != rgba.Stride*client.Dy() {
+		return nil, fmt.Errorf("unexpected client capture layout")
+	}
+	view := *rgba
+	view.Rect = client
+	return &view, nil
 }
 
 // Check the full client and centered or bottom-aligned 16:9 layouts against the HUD.

@@ -4,34 +4,33 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"time"
 )
 
-type screenCapture struct {
-	windowed bool
-	display  displayCapture
+type viewportImage struct {
+	image.Image
 	geometry viewportGeometry
+	reason   string
+	taken    time.Time
+	// Belongs to this exact immutable crop. Only geometry survives into the
+	// next capture, which must recognize the HUD or modal again.
+	recognized      gameContext
+	recognitionTime time.Duration
 }
 
-func viewportHUD(screen image.Image) bool {
-	if screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
-		return false
-	}
-	_, settings, err := saveControl(screen, 2)
-	if err != nil || !settings {
-		return false
-	}
-	known, _, err := progressionMode(screen)
-	return err == nil && (known || heroQuantityBarPresent(screen))
+func (s *viewportImage) verifiedContext() bool {
+	return s.reason == "" && s.recognized.known && s.Image != nil && s.geometry.valid() &&
+		s.recognized.bounds == s.Image.Bounds() && s.recognized.bounds.Size() == s.geometry.ROI.Size()
 }
 
 // Specific modal anchors also establish a viewport when the HUD is covered.
-func viewportRecognized(screen image.Image) bool {
+func viewportContext(screen image.Image) gameContext {
 	if screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
-		return false
+		return gameContext{}
 	}
-	c, err := recognizedGame(screen)
+	c, err := readGameContext(screen, true)
 	if err != nil || !c.known {
-		return false
+		return gameContext{}
 	}
 	// These dialogs are identified by their title alone. Require a second
 	// independent anchor before using their geometry for recovery.
@@ -41,9 +40,11 @@ func viewportRecognized(screen image.Image) bool {
 			step = navigationSummon
 		}
 		_, found, err := navigationControl(gameFrame{image: screen, context: c}, step)
-		return err == nil && found
+		if err != nil || !found {
+			return gameContext{}
+		}
 	}
-	return !gameScreenVisible(c) || viewportHUD(screen)
+	return c
 }
 
 // A title bar above a letterboxed game shifts the playable area below the
@@ -71,37 +72,74 @@ func letterboxedViewport(screen image.Image, window image.Rectangle) image.Recta
 }
 
 func findViewport(screen image.Image, window image.Rectangle) (image.Rectangle, error) {
+	roi, _, err := locateViewport(screen, window)
+	return roi, err
+}
+
+func locateViewport(screen image.Image, window image.Rectangle) (image.Rectangle, gameContext, error) {
 	if window.Empty() || !window.In(screen.Bounds()) {
-		return image.Rectangle{}, fmt.Errorf("game window outside captured display")
+		return image.Rectangle{}, gameContext{}, fmt.Errorf("game window outside captured display")
 	}
 	var found image.Rectangle
+	var recognized gameContext
 	for _, candidate := range viewportCandidates(window) {
-		if !viewportRecognized(compactCrop(screen, candidate)) {
+		c := viewportContext(viewportView(screen, candidate))
+		if !c.known {
 			continue
 		}
 		if !found.Empty() {
-			return image.Rectangle{}, fmt.Errorf("ambiguous game viewport")
+			return image.Rectangle{}, gameContext{}, fmt.Errorf("ambiguous game viewport")
 		}
-		found = candidate
+		found, recognized = candidate, c
 	}
 	if found.Empty() {
-		if roi := letterboxedViewport(screen, window); !roi.Empty() && viewportRecognized(compactCrop(screen, roi)) {
-			return roi, nil
+		if roi := letterboxedViewport(screen, window); !roi.Empty() {
+			if c := viewportContext(viewportView(screen, roi)); c.known {
+				return roi, c, nil
+			}
 		}
-		return found, fmt.Errorf("game viewport HUD not recognized; show an unobscured HUD")
+		return found, gameContext{}, fmt.Errorf("game viewport HUD not recognized; show an unobscured HUD")
 	}
-	return found, nil
+	return found, recognized, nil
 }
 
-func (v *screenCapture) capture(ctx context.Context) (image.Image, error) {
+type captureSession struct {
+	windowed bool
+	display  displayCapture
+	geometry viewportGeometry
+	epoch    uint64
+}
+
+func (v *captureSession) read(ctx context.Context, afterInput bool) (image.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if !v.windowed {
-		return v.display.read(ctx, nativeScene{})
+		scene, err := primaryDisplayScene()
+		if err != nil {
+			return nil, err
+		}
+		screen, taken, err := v.display.read(ctx, scene, afterInput)
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if screen == nil || screen.Bounds().Empty() {
+			return nil, fmt.Errorf("primary display capture returned no pixels")
+		}
+		after, err := primaryDisplayScene()
+		if err != nil || scene != after {
+			return nil, fmt.Errorf("primary display changed during capture")
+		}
+		g := viewportGeometry{Scene: scene, Capture: screen.Bounds(), ROI: screen.Bounds(), Epoch: v.epoch}
+		return &viewportImage{Image: screen, geometry: g, taken: taken}, nil
 	}
+
 	currentScene := nativeScene{Window: "!outside-game"}
 	unavailable := func(reason string) (image.Image, error) {
+		v.display.close()
 		v.geometry = viewportGeometry{}
 		return &viewportImage{Image: image.NewRGBA(image.Rect(0, 0, 1, 1)), reason: reason,
 			geometry: viewportGeometry{Scene: currentScene}}, nil
@@ -111,10 +149,12 @@ func (v *screenCapture) capture(ctx context.Context) (image.Image, error) {
 		return unavailable(err.Error())
 	}
 	currentScene = scene
-	screen, err := v.display.read(ctx, scene)
+	screen, taken, err := v.display.read(ctx, scene, afterInput)
 	if err != nil {
-		v.geometry = viewportGeometry{}
-		return nil, fmt.Errorf("capture game display: %w", err)
+		return nil, fmt.Errorf("capture game window: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if screen == nil || screen.Bounds().Empty() {
 		return unavailable("capture returned no pixels")
@@ -123,26 +163,29 @@ func (v *screenCapture) capture(ctx context.Context) (image.Image, error) {
 	if err != nil || scene != after {
 		return unavailable("window or display changed during capture")
 	}
-	geometry := viewportGeometry{Scene: scene, Capture: screen.Bounds()}
-	if v.geometry.Scene == scene && v.geometry.Capture == geometry.Capture {
-		geometry.ROI = v.geometry.ROI
-	} else {
-		window, err := windowPixels(scene, screen.Bounds())
-		if err != nil {
-			return unavailable(err.Error())
-		}
-		geometry.ROI, err = findViewport(screen, window)
-		if err != nil {
-			return unavailable(err.Error())
-		}
+	geometry := viewportGeometry{Scene: scene, Capture: image.Rectangle{Max: scene.Pixels}, Epoch: v.epoch}
+	window, err := windowPixels(scene, geometry.Capture)
+	if err != nil || screen.Bounds() != window {
+		return unavailable("capture does not match the game window and display scale")
 	}
-	crop := compactCrop(screen, geometry.ROI)
-	if !viewportRecognized(crop) {
-		return unavailable("game viewport context not recognized")
-	}
+	geometry.ROI = v.geometry.ROI
+	shot := &viewportImage{taken: taken}
+	start := time.Now()
 	if geometry != v.geometry {
+		geometry.ROI, shot.recognized, err = locateViewport(screen, window)
+		if err != nil {
+			return unavailable(err.Error())
+		}
 		fmt.Printf("viewport: window=%s display=%d desktop=%v capture=%v ROI=%v DPI=%d\n", scene.Window, scene.Display, scene.Desktop, geometry.Capture, geometry.ROI, scene.DPI)
+	} else {
+		shot.recognized = viewportContext(viewportView(screen, geometry.ROI))
+		if !shot.recognized.known {
+			return unavailable("game viewport context not recognized")
+		}
 	}
+	shot.recognitionTime = time.Since(start)
+	shot.Image = viewportCrop(screen, geometry)
+	shot.geometry = geometry
 	v.geometry = geometry
-	return &viewportImage{Image: crop, geometry: geometry}, nil
+	return shot, nil
 }

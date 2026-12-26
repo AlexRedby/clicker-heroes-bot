@@ -51,7 +51,7 @@ func TestViewportHUDAndDecorations(t *testing.T) {
 		draw.Draw(desktop, desktop.Bounds(), image.NewUniform(color.RGBA{30, 30, 30, 255}), image.Point{}, draw.Src)
 		roi := image.Rect(40, 60, 1320, 780)
 		draw.Draw(desktop, roi, game, game.Bounds().Min, draw.Src)
-		got, err := findViewport(desktop, frame)
+		got, observed, err := locateViewport(desktop, frame)
 		if err != nil || got != roi {
 			t.Fatalf("frame=%v viewport=%v want=%v err=%v", frame, got, roi, err)
 		}
@@ -62,13 +62,16 @@ func TestViewportHUDAndDecorations(t *testing.T) {
 			t.Fatalf("hero coordinate shifted: %v vs %v", old, fresh)
 		}
 		known, err := recognizedGame(crop)
-		if err != nil || !known.heroes {
-			t.Fatalf("crop HUD=%+v err=%v", known, err)
+		if err != nil || !known.heroes || observed != known {
+			t.Fatalf("crop HUD=%+v observed=%+v err=%v", known, observed, err)
 		}
 	}
 	unknown := image.NewRGBA(image.Rect(0, 0, 1280, 720))
 	if _, err := findViewport(unknown, unknown.Bounds()); err == nil {
 		t.Fatal("unknown desktop accepted")
+	}
+	if _, err := findViewport(unknown, image.Rect(10, 10, 11, 710)); err == nil {
+		t.Fatal("one-pixel-wide window accepted")
 	}
 	modal := exportFixture(t, "ancient-quantity.png", 1280)
 	if got, err := findViewport(modal, modal.Bounds()); err != nil || got != modal.Bounds() {
@@ -137,7 +140,7 @@ func TestViewportHUDAt640(t *testing.T) {
 		covered := image.NewRGBA(im.Bounds())
 		draw.Draw(covered, covered.Bounds(), im, im.Bounds().Min, draw.Src)
 		draw.Draw(covered, image.Rect(614, 6, 630, 22), image.NewUniform(color.Black), image.Point{}, draw.Src)
-		if viewportHUD(covered) {
+		if viewportContext(covered).known {
 			t.Fatal("HUD with missing Settings anchor accepted")
 		}
 	}
@@ -153,6 +156,63 @@ func TestViewportHUDAt640(t *testing.T) {
 	draw.Draw(modal, region, source, region.Min, draw.Src)
 	if got, err := findViewport(modal, modal.Bounds()); err != nil || got != modal.Bounds() {
 		t.Fatal("verified recovery modal did not establish a viewport", got, err)
+	}
+}
+
+func TestViewportContextFollowsOnlyTheVerifiedFrame(t *testing.T) {
+	hud := exportFixture(t, "hero-panel-max.png", 1280)
+	modal := exportFixture(t, "ancient-quantity.png", 1280)
+	bounds := hud.Bounds()
+	g := viewportGeometry{
+		Scene: nativeScene{Window: "game", Display: 1, Bounds: bounds, Desktop: bounds, Pixels: bounds.Size()},
+		Epoch: 1, Capture: bounds, ROI: bounds,
+	}
+	window := "game"
+	var shot *viewportImage
+	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) {
+		return shot, nil
+	}}, pipelineReaders{
+		context: func(image.Image) (gameContext, error) {
+			t.Fatal("window observation was evaluated twice")
+			return gameContext{}, nil
+		},
+		window: func() string { return window },
+	}, pipelineOptions{windowed: true, fishInterval: time.Second})
+	now, jobs := time.Now(), mercenaryRecoveryJobs()
+	capture := func() gameContext {
+		t.Helper()
+		if err := p.capture(t.Context(), now, jobs); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+		return p.frame.context
+	}
+	roi, first, err := locateViewport(hud, bounds)
+	if err != nil || roi != bounds || !first.heroes {
+		t.Fatalf("HUD discovery failed: %v %+v %v", roi, first, err)
+	}
+	shot = &viewportImage{Image: hud, geometry: g, recognized: first, recognitionTime: time.Millisecond, taken: now}
+	if c := capture(); !c.heroes || c.geometry != g || c.window != window || p.frame.at != shot.taken {
+		t.Fatalf("lost frame identity: %+v", c)
+	}
+	old := p.frame
+	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
+	shot = &viewportImage{Image: modal, geometry: g, recognized: viewportContext(modal)}
+	if c := capture(); !c.ancientDialog || c.heroes || p.layout == old.layout || len(p.queue) != 0 {
+		t.Fatalf("modal retained the previous HUD or pending input: %+v", c)
+	}
+	window = "other"
+	if c := capture(); c.known || c.window != "!outside-game" {
+		t.Fatalf("cached classification bypassed foreground check: %+v", c)
+	}
+	window = "game"
+	shot.geometry.ROI = bounds.Inset(1)
+	if c := capture(); c.known {
+		t.Fatal("accepted a recognition from a different crop")
+	}
+	shot.geometry, shot.reason = g, "unavailable"
+	if c := capture(); c.known {
+		t.Fatal("accepted a rejected frame")
 	}
 }
 

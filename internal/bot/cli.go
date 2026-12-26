@@ -24,9 +24,6 @@ import (
 // Main runs the command-line modes and the shared game automation pipeline.
 func Main() {
 	robotgo.Scale = false
-	if runDisplayWorker() {
-		return
-	}
 	mode := flag.String("mode", "help", "help, shot, click, run, ancients-plan, relics-plan, transcension-plan, timelapse-plan, or achievements-plan")
 	output := flag.String("out", "artifacts/screenshot.png", "screenshot file for shot or preview JSON for transcension-plan, timelapse-plan or achievements-plan mode")
 	save := flag.String("save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
@@ -81,6 +78,11 @@ func Main() {
 	}
 	if *screenshot != "" && *mode != "transcension-plan" && *mode != "timelapse-plan" {
 		log.Fatal("-screenshot requires transcension-plan or timelapse-plan mode")
+	}
+	if *mode == "shot" || *mode == "run" || (*mode == "click" && *windowed) {
+		if err := capturePreflight(); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if *windowed {
 		if *mode != "shot" && *mode != "click" && *mode != "run" {
@@ -166,7 +168,7 @@ func Main() {
 			err = captureOnce(ctx, capture.capture, *mode, *output, image.Pt(*x, *y), func(geometry viewportGeometry, point image.Point) error {
 				return bindViewportInput(ctx, heroInput{}, geometry).click(point)
 			})
-			capture.display.close()
+			capture.close()
 		}
 		stop()
 	case "run":
@@ -272,6 +274,9 @@ func captureOnce(ctx context.Context, capture func(context.Context) (image.Image
 		return errors.New("capture screen returned no image")
 	}
 	if shot, ok := img.(*viewportImage); ok {
+		if shot == nil || shot.Image == nil {
+			return errors.New("capture returned an empty image")
+		}
 		if shot.reason != "" {
 			return errors.New(shot.reason)
 		}

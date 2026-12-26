@@ -4,21 +4,17 @@ import (
 	"context"
 	"errors"
 	"image"
-	"runtime"
 	"time"
 
 	"github.com/go-vgo/robotgo"
 )
 
 func mousePoint(point image.Point) (image.Point, error) {
-	w, h := robotgo.GetScreenSize()
-	pixels := image.Rect(0, 0, w, h)
-	desktop := pixels
-	if runtime.GOOS == "darwin" {
-		r := robotgo.GetScreenRect(0)
-		desktop = image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H)
+	scene, err := primaryDisplayScene()
+	if err != nil {
+		return image.Point{}, err
 	}
-	return desktopPoint(point, pixels, desktop)
+	return desktopPoint(point, image.Rectangle{Max: scene.Pixels}, scene.Desktop)
 }
 
 func moveAt(point image.Point) error {
@@ -107,6 +103,7 @@ type heroInput struct {
 	bind         func(viewportGeometry) heroInput
 	capture      func() (image.Image, error)
 	resetCapture func(uint64)
+	afterInput   func()
 	monsterClick func(image.Point) error
 	move         func(image.Point) error
 	drag         func(image.Point, image.Point) error

@@ -2,174 +2,73 @@ package bot
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
 	"fmt"
 	"image"
-	"io"
-	"os"
-	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 
-	"github.com/go-vgo/robotgo"
+	"clicker-heroes-bot/internal/windowcapture"
 )
 
-// RobotGo can wait forever for a ScreenCaptureKit completion handler. Keep
-// that call in a disposable process of this executable, reused across frames.
-// Only the pipeline owns the pipes. One request is outstanding at a time.
-const (
-	displayWorkerArg = "--internal-display-capture"
-	displayTimeout   = 3 * time.Second
-	maxDisplayBytes  = 256 << 20
-)
-
+// Both targets use the same in-process stream. A display frame uses the
+// primary display's backing pixels. Window pixels are rebased onto the
+// selected display without copying the rest of the desktop.
 type displayCapture struct {
-	cmd      *exec.Cmd
-	requests io.WriteCloser
-	frames   io.ReadCloser
-}
-
-type displayRequest struct{ Display, Width, Height uint32 }
-type displayFrame struct{ Width, Height, Stride uint32 }
-
-func (f displayFrame) size() (int, error) {
-	n := uint64(f.Stride) * uint64(f.Height)
-	if f.Width == 0 || f.Height == 0 || uint64(f.Width)*4 > uint64(f.Stride) || n > maxDisplayBytes {
-		return 0, fmt.Errorf("invalid captured display dimensions %dx%d (stride %d)", f.Width, f.Height, f.Stride)
-	}
-	return int(n), nil
-}
-
-func runDisplayWorker() bool {
-	if len(os.Args) != 2 || os.Args[1] != displayWorkerArg {
-		return false
-	}
-	err := serveDisplay(os.Stdin, os.Stdout, robotgo.CaptureImg)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "display capture:", err)
-		os.Exit(1)
-	}
-	return true
-}
-
-// Frames never go to disk. Preserve the backing pixel dimensions and any
-// row padding returned by RobotGo for scaled Retina displays.
-func serveDisplay(in io.Reader, out io.Writer, capture func(...int) (image.Image, error)) error {
-	for {
-		var req displayRequest
-		if err := binary.Read(in, binary.LittleEndian, &req); err != nil {
-			if err == io.EOF {
-				return nil
-			}
-			return err
-		}
-		var args []int
-		if req != (displayRequest{}) {
-			if req.Width == 0 || req.Height == 0 || req.Width > 32768 || req.Height > 32768 {
-				return errors.New("invalid display request")
-			}
-			args = []int{0, 0, int(req.Width), int(req.Height), int(req.Display)}
-		}
-		// If the parent exits abruptly during the native call, its closed
-		// pipe alone cannot interrupt ScreenCaptureKit.
-		watchdog := time.AfterFunc(2*displayTimeout, func() { os.Exit(1) })
-		img, err := capture(args...)
-		watchdog.Stop()
-		if err != nil {
-			return err
-		}
-		rgba, ok := img.(*image.RGBA)
-		if !ok || rgba == nil {
-			return errors.New("no RGBA display image")
-		}
-		header := displayFrame{uint32(rgba.Rect.Dx()), uint32(rgba.Rect.Dy()), uint32(rgba.Stride)}
-		if n, err := header.size(); err != nil || n != len(rgba.Pix) {
-			return errors.New("invalid display pixel buffer")
-		}
-		if err := binary.Write(out, binary.LittleEndian, header); err != nil {
-			return err
-		}
-		if _, err := out.Write(rgba.Pix); err != nil {
-			return err
-		}
-	}
-}
-
-func (d *displayCapture) start(cmd *exec.Cmd) error {
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		in.Close()
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	d.cmd, d.requests, d.frames = cmd, in, out
-	return nil
+	stream windowcapture.Stream
+	scene  nativeScene
 }
 
 func (d *displayCapture) close() {
-	if d.cmd == nil {
-		return
+	if d.stream != nil {
+		d.stream.Close()
+		*d = displayCapture{}
 	}
-	d.cmd.Process.Kill()
-	d.cmd.Wait()
-	*d = displayCapture{}
 }
 
-func (d *displayCapture) read(ctx context.Context, scene nativeScene) (image.Image, error) {
-	ctx, cancel := context.WithTimeout(ctx, displayTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
+func openCapture(ctx context.Context, scene nativeScene) (windowcapture.Stream, error) {
+	if scene.Window == "" {
+		return windowcapture.OpenDisplay(ctx, scene.Display, scene.Desktop, scene.Pixels)
+	}
+	pidText, handleText, ok := strings.Cut(scene.Window, ":")
+	pid, pidErr := strconv.ParseUint(pidText, 10, 32)
+	window, handleErr := strconv.ParseInt(handleText, 10, 64)
+	if !ok || pidErr != nil || handleErr != nil || pid == 0 || window <= 0 {
+		return nil, fmt.Errorf("invalid native game window %q", scene.Window)
+	}
+	pixels, err := windowPixels(scene, image.Rectangle{Max: scene.Pixels})
+	if err != nil {
 		return nil, err
 	}
-	if d.cmd == nil {
-		path, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		cmd := exec.Command(path, displayWorkerArg)
-		cmd.Stderr = os.Stderr
-		if err := d.start(cmd); err != nil {
-			return nil, fmt.Errorf("start display capture: %w", err)
-		}
-	}
-	// Capture the process, never the reusable session. Cancellation must
-	// not reach a replacement worker or leave a partial frame in its pipe.
-	process := d.cmd.Process
-	stop := context.AfterFunc(ctx, func() { process.Kill() })
-	req := displayRequest{uint32(scene.Display), uint32(scene.Desktop.Dx()), uint32(scene.Desktop.Dy())}
-	img, err := d.exchange(req)
-	stop()
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	if err != nil {
+	return windowcapture.OpenWindow(ctx, uint32(pid), window, scene.Bounds, pixels.Size())
+}
+
+func (d *displayCapture) read(ctx context.Context, scene nativeScene, afterInput bool) (image.Image, time.Time, error) {
+	if d.scene != scene {
 		d.close()
-		return nil, fmt.Errorf("macOS display capture: %w", err)
 	}
-	return img, nil
-}
-
-func (d *displayCapture) exchange(req displayRequest) (*image.RGBA, error) {
-	if err := binary.Write(d.requests, binary.LittleEndian, req); err != nil {
-		return nil, err
+	if d.stream == nil {
+		stream, err := openCapture(ctx, scene)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		d.stream, d.scene = stream, scene
 	}
-	var header displayFrame
-	if err := binary.Read(d.frames, binary.LittleEndian, &header); err != nil {
-		return nil, err
-	}
-	n, err := header.size()
+	frame, err := d.stream.Capture(ctx, afterInput)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	img := &image.RGBA{Pix: make([]byte, n), Stride: int(header.Stride), Rect: image.Rect(0, 0, int(header.Width), int(header.Height))}
-	if _, err := io.ReadFull(d.frames, img.Pix); err != nil {
-		return nil, err
+	bounds := image.Rectangle{Max: scene.Pixels}
+	if scene.Window != "" {
+		bounds, err = windowPixels(scene, bounds)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
 	}
-	return img, nil
+	if frame.Image == nil || frame.Taken.IsZero() || frame.Image.Bounds() != (image.Rectangle{Max: bounds.Size()}) {
+		return nil, time.Time{}, fmt.Errorf("ScreenCaptureKit returned an unexpected frame")
+	}
+	view := *frame.Image
+	view.Rect = bounds
+	return &view, frame.Taken, nil
 }

@@ -1,171 +1,75 @@
 package bot
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"image"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/windowcapture"
 )
 
-// Use real OS pipes and a separate process, but never access the desktop.
-func TestDisplayWorkerFixture(t *testing.T) {
-	mode := os.Getenv("CH_TEST_DISPLAY_WORKER")
-	if mode == "" {
-		return
-	}
-	if mode == "partial" || mode == "oversized" {
-		var req displayRequest
-		if err := binary.Read(os.Stdin, binary.LittleEndian, &req); err != nil {
-			os.Exit(1)
-		}
-		header := displayFrame{3, 2, 16}
-		if mode == "oversized" {
-			header.Height = 1 << 31
-		}
-		if err := binary.Write(os.Stdout, binary.LittleEndian, header); err != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	frame := byte(0)
-	err := serveDisplay(os.Stdin, os.Stdout, func(args ...int) (image.Image, error) {
-		frame++
-		if mode == "stall" && frame > 1 {
-			// A second request stalls after a successful frame.
-			if err := os.WriteFile(os.Getenv("CH_TEST_DISPLAY_STARTED"), nil, 0600); err != nil {
-				return nil, err
-			}
-			time.Sleep(10 * time.Second)
-		}
-		if frame == 1 && len(args) != 0 || frame == 2 && !reflect.DeepEqual(args, []int{0, 0, 1704, 1080, 17}) {
-			return nil, errors.New("changed display selection or logical dimensions")
-		}
-		return &image.RGBA{Rect: image.Rect(0, 0, 3, 2), Stride: 16, Pix: bytes.Repeat([]byte{frame}, 32)}, nil
-	})
-	if err != nil {
-		os.Exit(1)
-	}
-	os.Exit(0)
+type testNativeStream struct {
+	frame        windowcapture.Frame
+	idle, closed bool
+	barriers     []bool
 }
 
-func startDisplayFixture(t *testing.T, d *displayCapture, mode string) *exec.Cmd {
-	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestDisplayWorkerFixture$")
-	cmd.Env = append(os.Environ(), "CH_TEST_DISPLAY_WORKER="+mode)
-	if err := d.start(cmd); err != nil {
-		t.Fatal(err)
+func (s *testNativeStream) Capture(ctx context.Context, afterInput bool) (windowcapture.Frame, error) {
+	s.barriers = append(s.barriers, afterInput)
+	if s.idle {
+		s.idle = false
+		return windowcapture.Frame{}, windowcapture.ErrNoFreshFrame
 	}
-	t.Cleanup(d.close)
-	return cmd
+	return s.frame, ctx.Err()
 }
+func (s *testNativeStream) Close() { s.closed = true }
 
-func TestDisplayWorkerReuse(t *testing.T) {
-	var d displayCapture
-	cmd := startDisplayFixture(t, &d, "frames")
-	defer d.close()
-	first, err := d.read(t.Context(), nativeScene{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := d.read(t.Context(), nativeScene{Desktop: image.Rect(-1704, 20, 0, 1100), Display: 17})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.cmd != cmd {
-		t.Fatal("started a second worker")
-	}
-	for i, img := range []image.Image{first, second} {
-		got := img.(*image.RGBA)
-		if got.Stride != 16 || got.Bounds() != image.Rect(0, 0, 3, 2) || !bytes.Equal(got.Pix, bytes.Repeat([]byte{byte(i + 1)}, 32)) {
-			t.Fatalf("frame %d lost row padding or ownership: %+v", i, got)
-		}
-	}
-	d.close()
-	if cmd.ProcessState == nil {
-		t.Fatal("worker was not reaped")
-	}
-}
-
-func TestDisplayWorkerRejectsBrokenFrames(t *testing.T) {
-	for _, mode := range []string{"partial", "oversized"} {
-		t.Run(mode, func(t *testing.T) {
-			var d displayCapture
-			cmd := startDisplayFixture(t, &d, mode)
-			img, err := d.read(t.Context(), nativeScene{})
-			if err == nil || img != nil || d.cmd != nil || cmd.ProcessState == nil {
-				t.Fatalf("broken frame accepted or child left alive: %v %v", img, err)
+func TestNativeDisplayAndWindowFrames(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		for _, window := range []bool{false, true} {
+			desktop := image.Rect(-1920, -80, 0, 1000)
+			scene := nativeScene{Display: 2, Desktop: desktop, Bounds: desktop, Pixels: desktop.Size().Mul(scale)}
+			want := image.Rectangle{Max: scene.Pixels}
+			if window {
+				scene.Window = "123:456"
+				scene.Bounds = image.Rect(-1800, 20, -520, 770)
+				want = image.Rect(120*scale, 100*scale, 1400*scale, 850*scale)
 			}
-			if mode == "partial" && !errors.Is(err, io.EOF) {
-				t.Fatalf("unexpected read error: %v", err)
+			pixels := image.NewRGBA(image.Rectangle{Max: want.Size()})
+			stream := &testNativeStream{idle: true, frame: windowcapture.Frame{Image: pixels, Taken: time.Now()}}
+			reader := displayCapture{scene: scene, stream: stream}
+			if img, _, err := reader.read(t.Context(), scene, true); img != nil || !errors.Is(err, windowcapture.ErrNoFreshFrame) || stream.closed {
+				t.Fatalf("lost idle stream: %v", err)
 			}
-		})
-	}
-}
-
-func TestDisplayWorkerInterrupt(t *testing.T) {
-	for _, mode := range []string{"timeout", "F8", "stop"} {
-		t.Run(mode, func(t *testing.T) {
-			started := filepath.Join(t.TempDir(), "started")
-			t.Setenv("CH_TEST_DISPLAY_STARTED", started)
-			var d displayCapture
-			cmd := startDisplayFixture(t, &d, "stall")
-			if _, err := d.read(t.Context(), nativeScene{}); err != nil {
-				t.Fatal(err)
+			img, stamp, err := reader.read(t.Context(), scene, false)
+			if err != nil || img.Bounds() != want || stamp != stream.frame.Taken || &img.(*image.RGBA).Pix[0] != &pixels.Pix[0] || pixels.Rect.Min != (image.Point{}) {
+				t.Fatalf("unexpected native frame, scale=%d window=%t: %v", scale, window, err)
 			}
-			control := &pauseControl{}
-			parent, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			ctx := control.captureContext(parent, 0)
-			done := make(chan error, 1)
-			begin := time.Now()
-			clicks := 0
-			go func() {
-				done <- captureOnce(ctx, func(ctx context.Context) (image.Image, error) {
-					img, err := d.read(ctx, nativeScene{})
-					return &viewportImage{Image: img}, err
-				}, "click", "", image.Pt(1, 1), func(viewportGeometry, image.Point) error { clicks++; return nil })
-			}()
-			for {
-				if _, err := os.Stat(started); err == nil {
-					break
+			if len(stream.barriers) != 2 || !stream.barriers[0] || stream.barriers[1] {
+				t.Fatal("lost freshness request")
+			}
+			if window {
+				g := viewportGeometry{Scene: scene, Capture: image.Rectangle{Max: scene.Pixels}, ROI: img.Bounds()}
+				g.ROI.Min.Y += 30 * scale
+				for _, p := range []image.Point{{}, g.ROI.Size().Div(2), g.ROI.Size().Sub(image.Pt(1, 1))} {
+					got, err := g.point(p)
+					if err != nil || got != scene.Bounds.Min.Add(image.Pt(0, 30)).Add(p.Div(scale)) {
+						t.Fatalf("scale %d, point %v: %v (%v)", scale, p, got, err)
+					}
 				}
-				if time.Since(begin) > 2*time.Second {
-					cancel()
-					t.Fatalf("fixture did not start its second capture: %v", <-done)
-				}
-				time.Sleep(5 * time.Millisecond)
 			}
-			want := context.Canceled
-			switch mode {
-			case "F8":
-				control.toggle()
-				control.toggle()
-			case "stop":
-				cancel()
-			case "timeout":
-				want = context.DeadlineExceeded
+			stream.frame.Image = image.NewRGBA(image.Rect(0, 0, 1, 1))
+			if _, _, err := reader.read(t.Context(), scene, false); err == nil {
+				t.Fatal("unannounced size change was accepted")
 			}
-			err := <-done
-			elapsed := time.Since(begin)
-			if !errors.Is(err, want) || d.cmd != nil || cmd.ProcessState == nil || clicks != 0 {
-				t.Fatalf("error=%v process=%v clicks=%d", err, cmd.ProcessState, clicks)
+			changed := scene
+			changed.Window = "invalid"
+			if _, _, err := reader.read(t.Context(), changed, false); err == nil || !stream.closed {
+				t.Fatal("old stream survived failed target validation")
 			}
-			if elapsed > displayTimeout+time.Second || (mode != "timeout" && elapsed >= displayTimeout) {
-				t.Fatalf("%s failed to interrupt stalled capture: %s", mode, elapsed)
-			}
-			startDisplayFixture(t, &d, "frames")
-			img, err := d.read(t.Context(), nativeScene{})
-			if err != nil || img.(*image.RGBA).Pix[0] != 1 {
-				t.Fatalf("did not recover from %s: %v", mode, err)
-			}
-		})
+			reader.close()
+		}
 	}
 }

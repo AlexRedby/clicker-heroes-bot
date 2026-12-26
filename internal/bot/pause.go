@@ -17,7 +17,7 @@ type pauseControl struct {
 	cancelCapture context.CancelFunc
 }
 
-// F8 interrupts a pending read. Only the pipeline owns the capture process
+// F8 interrupts a pending read. Only the pipeline owns the capture session
 // and can start the next request, even if pause and resume happen together.
 func (control *pauseControl) captureContext(parent context.Context, generation uint64) context.Context {
 	control.mu.Lock()

@@ -76,13 +76,21 @@ func TestViewportCompactCrop(t *testing.T) {
 			source.SetRGBA(x, y, color.RGBA{uint8(x), uint8(y), 99, 255})
 		}
 	}
-	crop := compactCrop(source.SubImage(image.Rect(12, 8, 30, 20)), roi)
-	if crop.Bounds() != (image.Rectangle{Max: roi.Size()}) || crop.Stride != crop.Bounds().Dx()*4 {
+	sub := source.SubImage(image.Rect(12, 8, 30, 20))
+	crop := viewportCrop(sub, viewportGeometry{ROI: roi})
+	if crop.Bounds() != (image.Rectangle{Max: roi.Size()}) || crop.Stride != crop.Bounds().Dx()*4 ||
+		len(crop.Pix) != crop.Stride*crop.Bounds().Dy() {
 		t.Fatal("crop is not compact and zero-origin")
+	}
+	view := viewportView(sub, roi)
+	if view.Bounds() != crop.Bounds() || view.Stride != source.Stride ||
+		&view.Pix[0] != &source.Pix[source.PixOffset(roi.Min.X, roi.Min.Y)] || &view.Pix[0] == &crop.Pix[0] {
+		t.Fatal("recognition must borrow the strided rows, while the packed crop owns its pixels")
 	}
 	for y := 0; y < crop.Bounds().Dy(); y++ {
 		for x := 0; x < crop.Bounds().Dx(); x++ {
-			if crop.At(x, y) != source.At(x+roi.Min.X, y+roi.Min.Y) {
+			want := source.At(x+roi.Min.X, y+roi.Min.Y)
+			if view.At(x, y) != want || crop.At(x, y) != want {
 				t.Fatal("crop pixels shifted")
 			}
 		}
