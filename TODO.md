@@ -24,7 +24,7 @@
 - Verify Windows ledger locking and replacement after an interrupted write on Windows. Keep positive allowances disabled there until durability is demonstrated.
 - After native payment verification, connect the shared ledger to one-shot shop submission through the existing navigation and input queue. Require an explicit finite allowance, reconcile a fresh post-purchase export and never replay an uncertain debit.
 - Use the next Hybrid preparation step for an affordable Timelapse once native payment is verified. Apply hero levels and upgrades, missing summons, worthwhile gild transfers and the recalculated Ancient batch through the existing controllers. Reconcile each changed roster or debit from a fresh save before continuing.
-- Verify Nogardnit in a real Timelapse with adjacent exports, a readable duration chooser and a native result. Compare partial and fully free pools where the saved damage models predict different zone gains. Hold the free Auto Clicker until verified cancellation or completion.
+- On an intended Timelapse, capture adjacent exports, the duration chooser and the native result. Use `nogardnitPreview` to identify a gain that differs from the no-bonus case and, for partially free clickers, from the all-free case. Compare it with `outcome.nogardnit` and keep the free clickers reserved until cancellation or completion is verified.
 - Validate the Quick Ascension estimate on Steam build 1.0e12-5684 against additional shop offers before extending the 1.0e12-6144 model. Verify the offer, debit, soul gain and unchanged run before applying the refreshed Ancient plan. Resume ordinary play when an offer is unavailable or uneconomic.
 
 ## Windowed platform support

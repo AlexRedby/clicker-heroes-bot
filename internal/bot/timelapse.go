@@ -24,6 +24,7 @@ type timelapsePreview struct {
 	ForecastError       string                            `json:"forecastError,omitempty"`
 	QuickAscensionError string                            `json:"quickAscensionError,omitempty"`
 	Nogardnit           *timelapse.NogardnitEstimate      `json:"nogardnit,omitempty"`
+	NogardnitPreview    *timelapse.NogardnitPreview       `json:"nogardnitPreview,omitempty"`
 	QuickComparison     *quickOfferComparison             `json:"quickAscensionComparison,omitempty"`
 	Outcome             *offerComparison                  `json:"outcome,omitempty"`
 	// A cross-build comparison is only exposed alongside a matching shop
@@ -104,6 +105,9 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		// A receipt describes an earlier choice, possibly a different duration.
 		if in.afterSave == "" {
 			preview.planPreparation(*shop, shop.Clickers, nil)
+			if shop.Dialog == "timelapse" && shop.Clickers != nil && *preview.BalanceMatches {
+				preview.NogardnitPreview = timelapse.PreviewNogardnit(ctx, exported, *shop.Clickers, shop.TimelapsePrices)
+			}
 		}
 	}
 	if in.afterSave != "" {
@@ -136,6 +140,7 @@ func (p *timelapsePreview) planPreparation(ui rubyShopObservation, pool *timelap
 
 func (p *timelapsePreview) observeShop(ui rubyShopObservation) {
 	p.HybridPreparation = nil
+	p.NogardnitPreview = nil
 	matches := ui.Rubies >= 0 && uint64(ui.Rubies) == p.State.Rubies
 	p.Shop, p.BalanceMatches, p.QuickComparison, p.Outcome = &ui, &matches, nil, nil
 	if !matches {

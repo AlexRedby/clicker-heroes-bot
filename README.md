@@ -195,6 +195,14 @@ Add `-save "path/to/fresh-save.txt"` to compare the visible ruby balance with th
 
 On a duration chooser the optional `shop.clickers` field reports the free and owned Auto Clickers visible behind the dialog. A hidden counter leaves the prices usable. With a matching offer and a save from build `1.0e12-6144`, `hybridPreparation` identifies the next step for the first forecast row. The offline preview takes the starting zone from the save. Only a live visit checks that zone on screen.
 
+To see whether a Timelapse could reveal Nogardnit's effect, pair a fresh export with the duration chooser from the same game state.
+
+```sh
+go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/durations.png
+```
+
+With a matching ruby balance and a visible counter, `nogardnitPreview.offers` compares each duration using the saved heroes, upgrades, gilds, equipment and Hero Souls. `differentFromNoBonus` tells you whether the current free clickers change the predicted zone gain. `differentFromAllFree` compares that gain with freeing every clicker. Equal counts cannot distinguish the models. The estimate assumes a full starting zone and excludes planned purchases. Steam results use the reference model only.
+
 The plan checks hero levels and prerequisite upgrades first. It quotes Summon All against the full missing roster and compares the saved heroes' projected zone gain with the minimum before suggesting Hero Soul spending. A partial or unreadable pool defers that spending because the forecast assumes every clicker is free. After a roster or balance change, use a fresh save. During a run the preview keeps the original reserve amount in memory for the same profile, build, Ascension and ruby balance.
 
 `forecast.firstIdleGain` estimates the immediate gain under ideal Hybrid preparation, before duration limits and the minimum gain threshold. The `nogardnit` estimate uses saved levels with one or all Auto Clickers free.

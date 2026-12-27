@@ -2,11 +2,9 @@ package timelapse
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"math/big"
 	"slices"
-	"strconv"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 )
@@ -31,15 +29,10 @@ type NogardnitScenario struct {
 
 func (out OfferOutcome) compareNogardnit(ctx context.Context, before, after []byte, state ancientcalc.TimelapseState, old, current ancientcalc.GildPlan, pool ClickerPool) *NogardnitComparison {
 	c := &NogardnitComparison{ModelBuild: QuickAscensionBuild, ReferenceOnly: state.Build != QuickAscensionBuild, Observed: pool}
-	n := EstimateNogardnit(state)
 	wallet, validOld := new(big.Rat).SetString(old.Souls)
 	balance, validNew := new(big.Rat).SetString(current.Souls)
 	switch {
-	case pool.Owned <= 0 || int64(pool.Owned) != state.AutoClickers || pool.Free < 0 || pool.Free > pool.Owned:
-		c.Conclusion = "clicker count unavailable or inconsistent with the save"
-	case n == nil:
-		c.Conclusion = "saved Nogardnit or Xyliqil level unavailable"
-	case state.Zone < 1 || state.Zone > 2147000000 || out.ZoneDelta > int64(out.Hours*MaxZonesPerHour):
+	case out.ZoneDelta > int64(out.Hours*MaxZonesPerHour):
 		c.Conclusion = "zone progression outside the reference model"
 	case !slices.Equal(old.Heroes, current.Heroes) || !maps.Equal(old.HeroLogDPS, current.HeroLogDPS):
 		c.Conclusion = "heroes, gilds or damage upgrades changed"
@@ -52,41 +45,22 @@ func (out OfferOutcome) compareNogardnit(ctx context.Context, before, after []by
 			c.Conclusion = "equipped bonuses changed or are unavailable"
 			return c
 		}
-		if err := c.evaluate(ctx, state, old, start.levels, n, out.Hours, out.ZoneDelta); err != nil {
-			c.Scenarios = nil
+		model, err := savedNogardnitModel(state, old, start.levels, pool)
+		if err != nil {
 			c.Conclusion = err.Error()
+			return c
 		}
+		c.Scenarios, err = model.scenarios(ctx, out.Hours)
+		if err != nil {
+			c.Conclusion = err.Error()
+			return c
+		}
+		for i := range c.Scenarios {
+			c.Scenarios[i].Difference = out.ZoneDelta - int64(c.Scenarios[i].Zones)
+		}
+		c.Conclusion = c.conclusion()
 	}
 	return c
-}
-
-func (c *NogardnitComparison) evaluate(ctx context.Context, state ancientcalc.TimelapseState, roster ancientcalc.GildPlan, relics map[int]*big.Rat, n *NogardnitEstimate, hours int, delta int64) error {
-	// No rows, no transfer and no hypothetical debit. Only the free count varies.
-	build := ancientcalc.BuildPlan{HighestZone: strconv.FormatInt(state.HighestZone, 10), Plan: ancientcalc.Plan{Remaining: roster.Souls}}
-	for _, set := range []struct {
-		values map[string]string
-		dest   *[]ancientcalc.Level
-	}{{state.Ancients, &build.Plan.Owned}, {state.Outsiders, &build.Outsiders}} {
-		for key, level := range set.values {
-			id, err := strconv.Atoi(key)
-			if err != nil || id <= 0 || strconv.Itoa(id) != key {
-				return fmt.Errorf("unrecognized saved level ID")
-			}
-			*set.dest = append(*set.dest, ancientcalc.Level{ID: id, Level: level})
-		}
-	}
-	row := Row{Hours: hours, StartZone: int(state.Zone)}
-	counts := slices.Compact([]int{0, c.Observed.Free, c.Observed.Owned})
-	for _, free := range counts {
-		input := Input{Xyliqil: n.xyliqil, AutoClickers: free}
-		zones, err := savedGildZones(ctx, input, row, roster, build, relics, false)
-		if err != nil {
-			return err
-		}
-		c.Scenarios = append(c.Scenarios, NogardnitScenario{Free: free, Multiplier: n.WithFree(free), Zones: zones, Difference: delta - int64(zones)})
-	}
-	c.Conclusion = c.conclusion()
-	return nil
 }
 
 func (c NogardnitComparison) conclusion() string {

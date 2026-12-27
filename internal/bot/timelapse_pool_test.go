@@ -150,6 +150,34 @@ func checkPoolOutcome(t *testing.T, path string, visible bool) {
 		return name
 	}
 	in := timelapseInputs{save: write("before", 5679, 40), screenshot: path, afterSave: write("after", 5579, 50), hours: 8}
+	preview := func(save string) *timelapse.NogardnitPreview {
+		t.Helper()
+		var stdout bytes.Buffer
+		if err := previewTimelapse(t.Context(), timelapseInputs{save: save, screenshot: path}, "", &stdout, ancientcalc.BuildOptions{}, 0); err != nil {
+			t.Fatal(err)
+		}
+		var plan timelapsePreview
+		if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
+			t.Fatal(err)
+		}
+		if !plan.PreviewOnly || plan.Outcome != nil || plan.Shop == nil || len(plan.Shop.TimelapsePrices) != len(timelapse.Offers()) {
+			t.Fatal("missing shop or unexpected receipt")
+		}
+		return plan.NogardnitPreview
+	}
+	projected := preview(in.save)
+	if !visible {
+		if projected != nil {
+			t.Fatal("inferred the observed pool from a covered counter", projected)
+		}
+	} else {
+		if projected == nil || !projected.ReferenceOnly || len(projected.Offers) != len(timelapse.Offers()) {
+			t.Fatal("missing Steam reference forecast", projected)
+		}
+		if got := preview(in.afterSave); got != nil {
+			t.Fatal("compared a screenshot with a different ruby balance", got)
+		}
+	}
 	var stdout bytes.Buffer
 	if err := previewTimelapse(t.Context(), in, "", &stdout, ancientcalc.BuildOptions{Reserve: "100%"}, 0); err != nil {
 		t.Fatal(err)
@@ -158,7 +186,7 @@ func checkPoolOutcome(t *testing.T, path string, visible bool) {
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
-	if !report.PreviewOnly || report.HybridPreparation != nil || report.Outcome == nil || report.Outcome.RubyDebit != 100 || report.Outcome.ZoneDelta != 10 {
+	if !report.PreviewOnly || report.HybridPreparation != nil || report.NogardnitPreview != nil || report.Outcome == nil || report.Outcome.RubyDebit != 100 || report.Outcome.ZoneDelta != 10 {
 		t.Fatal("lost offer or mixed pre-purchase recommendations with receipt", report.Outcome)
 	}
 	comparison := report.Outcome.Nogardnit
@@ -171,5 +199,10 @@ func checkPoolOutcome(t *testing.T, path string, visible bool) {
 	if comparison == nil || !comparison.ReferenceOnly || len(comparison.Scenarios) != 2 || comparison.Scenarios[0].Free != 0 ||
 		comparison.Scenarios[1].Free != 3 || comparison.Scenarios[1].Multiplier != "31" {
 		t.Fatal("native offer and saved levels were not compared", comparison)
+	}
+	row := projected.Offers[0]
+	if row.Hours != in.hours || row.Rubies != 100 || row.NoBonusZones != comparison.Scenarios[0].Zones ||
+		row.ObservedPoolZones != comparison.Scenarios[1].Zones || row.AllFreeZones != row.ObservedPoolZones || row.DifferentFromAllFree {
+		t.Fatal("disagreement between preview and receipt", row, comparison.Scenarios)
 	}
 }
