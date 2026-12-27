@@ -302,6 +302,34 @@ func TestStartupFullyVisibleObscuredCaptionStillBlocks(t *testing.T) {
 	}
 }
 
+func TestStartupScrollsPastTreebeastToReachCid(t *testing.T) {
+	top := startupFrame(t, "../../testdata/hero-startup-cid-locked.png")
+	// Reproduce a near-top landing. Cid's button has scrolled out of view
+	// and the first complete row is Treebeast with all upgrades unlocked.
+	screen := image.NewRGBA(top.image.Bounds())
+	draw.Draw(screen, screen.Bounds(), top.image, screen.Bounds().Min, draw.Src)
+	list := heroListViewport(top.image)
+	list.Max.X = 1120
+	draw.Draw(screen, list, image.NewUniform(color.RGBA{255, 224, 95, 255}), image.Point{}, draw.Src)
+	draw.Draw(screen, list, top.image, list.Min.Add(image.Pt(0, 160)), draw.Src)
+	thumb := image.Rect(1140, 597, 1200, 730)
+	draw.Draw(screen, thumb, top.image, image.Pt(1140, 750), draw.Src)
+	draw.Draw(screen, thumb.Add(image.Pt(0, 15)), top.image, thumb.Min, draw.Src)
+
+	near := top
+	near.image = screen
+	sweep := startupSweep{bottom: true, boosted: true}
+	out, err := readStartupHeroObservation(t.Context(), near, noStartupOCR(t), nil, sweep)
+	if err != nil || !out.thumbFound || !out.passiveReady || out.found || out.startupComplete ||
+		out.startupScroll.X != out.thumb.X || out.startupScroll.Y >= out.thumb.Y {
+		t.Fatalf("expected another upward scroll before completing the sweep: %+v, %v", out, err)
+	}
+	out, err = readStartupHeroObservation(t.Context(), top, noStartupOCR(t), nil, out.sweep)
+	if err != nil || !out.found || !out.owned || out.button != image.Pt(204, 655) || out.startupComplete {
+		t.Fatalf("missed Cid's locked skill at the top: %+v, %v", out, err)
+	}
+}
+
 func TestStartupClippedTopCaptionIsNavigationOnly(t *testing.T) {
 	s := startupTranslatedCard(t, "../../testdata/hero-startup-name-empty.png", 1066, 555, false)
 	b := s.Bounds()

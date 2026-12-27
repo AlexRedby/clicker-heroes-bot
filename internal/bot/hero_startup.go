@@ -51,7 +51,9 @@ func readStartupHeroObservation(ctx context.Context, frame gameFrame, _ heroRead
 	if len(rows) == 0 {
 		return out, nil
 	}
-	atTop := out.thumbFound && out.thumb.Y-height/2 <= b.Min.Y+b.Dy()*420/1000+max(3, b.Dy()/100)
+	// The thumb starts just below the up arrow. A 1% viewport margin here
+	// can hide Cid's entire button on long lists.
+	atTop := out.thumbFound && out.thumb.Y-height/2 <= b.Min.Y+b.Dy()*420/1000
 	if !out.thumbFound {
 		atTop = absDiff(rows[len(rows)-1].button.Y, b.Min.Y+b.Dy()*455/1000) <= b.Dy()/40
 	}
