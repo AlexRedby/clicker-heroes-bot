@@ -32,11 +32,17 @@ type setupUpgrade struct {
 	Level         int64
 	Prerequisites []int
 	Kind          string
+	DPSFactor     float64 // Ordinary upgrade multiplier.
+	DPSPower      int     // Large upgrade multiplier, expressed as a power of ten.
+	DPSTarget     int     // Zero affects the owner, -1 affects the party, positive IDs redirect the bonus.
 }
 
 type setupHero struct {
-	ID       int
-	Upgrades []setupUpgrade
+	ID        int
+	Name      string
+	HireCost  float64
+	BasePower int
+	Upgrades  []setupUpgrade
 }
 
 // PlanHeroSetup only describes skill preparation. Future heroes beyond the

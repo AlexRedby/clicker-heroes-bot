@@ -43,7 +43,7 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 		}
 	}
 
-	fmt.Fprintf(&b, ". Forecast up to %d zones", row.Zone-row.StartZone)
+	fmt.Fprintf(&b, ". Ideal forecast up to %d zones", row.Zone-row.StartZone)
 	if e := v.Estimate; e != nil && e.SecondsSaved > 0 {
 		activeTime := time.Duration(e.SecondsSaved * float64(time.Second)).Round(time.Second)
 		fmt.Fprintf(&b, ", equivalent to about %s at the measured Active speed", activeTime)
@@ -95,30 +95,42 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 	if len(reasons) > 0 {
 		fmt.Fprintf(&b, ". Preparation and forecast gaps include %s", strings.Join(reasons, ", "))
 	}
-	if e := v.GildEconomics; e != nil && v.Gilds != nil && v.Gilds.MoveGilds > 0 {
-		if e.BenefitKnown {
-			fmt.Fprintf(&b, ". Gild transfer comparison estimates %+d zones for %s Hero Souls", e.AdditionalZones, v.Gilds.Cost)
-		} else {
-			b.WriteString(". Gild transfer benefit unknown")
-			var limitations []string
-			for _, reason := range e.Reasons {
-				if !slices.Contains(reasons, reason) {
-					limitations = append(limitations, reason)
-				}
-			}
-			if len(limitations) > 0 {
-				fmt.Fprintf(&b, " (%s)", strings.Join(limitations, ", "))
-			}
-			if partial := e.ConditionalEstimate; partial != nil {
-				fmt.Fprintf(&b, ", conditional comparison %+d zones (%s)", partial.AdditionalZones, partial.Scope)
-			}
-		}
-	}
+	v.writeGildEstimate(&b, reasons)
 	if price <= 0 || !shopWalletKnown || uint64(ui.Rubies) != v.State.Rubies || ui.Rubies < price || len(reasons) > 0 {
 		b.WriteString(". Continuing ordinary play")
 	}
 	b.WriteByte('.')
 	return b.String()
+}
+
+func (v *timelapsePreview) writeGildEstimate(b *strings.Builder, reported []string) {
+	g, e := v.Gilds, v.GildEconomics
+	if g == nil || e == nil {
+		return
+	}
+	if e.BenefitKnown {
+		fmt.Fprintf(b, ". Saved hero levels with projected Hybrid upgrades yield an estimated %d zones", e.WithoutTransfer.Zones)
+		if g.MoveGilds > 0 && e.WithTransfer != nil {
+			fmt.Fprintf(b, " without moving gilds and %d after transfer (%+d zones for %s Hero Souls)", e.WithTransfer.Zones, e.AdditionalZones, g.Cost)
+		}
+		return
+	}
+	if g.MoveGilds == 0 {
+		return
+	}
+	b.WriteString(". Gild transfer benefit unknown")
+	var limitations []string
+	for _, reason := range e.Reasons {
+		if !slices.Contains(reported, reason) {
+			limitations = append(limitations, reason)
+		}
+	}
+	if len(limitations) > 0 {
+		fmt.Fprintf(b, " (%s)", strings.Join(limitations, ", "))
+	}
+	if p := e.ConditionalEstimate; p != nil {
+		fmt.Fprintf(b, ", conditional comparison %+d zones (%s)", p.AdditionalZones, p.Scope)
+	}
 }
 
 func (p *timelapsePreview) quickOfferReport() string {

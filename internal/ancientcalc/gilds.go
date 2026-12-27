@@ -69,6 +69,9 @@ type GildPlan struct {
 	IncompleteHeroes      []int           `json:"incompleteHeroes,omitempty"`
 	MissingUpgrades       []int           `json:"missingUpgrades"`
 	Reasons               []string        `json:"reasons"`
+
+	// Saved passive DPS by hero before gilds and Ancients, in log10 space.
+	HeroLogDPS map[int]float64 `json:"-"`
 }
 
 const gildsAlreadyOnTarget = "all gilds are already on the target"
@@ -160,8 +163,7 @@ func CalculateGilds(ctx context.Context, exported []byte, reserve string) (GildP
 }
 
 // CalculateTimelapseGilds checks a forecast-selected hero using current save
-// levels/upgrades and the existing budget policy. It does not forecast
-// damage, buy levels, transfer gilds or authorize a Timelapse purchase.
+// levels, passive damage and budget. It never authorizes gameplay input.
 func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast) (GildPlan, error) {
 	invalid := GildPlan{PreviewOnly: true}
 	if len(exported) == 0 || len(exported) > MaxSaveInput {
@@ -176,6 +178,9 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 	p, err := calculateGilds(ctx, exported, reserve, forecast)
 	if err != nil {
 		return p, err
+	}
+	if len(p.IncompleteHeroes) > 0 {
+		p.Reasons = append(p.Reasons, "saved hero damage upgrades are incomplete or inconsistent")
 	}
 	if p.Target.Level < p.RequiredLevel {
 		p.Reasons = append(p.Reasons, "forecast hero has not reached the required preparation level")
@@ -228,12 +233,12 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			return p, err
 		}
 	}
-	var definitions []gildDefinition
+	var definitions []setupHero
 	if err := json.Unmarshal(gildHeroData, &definitions); err != nil {
 		return p, err
 	}
 	// Missing rows could hide source gilds and understate the transfer cost.
-	if len(save.HeroCollection.Heroes) != len(definitions) {
+	if len(definitions) != 54 || len(save.HeroCollection.Heroes) != len(definitions) {
 		return p, errors.New("incomplete gild hero roster for client 1.0e12-6144")
 	}
 	for key := range save.HeroCollection.Heroes {
@@ -264,20 +269,14 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			return p, errors.New("mismatched gild hero identity or ownership")
 		}
 		row := GildHero{def.ID, def.Name, level, gilds, *hero.Locked}
-		if targetID != 0 && row.Level > 0 {
-			for _, up := range def.Upgrades {
-				bought := save.Upgrades[strconv.Itoa(up.ID)]
-				if up.Level <= row.Level && (bought == nil || !*bought) {
-					p.IncompleteHeroes = append(p.IncompleteHeroes, row.ID)
-					break
-				}
-			}
-		}
 		p.Heroes = append(p.Heroes, row)
 		p.TotalGilds += gilds
 		if (targetID == 0 && !row.Locked && row.Level > 0) || targetID == def.ID {
 			p.Target = row
 		}
+	}
+	if targetID != 0 {
+		p.savedHeroDamage(definitions, save.Upgrades)
 	}
 	if p.Target.ID == 0 {
 		p.Reasons = append(p.Reasons, "no purchased hero")
@@ -290,8 +289,12 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 				p.Reasons = append(p.Reasons, "forecast hero is not purchased")
 			}
 		}
-		if p.Target.ID < 28 || p.Target.ID > 46 {
-			p.Reasons = append(p.Reasons, label+" is outside the supported Atlas-Xavira progression")
+		// Only the offline Timelapse catalog extends past active progression.
+		if targetID == 0 && (p.Target.ID < 28 || p.Target.ID > 46) {
+			p.Reasons = append(p.Reasons, "latest hero is outside the supported Atlas-Xavira progression")
+		}
+		if targetID != 0 && targetID < 28 && targetID != 6 && targetID != 7 && targetID != 16 {
+			p.Reasons = append(p.Reasons, "forecast hero is outside the supported Timelapse catalog")
 		}
 		if p.Target.Level < 1000 {
 			p.Reasons = append(p.Reasons, label+" has not reached level 1000")
@@ -335,15 +338,9 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 	return p, ctx.Err()
 }
 
-type gildDefinition struct {
-	ID       int
-	Name     string
-	Upgrades []setupUpgrade
-}
-
 // A stage can depend on another hero. Inspect the catalog thresholds even
 // when the reference rounded the stage's first level down by one.
-func (p *GildPlan) checkUpgrades(defs []gildDefinition, bought map[string]*bool, forecast TimelapseGildForecast) error {
+func (p *GildPlan) checkUpgrades(defs []setupHero, bought map[string]*bool, forecast TimelapseGildForecast) error {
 	p.RequiredLevel = forecast.Level
 	target := defs[p.Target.ID-1]
 	if forecast.HeroID == 0 {
@@ -380,19 +377,32 @@ func (p *GildPlan) checkUpgrades(defs []gildDefinition, bought map[string]*bool,
 		if id == forecast.StageUpgrade && owners[id] == p.Target.ID {
 			p.RequiredLevel = max(p.RequiredLevel, up.Level)
 		}
-		if b := bought[strconv.Itoa(id)]; b != nil && *b {
-			return nil
-		}
 		for _, prereq := range up.Prerequisites {
 			if err := require(prereq); err != nil {
 				return err
 			}
+		}
+		if b := bought[strconv.Itoa(id)]; b != nil && *b && p.Heroes[owners[id]-1].Level >= up.Level {
+			return nil
 		}
 		p.MissingUpgrades = append(p.MissingUpgrades, id)
 		levels[owners[id]] = max(levels[owners[id]], up.Level)
 		return nil
 	}
 	if forecast.StageUpgrade != 0 {
+		// The catalog's cumulative cross-hero stages are not necessarily
+		// linked by unlock prerequisites. Each earlier bonus is required.
+		owner, known := owners[forecast.StageUpgrade]
+		if !known || upgrades[forecast.StageUpgrade].beneficiary(owner) != p.Target.ID {
+			return errors.New("invalid Timelapse upgrade requirement")
+		}
+		for _, up := range defs[owner-1].Upgrades {
+			if up.ID < forecast.StageUpgrade && up.DPSTarget == p.Target.ID {
+				if err := require(up.ID); err != nil {
+					return err
+				}
+			}
+		}
 		if err := require(forecast.StageUpgrade); err != nil {
 			return err
 		}

@@ -94,6 +94,7 @@ func scoreActiveRelics(snapshot RelicSnapshot, set []Relic) activeRelicScore {
 	}
 	outsider := func(id int, rate float64) float64 { return 1 + rate*relicFloat(snapshot.OutsiderLevels[id]) }
 	nerfs := math.Floor(float64(snapshot.HighestZone) / 500)
+	combat := ZoneEffects(levels, func(id int) float64 { return relicFloat(snapshot.OutsiderLevels[id]) })
 	reduction := capEffect(levels[20], 75, .026, 1) / 100
 	uptime := func(id int, cooldown float64) float64 {
 		return math.Min(1, (30+2*levels[id])/(cooldown*(1-reduction)))
@@ -101,21 +102,21 @@ func scoreActiveRelics(snapshot RelicSnapshot, set []Relic) activeRelicScore {
 	var score activeRelicScore
 	// Evaluate the useful total effect, rather than capping its delta: an
 	// already capped Ancient must not gain value from an unnecessary relic.
-	score[0] = math.Min(10+nerfs*.1-2, capEffect(levels[21], 8, .025, outsider(6, .125)))
+	score[0] = math.Min(10+nerfs*.1-2, combat.FewerMonsters)
 	score[1] = math.Max(0, math.Min(100, 25-2*nerfs+primalChanceBonus(levels[13], relicFloat(snapshot.OutsiderLevels[7]))))
 	// Base cooldowns: official Clicker Heroes skill table. Duration Ancients
 	// add two seconds per level; Vaagur reduces each skill's own cooldown.
 	// https://blog.clickerheroes.com/hero-skills-in-clicker-heroes-master-every-powerful-buff/
 	score[2], score[3] = uptime(25, 1800), uptime(26, 3600) // Lucky Strikes, Golden Clicks
 	score[4] = uptime(22, 600) + uptime(24, 600) + uptime(27, 1800) + uptime(23, 3600)
-	score[5] = reduction                                         // Also helps Energize, Reload and Dark Ritual.
-	score[6] = capEffect(levels[17], 30, .034, outsider(9, .75)) // Chronos
+	score[5] = reduction               // Also helps Energize, Reload and Dark Ritual.
+	score[6] = combat.ExtraBossSeconds // Chronos
 	chest := 1 - .99999999*(1-math.Exp(-.006*nerfs))
 	score[7] = math.Min(100, chest*(1+capEffect(levels[14], 9900, .002, 1)/100)*outsider(10, 1))
-	score[8] = capEffect(levels[11], 99.99999999, .01, 1)                                // Dogcog
-	score[9] = capEffect(levels[12], 100, .0025, 1)                                      // Fortuna
-	score[10] = capEffect(levels[31], 96, .01, 1)                                        // Revolc
-	score[11] = math.Min(10+nerfs*.4-5, capEffect(levels[18], 5, .002, outsider(8, .5))) // Bubos
+	score[8] = capEffect(levels[11], 99.99999999, .01, 1)       // Dogcog
+	score[9] = capEffect(levels[12], 100, .0025, 1)             // Fortuna
+	score[10] = capEffect(levels[31], 96, .01, 1)               // Revolc
+	score[11] = math.Min(10+nerfs*.4-5, combat.LowerBossHealth) // Bubos
 	for i, ancient := range []struct {
 		id          int
 		coefficient float64
@@ -149,6 +150,23 @@ func validateActivePolicyBonuses(items []Relic) error {
 		}
 	}
 	return nil
+}
+
+// ZoneBonuses are reductions and extensions before the zone-specific floors.
+type ZoneBonuses struct {
+	FewerMonsters    float64
+	LowerBossHealth  float64
+	ExtraBossSeconds float64
+}
+
+// ZoneEffects is shared by relic selection and the saved Timelapse scenarios.
+// Ancient levels include equipment, while Outsider levels come from the save.
+func ZoneEffects(ancients map[int]float64, outsider func(int) float64) ZoneBonuses {
+	return ZoneBonuses{
+		FewerMonsters:    capEffect(ancients[21], 8, .025, 1+.125*outsider(6)), // Kumawakamaru and Borb
+		LowerBossHealth:  capEffect(ancients[18], 5, .002, 1+.5*outsider(8)),   // Bubos and K'Ariqua
+		ExtraBossSeconds: capEffect(ancients[17], 30, .034, 1+.75*outsider(9)), // Chronos and Orphalas
+	}
 }
 
 func primalChanceBonus(atman, rhageist float64) float64 {

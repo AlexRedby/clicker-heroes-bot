@@ -18,7 +18,7 @@ import (
 )
 
 func TestTimelapseGildPreparationUsesForecastAndKeepsGuards(t *testing.T) {
-	for _, name := range []string{"earlier forecast hero", "needs levels", "missing upgrade", "not hired", "no gain", "no move", "insufficient reserve", "unsupported late hero", "stale forecast", "invalid forecast", "canceled"} {
+	for _, name := range []string{"earlier forecast hero", "needs levels", "missing upgrade", "not hired", "no gain", "no move", "insufficient reserve", "unmodeled forecast target", "stale forecast", "invalid forecast", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			f := newGildFixture()
 			setGildHero(f, 41, 1000, 0, false)
@@ -46,9 +46,9 @@ func TestTimelapseGildPreparationUsesForecastAndKeepsGuards(t *testing.T) {
 			case "insufficient reserve":
 				reserve = "1"
 				reason = "protected reserve"
-			case "unsupported late hero":
-				forecast.HeroID = 47
-				setGildHero(f, 47, 1000, 0, false)
+			case "unmodeled forecast target":
+				forecast.HeroID = 27
+				setGildHero(f, 27, 1000, 0, false)
 				reason = "outside the supported"
 			case "stale forecast", "invalid forecast", "canceled":
 				wantError = true
@@ -418,7 +418,7 @@ func TestTimelapseGildStageRequirements(t *testing.T) {
 	f := newGildFixture()
 	setGildHero(f, 46, 254999, 2, false)
 	setGildHero(f, 43, 0, 0, true)
-	f.Upgrades["216"], f.Upgrades["217"] = true, true
+	f.Upgrades = map[string]bool{"216": true, "217": true}
 	plan := func(hero int, level int64, upgrade int) (GildPlan, error) {
 		save := f.save(t, false)
 		return CalculateTimelapseGilds(nil, save, "0", TimelapseGildForecast{
@@ -440,10 +440,10 @@ func TestTimelapseGildStageRequirements(t *testing.T) {
 	setGildHero(f, 48, 180000, 0, false)
 	f.Upgrades["225"] = true
 	p, err = plan(48, 180000, 222)
-	if err != nil || p.Eligible || fmt.Sprint(p.MissingUpgrades) != "[216 222]" || len(p.UpgradeNeeds) != 2 || p.UpgradeNeeds[1].ID != 47 || p.UpgradeNeeds[1].RequiredLevel != 180000 {
+	if err != nil || p.Eligible || fmt.Sprint(p.MissingUpgrades) != "[221 216 222]" || len(p.UpgradeNeeds) != 2 || p.UpgradeNeeds[1].ID != 47 || p.UpgradeNeeds[1].RequiredLevel != 180000 {
 		t.Fatal(err, p.MissingUpgrades, p.UpgradeNeeds)
 	}
-	for _, id := range []int{132, 9999} {
+	for _, id := range []int{132, 221, 241, 9999} {
 		if p, err := plan(46, 255000, id); err == nil || p.Eligible {
 			t.Fatal("invalid stage", id)
 		}

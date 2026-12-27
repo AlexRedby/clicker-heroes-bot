@@ -12,6 +12,23 @@ const tlStateJSON = `{"uniqueId":"sanitized-profile-1","readPatchNumber":"1.0e12
 
 func tlSave(raw string) []byte { return []byte(base64.StdEncoding.EncodeToString([]byte(raw))) }
 
+func TestTimelapseCapitalSupportsLateStagesWithoutWideningPaymentLimits(t *testing.T) {
+	for raw, want := range map[string]float64{"1e102400": 102400, "2.5E+104200": 104200 + math.Log10(2.5), "1e200000": 200000, "100": 2, "1e-2": -2} {
+		got, err := LogTimelapseCapital(raw)
+		if err != nil || math.Abs(got-want) > 1e-10 {
+			t.Errorf("%s: got %g, want %g, err=%v", raw, got, want, err)
+		}
+	}
+	for _, input := range []string{"0", "-1", "1e", "1e-", "1e+2e1", "1e1_2", "1.1e200000", "1e200001", "1e9999999999", "NaN", "Inf"} {
+		if _, err := LogTimelapseCapital(input); err == nil {
+			t.Errorf("accepted %q", input)
+		}
+	}
+	if _, err := Value("1e102400"); err == nil {
+		t.Error("forecast changed the shared purchase parser")
+	}
+}
+
 func TestReadTimelapseStateUsesAscensionCapitalAndHash(t *testing.T) {
 	s, err := ReadTimelapseState(context.Background(), tlSave(tlStateJSON))
 	if err != nil {

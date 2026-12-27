@@ -285,7 +285,7 @@ func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 
 func (c *timelapseCheck) summary(v *timelapsePreview, row timelapse.Row) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Timelapse preview: %dh, up to %d zones, %d rubies (%s), %s level %d",
+	fmt.Fprintf(&b, "Timelapse preview: %dh, ideal forecast up to %d zones, %d rubies (%s), %s level %d",
 		row.Hours, row.Zone-row.StartZone, row.Rubies, c.budgetStatus(uint64(row.Rubies)), row.Hero, row.Level)
 	if v.State.Rubies < uint64(row.Rubies) {
 		b.WriteString(", insufficient saved rubies")
@@ -303,17 +303,6 @@ func (c *timelapseCheck) summary(v *timelapsePreview, row timelapse.Row) string 
 				fmt.Fprintf(&b, ", prerequisite hero %d needs level %d", need.ID, need.RequiredLevel)
 			}
 		}
-		if e := v.GildEconomics; e != nil && g.MoveGilds > 0 {
-			switch {
-			case e.BenefitKnown:
-				fmt.Fprintf(&b, ", gild transfer costs %s souls for an estimated %+d zones", g.Cost, e.AdditionalZones)
-			case len(e.Reasons) > 0:
-				fmt.Fprintf(&b, ", gild benefit unknown (%s)", e.Reasons[0])
-				if partial := e.ConditionalEstimate; partial != nil {
-					fmt.Fprintf(&b, ", Atlas-Madzi subset only %+d zones", partial.AdditionalZones)
-				}
-			}
-		}
 	} else if v.GildError != "" {
 		fmt.Fprintf(&b, ", %s", v.GildError)
 	}
@@ -321,6 +310,7 @@ func (c *timelapseCheck) summary(v *timelapsePreview, row timelapse.Row) string 
 	for _, a := range v.Hybrid.SummoningRequired {
 		fmt.Fprintf(&b, ", summon %s", a.Name)
 	}
+	v.writeGildEstimate(&b, nil)
 	b.WriteString(".")
 	return b.String()
 }

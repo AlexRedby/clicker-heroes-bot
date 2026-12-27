@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"slices"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 )
@@ -63,14 +62,19 @@ func readPreparationRelics(ctx context.Context, exported []byte) preparationReli
 				continue
 			}
 			switch bonus.AncientID {
-			case 5, 11, 16, 28: // Siyalatas, Dogcog, Morgulis, Argaiv
-				if effects.levels[bonus.AncientID] == nil {
-					effects.levels[bonus.AncientID] = new(big.Rat)
-				}
-				effects.levels[bonus.AncientID].Add(effects.levels[bonus.AncientID], level)
+			case 5, 11, 16, 17, 18, 21, 28: // Combat bonuses and Dogcog's preparation threshold.
+			case 4, 8, 9, 10, 12, 13, 14, 15, 19, 20, 22, 23, 24, 25, 26, 27, 29, 31:
+				// Clicks, skills and rewards cannot change idle zones at fixed
+				// hero levels. Some still count toward the Hybrid thresholds.
 			default:
+				// Unknown or legacy effects (Iris, Solomon).
 				effects.unsupported = true
+				continue
 			}
+			if effects.levels[bonus.AncientID] == nil {
+				effects.levels[bonus.AncientID] = new(big.Rat)
+			}
+			effects.levels[bonus.AncientID].Add(effects.levels[bonus.AncientID], level)
 		}
 	}
 	return effects
@@ -81,8 +85,10 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 	e := &GildEconomics{Approximate: true, Hours: row.Hours, Rubies: row.Rubies, TargetActionable: g.PreparationReady,
 		Reasons: append([]string{}, g.PreparationReasons...), Assumptions: []string{
 			"same first offer and saved hero levels in both alternatives",
-			"reference hero DPS and two monsters per zone; native Timelapse effects require verification",
-			"all owned Auto Clickers freed for Nogardnit; no transient skill effects",
+			"purchased upgrades and expected monster counts, starting with a full current zone",
+			"no Dark Ritual stacks, shop damage multiplier or temporary bonuses",
+			"native Timelapse effects require verification",
+			"all owned Auto Clickers freed for Nogardnit",
 		}}
 	p.GildEconomics = e
 	e.WithoutTransfer.Hybrid = p.Hybrid
@@ -102,34 +108,20 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 		}
 	}
 	e.WithTransfer = &GildScenario{Hybrid: projected}
-	// Even partial saves can get a clearly scoped estimate. Unknown global,
-	// old-hero and stage effects remain outside the benefit decision.
-	before, beforeErr := savedGildZones(in, row, *g, e.WithoutTransfer.Hybrid, relics.levels, false)
-	after, afterErr := savedGildZones(in, row, *g, projected, relics.levels, true)
+	// Only the gild distribution and the post-debit Hybrid plan change.
+	before, beforeErr := savedGildZones(ctx, in, row, *g, e.WithoutTransfer.Hybrid, relics.levels, false)
+	after, afterErr := before, beforeErr
+	if g.MoveGilds > 0 {
+		after, afterErr = savedGildZones(ctx, in, row, *g, projected, relics.levels, true)
+	}
 	if beforeErr == nil && afterErr == nil {
 		e.ConditionalEstimate = &ConditionalGildEstimate{before, after, after - before,
-			"Atlas-Madzi hero subset at saved levels; projected Ancient levels plus supported equipped relic bonuses; other relic effects, old/late hero DPS and missing hero upgrades excluded; catalog hero upgrades assumed"}
+			"saved hero levels and purchased upgrades with projected Hybrid levels and supported equipped bonuses"}
 	}
 	if relics.err != nil {
 		e.Reasons = append(e.Reasons, "effective Ancient levels unavailable: "+relics.err.Error())
 	} else if relics.unsupported {
 		e.Reasons = append(e.Reasons, "equipped relic effects are outside the comparison model")
-	}
-	for _, hero := range g.Heroes {
-		if hero.Locked || hero.Level == 0 {
-			continue
-		}
-		if _, ok := gildDPSHeroKey(hero.ID); !ok {
-			e.Reasons = append(e.Reasons, "old or late hero DPS is outside the comparison model")
-			continue
-		}
-		if hero.Level < 1000 || hero.Level > 2147000000 {
-			e.Reasons = append(e.Reasons, "saved hero level is outside the supported comparison range")
-			continue
-		}
-		if slices.Contains(g.IncompleteHeroes, hero.ID) {
-			e.Reasons = append(e.Reasons, "saved hero upgrades do not establish the catalog DPS")
-		}
 	}
 	if beforeErr != nil {
 		e.Reasons = append(e.Reasons, beforeErr.Error())
@@ -172,15 +164,6 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 	}
 }
 
-func gildDPSHeroKey(id int) (string, bool) {
-	if id < 28 || id > 45 {
-		return "", false
-	}
-	key := referenceHeroNames[id]
-	_, ok := tables.DPS[key]
-	return key, ok && key != ""
-}
-
 // Base +50% per gild, plus two percentage points per level of Argaiv.
 // https://clickerheroes.fandom.com/wiki/Formulas
 func logGildMultiplier(logArgaiv float64, gilds int64) float64 {
@@ -191,52 +174,65 @@ func logGildMultiplier(logArgaiv float64, gilds int64) float64 {
 	return logSum(0, math.Log10(float64(gilds))+perGild)
 }
 
-// Saved linear/scaling Ancient effects are used instead of the ideal hs^2.4
-// shortcut. Low Siyalatas levels have piecewise effects outside this model.
-func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc.BuildPlan, relicLevels map[int]*big.Rat, transfer bool) (int, error) {
-	levels := map[int]string{}
+// Each tenth level reduces the marginal gain by one percentage point.
+// Fractional equipment levels interpolate between adjacent whole levels.
+// https://teemo.dev/game-design/clicker-heroes/wiki/ancients/siyalatas/
+func logSiyalatasBonus(logLevel float64) float64 {
+	if logLevel >= 2 {
+		// 2040% at level 100, then 15% for each additional level.
+		return logSum(logLevel+math.Log10(.15), math.Log10(5.4))
+	}
+	if logLevel <= math.Log10(9) {
+		return logLevel + math.Log10(.25)
+	}
+	level := math.Pow(10, logLevel)
+	percent := 25 * level
+	for threshold := 10; threshold <= 100; threshold += 10 {
+		percent -= max(0, level-float64(threshold-1))
+	}
+	return math.Log10(percent / 100)
+}
+
+// Use saved Ancient levels plus their planned purchases and equipped bonuses.
+func savedGildZones(ctx context.Context, in Input, row Row, g ancientcalc.GildPlan, build ancientcalc.BuildPlan, relicLevels map[int]*big.Rat, transfer bool) (int, error) {
+	levels := make(map[int]*big.Float, len(build.Plan.Owned))
 	for _, a := range build.Plan.Owned {
-		levels[a.ID] = a.Level
+		level, err := ancientcalc.Value(a.Level)
+		if err != nil {
+			return 0, fmt.Errorf("invalid saved Ancient level")
+		}
+		levels[a.ID] = level
 	}
 	for _, a := range build.Plan.Rows {
-		current, _ := new(big.Rat).SetString(a.Current)
-		quantity, _ := new(big.Rat).SetString(a.Quantity)
-		if current == nil || quantity == nil {
+		current, err := ancientcalc.Value(a.Current)
+		quantity, quantityErr := ancientcalc.Value(a.Quantity)
+		if err != nil || quantityErr != nil {
 			return 0, fmt.Errorf("invalid projected Ancient level")
 		}
-		levels[a.ID] = current.Add(current, quantity).FloatString(0)
+		levels[a.ID] = current.Add(current, quantity)
 	}
 	logLevel := func(id int) float64 {
-		base := logSavedValue(levels[id])
-		if bonus := relicLevels[id]; bonus != nil {
-			return logSum(base, logAncientValue(new(big.Float).SetRat(bonus)))
-		}
-		return base
+		return logEffectiveLevel(levels[id], relicLevels[id])
 	}
-	if logLevel(5) < 2 {
-		return 0, fmt.Errorf("Siyalatas below the supported linear scaling range")
+	siyalatas := logLevel(5)
+	if !validFloat(siyalatas) {
+		return 0, fmt.Errorf("saved Siyalatas level unavailable")
 	}
 	if !validFloat(logLevel(28)) || !validFloat(logLevel(32)) {
 		return 0, fmt.Errorf("saved Argaiv or Nogardnit level unavailable")
 	}
 	souls := logSum(0, logSum(logSavedValue(build.Plan.Remaining)-1, logLevel(16)+math.Log10(.11)))
-	// Siyalatas contributes 2040% at level 100, then 15% per level.
-	// Nogardnit is linear in Ancient level; its cost has the 1.5 power.
-	// https://clickerheroes.fandom.com/wiki/Siyalatas,_Ancient_of_Abandon
-	// https://clickerheroes.fandom.com/wiki/Nogardnit,_Ancient_of_Moderation
 	xyl := float64(in.Xyliqil) * math.Log10(1.5)
-	idle := logSum(0, logSum(logLevel(5)+math.Log10(.15), math.Log10(5.4))+xyl) +
-		logNogardnitMultiplier(logLevel(32), in.AutoClickers, xyl)
+	idle := logSum(0, logSiyalatasBonus(siyalatas)+xyl) + logNogardnitMultiplier(logLevel(32), in.AutoClickers, xyl)
 	argaiv := logLevel(28)
 	total := math.Inf(-1)
 	for _, hero := range g.Heroes {
-		// Later stage multipliers and old-hero cross upgrades need more metadata.
-		if hero.Locked || hero.Level == 0 {
+		if hero.Locked || hero.Level == 0 || hero.ID == 1 {
 			continue
 		}
-		key, ok := gildDPSHeroKey(hero.ID)
-		if !ok {
-			continue // Reported as an incomplete comparison by the caller.
+		base, ok := g.HeroLogDPS[hero.ID]
+		if !ok || !validFloat(base) {
+			return 0, fmt.Errorf("saved passive damage unavailable for hero %d", hero.ID)
 		}
 		if hero.Level > 2147000000 {
 			return 0, fmt.Errorf("unsupported saved hero level")
@@ -249,12 +245,34 @@ func savedGildZones(in Input, row Row, g ancientcalc.GildPlan, build ancientcalc
 				gilds = g.TotalGilds
 			}
 		}
-		dps := heroDPS(key, int(hero.Level), "old", 1) + logGildMultiplier(argaiv, gilds) + souls + idle
+		dps := base + logGildMultiplier(argaiv, gilds)
 		total = logSum(total, dps)
 	}
 	if !validFloat(total) {
 		return 0, fmt.Errorf("saved hero DPS unavailable")
 	}
-	end := bossAligned(highestZone(total))
-	return min(row.Hours*MaxZonesPerHour, max(0, end-row.StartZone)), nil
+	outsiders := map[int]float64{}
+	for _, a := range build.Outsiders {
+		if a.ID != 3 && a.ID != 6 && a.ID != 8 && a.ID != 9 {
+			continue
+		}
+		n, err := ancientcalc.Value(a.Level)
+		if err != nil || !n.IsInt() {
+			return 0, fmt.Errorf("invalid saved Outsider level for %s", a.Name)
+		}
+		outsiders[a.ID], _ = n.Float64()
+		if outsiders[a.ID] > 2147000000 {
+			return 0, fmt.Errorf("unsupported saved Outsider level for %s", a.Name)
+		}
+	}
+	utility := map[int]float64{}
+	for _, id := range []int{17, 18, 21} {
+		utility[id] = math.Pow(10, logLevel(id))
+	}
+	bonuses := ancientcalc.ZoneEffects(utility, func(id int) float64 { return outsiders[id] })
+	// Phandoryss adds 100% per level before calculating time to kill.
+	logDPS := total + souls + idle + math.Log10(1+outsiders[3])
+	highest, _ := ancientcalc.Value(build.HighestZone)
+	legacy := g.Transcensions == 0 && highest != nil && highest.Cmp(big.NewFloat(500)) > 0
+	return offlineZones(ctx, row, logDPS, bonuses, legacy)
 }

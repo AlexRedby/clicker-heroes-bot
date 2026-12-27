@@ -15,10 +15,10 @@ func TestTimelapseOfferReport(t *testing.T) {
 		Estimate: &timelapse.BenefitEstimate{ActiveZonesPerHour: 40000, SecondsSaved: 7200},
 		Gilds:    &ancientcalc.GildPlan{MoveGilds: 1},
 		GildEconomics: &timelapse.GildEconomics{
-			Reasons: []string{"old or late hero DPS is outside the comparison model"},
+			Reasons: []string{"saved hero damage upgrades are incomplete or inconsistent"},
 			ConditionalEstimate: &timelapse.ConditionalGildEstimate{
 				AdditionalZones: 80,
-				Scope:           "Atlas-Madzi hero subset at saved levels",
+				Scope:           "saved hero levels and purchased upgrades",
 			},
 		},
 		Blocked: []string{
@@ -33,13 +33,17 @@ func TestTimelapseOfferReport(t *testing.T) {
 	preview.State.Outsiders = map[string]string{"1": "0"}
 	preview.Nogardnit = timelapse.EstimateNogardnit(preview.State)
 	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 205, TimelapsePrices: map[int]int{8: 100, 24: 220}}
+	summary := new(timelapseCheck).summary(preview, row)
+	if !strings.Contains(summary, "conditional comparison +80 zones (saved hero levels and purchased upgrades)") {
+		t.Error(summary)
+	}
 	got := timelapseOfferReport(preview, row, ui, 1, "no allowance")
 	for _, want := range []string{
 		"Timelapse 24h offer preview", "displayed price 220 rubies (no allowance)", "forecast used 200 rubies",
 		"ruby balance mismatch (shop 205, save 210)", "insufficient rubies in save and shop",
 		"80000 zones", "2h0m0s at the measured Active speed", "1 free / 3 owned", "estimated Nogardnit idle DPS x1.1 (x1.3 with all free)",
 		"Hybrid Ancient purchases remain unapplied", "native Nogardnit behavior unverified",
-		"old or late hero DPS is outside the comparison model", "conditional comparison +80 zones (Atlas-Madzi hero subset at saved levels)",
+		"saved hero damage upgrades are incomplete or inconsistent", "conditional comparison +80 zones (saved hero levels and purchased upgrades)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
@@ -48,6 +52,37 @@ func TestTimelapseOfferReport(t *testing.T) {
 	for _, unwanted := range []string{"\n", "paid confirmation", "paid automation", "same-export"} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("unexpected %q in %q", unwanted, got)
+		}
+	}
+}
+
+func TestTimelapseReportsSeparateIdealAndSavedLevelEstimates(t *testing.T) {
+	row := timelapse.Row{StartZone: 40, Zone: 20040, Hours: 8, Rubies: 100}
+	preview := &timelapsePreview{Strategy: timelapse.Strategy{
+		Gilds: &ancientcalc.GildPlan{MoveGilds: 2, Cost: "160"},
+		GildEconomics: &timelapse.GildEconomics{
+			BenefitKnown: true, WithoutTransfer: timelapse.GildScenario{Zones: 8470},
+			WithTransfer: &timelapse.GildScenario{Zones: 8570}, AdditionalZones: 100,
+		},
+	}}
+	reports := func() []string {
+		return []string{
+			new(timelapseCheck).summary(preview, row),
+			timelapseOfferReport(preview, row, rubyShopObservation{}, -1, ""),
+		}
+	}
+	for _, got := range reports() {
+		for _, want := range []string{"up to 20000 zones", "8470 zones without moving gilds", "8570 after transfer", "+100 zones for 160 Hero Souls"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in %q", want, got)
+			}
+		}
+	}
+	preview.Gilds.MoveGilds = 0
+	preview.GildEconomics.WithTransfer = nil
+	for _, got := range reports() {
+		if !strings.Contains(got, "estimated 8470 zones") || strings.Contains(got, "transfer") || strings.Contains(got, "160 Hero Souls") {
+			t.Error(got)
 		}
 	}
 }

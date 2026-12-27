@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 )
 
@@ -56,6 +57,35 @@ const (
 // starting soul capital for a forecast. It never grants spending permission.
 func ReadRubyState(ctx context.Context, exported []byte) (TimelapseState, error) {
 	return readTimelapseSave(ctx, exported, rubyWallet)
+}
+
+// LogTimelapseCapital reads the full forecast range, including six-digit
+// exponents. The purchase and reserve parsers keep their separate limits.
+func LogTimelapseCapital(raw string) (float64, error) {
+	if len(raw) > 10000 {
+		return 0, fmt.Errorf("invalid Timelapse capital")
+	}
+	mantissa, power, scientific := strings.Cut(strings.ToLower(raw), "e")
+	var scale int64
+	if scientific {
+		exponent, err := strconv.ParseInt(power, 10, 32)
+		if err != nil || len(strings.TrimLeft(power, "+-")) > 6 || exponent < -99999 || exponent > 200000 {
+			return 0, fmt.Errorf("invalid Timelapse exponent")
+		}
+		scale = exponent
+	}
+	n, err := Value(mantissa)
+	if err != nil || n.Sign() <= 0 {
+		return 0, fmt.Errorf("invalid Timelapse capital")
+	}
+	fraction := new(big.Float)
+	exponent := n.MantExp(fraction)
+	m, _ := fraction.Float64()
+	log := math.Log10(m) + float64(exponent)*math.Log10(2) + float64(scale)
+	if log > 200000 {
+		return 0, fmt.Errorf("Timelapse capital outside the forecast range")
+	}
+	return log, nil
 }
 
 func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, error) {
@@ -128,20 +158,15 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 			}
 		}
 	}
-	souls, err := Value(string(save.Stats.CurrentAscension.HeroSoulsStart))
-	if err == nil && souls.Sign() > 0 {
-		mantissa := new(big.Float)
-		exponent := souls.MantExp(mantissa)
-		m, _ := mantissa.Float64()
-		out.LogAscensionStartSouls = math.Log10(m) + float64(exponent)*math.Log10(2)
-	} else if mode == timelapseForecast {
+	out.LogAscensionStartSouls, err = LogTimelapseCapital(string(save.Stats.CurrentAscension.HeroSoulsStart))
+	if err != nil && mode == timelapseForecast {
 		return TimelapseState{}, fmt.Errorf("Ascension-start soul capital unavailable")
 	}
 	// Optional capital for the reference allocation check. A missing or
 	// malformed value must not suppress the independent zone or QA forecasts.
 	var total json.Number
 	if json.Unmarshal(save.TotalHeroSoulsFromAscensions, &total) == nil {
-		if n, err := Value(string(total)); err == nil && n.Sign() > 0 {
+		if _, err := LogTimelapseCapital(string(total)); err == nil {
 			out.TotalHeroSoulsFromAscensions = string(total)
 		}
 	}

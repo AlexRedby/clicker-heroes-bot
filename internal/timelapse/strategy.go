@@ -105,7 +105,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	}
 	p.checkClickers(evidence)
 	if len(p.Forecast.Rows) == 0 || p.Forecast.Rows[0].Hours == 0 {
-		p.checkHybrid(in.Chorgorloth, relics.levels[11])
+		p.checkHybrid(in.Chorgorloth, relics.levels)
 		p.Blocked = append(p.Blocked, "ordinary progression first, refresh the export before planning a purchase")
 		return p, ctx.Err()
 	}
@@ -116,7 +116,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	} else if err := p.checkHero(ctx, exported, options, in, row, relics); err != nil {
 		p.GildError = err.Error()
 	}
-	p.checkHybrid(in.Chorgorloth, relics.levels[11])
+	p.checkHybrid(in.Chorgorloth, relics.levels)
 	if p.GildError != "" {
 		p.Blocked = append(p.Blocked, "hero and gild preparation unavailable: "+p.GildError)
 	}
@@ -237,7 +237,7 @@ func (p *Strategy) checkClickers(e StrategyEvidence) {
 
 // ReferenceRevision, js/checkAncients.js. This is a rough lower bound,
 // independent of the affordable purchase plan and its configured reserve.
-func (p *Strategy) checkHybrid(chor int, dogcogBonus *big.Rat) {
+func (p *Strategy) checkHybrid(chor int, bonuses map[int]*big.Rat) {
 	for _, a := range p.Hybrid.SummoningRequired {
 		p.Blocked = append(p.Blocked, "summon "+a.Name+" before Hybrid preparation")
 	}
@@ -250,14 +250,14 @@ func (p *Strategy) checkHybrid(chor int, dogcogBonus *big.Rat) {
 	if dogcog == nil {
 		dogcog = new(big.Rat)
 	}
-	if dogcogBonus != nil {
+	if dogcogBonus := bonuses[11]; dogcogBonus != nil {
 		dogcog.Add(dogcog, dogcogBonus)
 	}
 	if dogcog.Cmp(big.NewRat(3743, 1)) < 0 {
 		p.Blocked = append(p.Blocked, "saved Dogcog level does not establish the assumed maximum discount")
 	}
-	capital := logSavedValue(p.State.TotalHeroSoulsFromAscensions)
-	if !validFloat(capital) {
+	capital, err := ancientcalc.LogTimelapseCapital(p.State.TotalHeroSoulsFromAscensions)
+	if err != nil {
 		p.Blocked = append(p.Blocked, "totalHeroSoulsFromAscensions unavailable for the Hybrid reference check")
 		return
 	}
@@ -271,13 +271,22 @@ func (p *Strategy) checkHybrid(chor int, dogcogBonus *big.Rat) {
 		{15, "Bhaal", 2}, {16, "Morgulis", 1}, {19, "Fragsworth", 2}, {28, "Argaiv", 2}, {29, "Juggernaut", 2.5}, {32, "Nogardnit", 2.5},
 	} {
 		// Allow rounding at the logarithmic boundary for very large exponents.
-		if logSavedValue(p.State.Ancients[strconv.Itoa(a.id)]) < base/a.power-1e-10 {
+		level, _ := ancientcalc.Value(p.State.Ancients[strconv.Itoa(a.id)])
+		if logEffectiveLevel(level, bonuses[a.id]) < base/a.power-1e-10 {
 			p.BelowReference = append(p.BelowReference, ancientcalc.AncientRequirement{ID: a.id, Name: a.name})
 		}
 	}
 	if len(p.BelowReference) > 0 {
 		p.Blocked = append(p.Blocked, "saved Ancient levels fall below the Hybrid reference heuristic")
 	}
+}
+
+func logEffectiveLevel(level *big.Float, bonus *big.Rat) float64 {
+	base := logAncientValue(level)
+	if bonus == nil {
+		return base
+	}
+	return logSum(base, logAncientValue(new(big.Float).SetRat(bonus)))
 }
 
 func logSavedValue(raw string) float64 {
@@ -289,7 +298,7 @@ func logSavedValue(raw string) float64 {
 }
 
 func logAncientValue(n *big.Float) float64 {
-	if n.Sign() == 0 {
+	if n == nil || n.Sign() == 0 {
 		return math.Inf(-1)
 	}
 	m := new(big.Float)
