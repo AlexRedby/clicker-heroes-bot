@@ -62,6 +62,43 @@ func TestRelicPanelPresentAllowsTooltipOnly(t *testing.T) {
 	}
 }
 
+func TestRelicNarrowHeading(t *testing.T) {
+	base := loadTestImage(t, "../../testdata/relic-empty.png")
+	screen := image.NewRGBA(base.Bounds())
+	draw.Draw(screen, screen.Bounds(), base, base.Bounds().Min, draw.Src)
+	title := vision.Rect(screen, image.Rect(45, 348, 180, 382))
+	draw.Draw(screen, title, image.NewUniform(base.At(title.Min.X, title.Min.Y)), image.Point{}, draw.Src)
+	if relicPanelPresent(screen) || readRelicUI(screen).known {
+		t.Fatal("an empty beige area without a title was accepted")
+	}
+	// Steam can render the same heading slightly narrower than the HUD scale.
+	narrow := vision.Rect(screen, image.Rect(45, 348, 175, 382))
+	xdraw.CatmullRom.Scale(screen, narrow, base, title, draw.Src, nil)
+	if !relicPanelPresent(screen) || !readRelicUI(screen).known {
+		t.Fatal("narrow Junk Pile heading not recognized")
+	}
+}
+
+func TestRelicVacantEquipmentSlot(t *testing.T) {
+	base := loadTestImage(t, "../../testdata/relic-empty.png")
+	for _, width := range []int{640, 1280, 2560, 3408} {
+		screen := image.NewRGBA(image.Rect(0, 0, width, width*9/16))
+		xdraw.CatmullRom.Scale(screen, screen.Bounds(), base, base.Bounds(), draw.Src, nil)
+		// The empty slot has a gray diagonal gradient inside the gold border.
+		inner := vision.Rect(screen, relicEquipmentRegions[3].Inset(7))
+		for y := inner.Min.Y; y < inner.Max.Y; y++ {
+			for x := inner.Min.X; x < inner.Max.X; x++ {
+				gray := 158 + 98*(y-inner.Min.Y)/inner.Dy() - 98*(x-inner.Min.X)/inner.Dx()
+				screen.Set(x, y, color.Gray{Y: uint8(gray)})
+			}
+		}
+		ui := readRelicUI(screen)
+		if !ui.known || ui.equipment != [4]bool{true, true, true, false} || len(ui.junk) != 0 {
+			t.Errorf("width %d: unexpected inventory %+v", width, ui)
+		}
+	}
+}
+
 func TestReadRelicUIRejectsAmbiguousInventory(t *testing.T) {
 	base := loadTestImage(t, "../../testdata/relic-inventory.png")
 	for _, tc := range []struct {

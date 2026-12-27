@@ -102,7 +102,12 @@ func relicPanelPresent(screen image.Image) bool {
 	if !relicCream(screen, image.Pt(105, 385), image.Pt(520, 385), image.Pt(105, 690), image.Pt(520, 690)) {
 		return false
 	}
-	found, err := vision.MatchControl(screen, image.Rect(45, 348, 180, 382), "relics/junk-title.png")
+	const title = "relics/junk-title.png"
+	found, err := vision.MatchControl(screen, image.Rect(45, 348, 180, 382), title)
+	if err == nil && !found {
+		// Steam can render the heading five reference pixels narrower at the same height.
+		_, found, err = vision.FindControl(screen, image.Rect(43, 346, 182, 384), image.Pt(130, 34), title)
+	}
 	return err == nil && found
 }
 
@@ -116,6 +121,10 @@ func readRelicUI(screen image.Image) relicUI {
 
 	ui := relicUI{known: true}
 	for i, region := range relicEquipmentRegions {
+		// Ignore the gold frame and the dark upper right of the empty-slot gradient.
+		region = region.Inset(8)
+		region.Min.Y += region.Dy() / 3
+		region.Max.X -= region.Dx() / 3
 		ui.equipment[i] = relicDarkFraction(screen, region) > 0.20
 	}
 	// A tooltip, clipped card, or unexplained pixel makes the inventory unknown.
