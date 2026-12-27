@@ -68,6 +68,17 @@ func calculateBuild(ctx context.Context, exported []byte, options BuildOptions, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	save, err := decodeAncientSave(ctx, exported)
+	if err != nil {
+		return BuildPlan{}, err
+	}
+	if postTransfer != "" {
+		save.HeroSouls = json.Number(postTransfer)
+	}
+	return allocateBuild(ctx, exported, save, options)
+}
+
+func allocateBuild(ctx context.Context, exported []byte, save ancientSave, options BuildOptions) (BuildPlan, error) {
 	out := BuildPlan{Mode: options.Mode, Outsiders: []Level{}, SummoningRequired: []AncientRequirement{}}
 	if out.Mode == "" {
 		out.Mode = ActiveBuild
@@ -93,13 +104,7 @@ func calculateBuild(ctx context.Context, exported []byte, options BuildOptions, 
 	if options.Reserve == "" {
 		options.Reserve = "0"
 	}
-	save, err := decodeAncientSave(ctx, exported)
-	if err != nil {
-		return out, err
-	}
-	if postTransfer != "" {
-		save.HeroSouls = json.Number(postTransfer)
-	}
+	var err error
 	digest := sha256.Sum256(exported)
 	out.SaveHash = hex.EncodeToString(digest[:])
 	out.HighestZone, out.AncientSoulsTotal = string(save.HighestFinishedZonePersist), string(save.AncientSoulsTotal)

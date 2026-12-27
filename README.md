@@ -193,7 +193,11 @@ go run . -mode timelapse-plan -screenshot "artifacts/shop.png"
 
 Add `-save "path/to/fresh-save.txt"` to compare the visible ruby balance with the export. For a matching Ruby Shop balance, `quickAscensionComparison` checks the reward at the displayed precision. On Steam build `1.0e12-5684`, `referenceOnly` marks a comparison with the `1.0e12-6144` model. A match cannot establish the exact reward or enable a purchase.
 
-`forecast.firstIdleGain` estimates the immediate gain under ideal Hybrid preparation, before duration limits and the minimum gain threshold. When saved levels are available, `nogardnit` estimates the idle DPS multiplier with one free Auto Clicker and with all owned clickers free. Only the HUD can confirm how many are currently free. The effect inside a Timelapse still needs verification.
+On a duration chooser the optional `shop.clickers` field reports the free and owned Auto Clickers visible behind the dialog. A hidden counter leaves the prices usable. With a matching offer and a save from build `1.0e12-6144`, `hybridPreparation` identifies the next step for the first forecast row. The offline preview takes the starting zone from the save. Only a live visit checks that zone on screen.
+
+The plan checks hero levels and prerequisite upgrades first. It quotes Summon All against the full missing roster and compares the saved heroes' projected zone gain with the minimum before suggesting Hero Soul spending. A partial or unreadable pool defers that spending because the forecast assumes every clicker is free. After a roster or balance change, use a fresh save. During a run the preview keeps the original reserve amount in memory for the same profile, build, Ascension and ruby balance.
+
+`forecast.firstIdleGain` estimates the immediate gain under ideal Hybrid preparation, before duration limits and the minimum gain threshold. The `nogardnit` estimate uses saved levels with one or all Auto Clickers free.
 
 ### Compare an observed offer offline
 
@@ -205,6 +209,8 @@ go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/s
 ```
 
 The report checks the profile, build, reset counters, hero progression and exact ruby debit. For Timelapse, `outcome.zonesMinusForecast` compares the saved zone change with the estimate capped at the selected duration. A positive value means the run advanced farther than predicted. For Quick Ascension, `outcome.heroSoulsDelta` uses the saved decimal balances and `soulCreditMatchesDisplay` compares that credit with the displayed reward. A missing forecast is reported as `forecastError` without discarding the observed changes. Keep the native result screen as separate evidence. These commands read local files only and never update the spending ledger.
+
+When the chooser shows the clicker count, `outcome.nogardnit` compares the actual zone gain with the saved roster and wallet at zero, observed and fully free clickers. It excludes planned purchases. A tie can occur even with different damage multipliers. Changes to equipment bonuses, heroes, gilds or the Hero Soul balance can prevent the comparison. The model cannot confirm native behavior on its own.
 
 ### Ancient purchases
 
@@ -275,7 +281,7 @@ CH_SCREEN_DIR=artifacts/window-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./interna
 To replay the optional offer tests, point `CH_OFFER_SCREEN_DIR` at the private capture folder containing the original `offer-before.png`, `offer-shop.png`, `offer-durations.png`, `offer-shop-restored.png` and `offer-return.png` files. The outcome tests pair the screenshots with synthetic saves.
 
 ```sh
-CH_OFFER_SCREEN_DIR=artifacts/offer-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestTimelapseOfferNativeReplay|TestShopOutcomeNativeScreensAndSyntheticSaves' -count=1
+CH_OFFER_SCREEN_DIR=artifacts/offer-frames REQUIRE_OCR_TESTS=1 go test -p 1 ./internal/bot -run 'TestTimelapsePoolNative|TestTimelapseOfferNativeReplay|TestShopOutcomeNativeScreensAndSyntheticSaves' -count=1
 ```
 
 ## Project layout

@@ -16,6 +16,7 @@ type timelapseInputs struct {
 }
 
 type timelapsePreview struct {
+	HybridPreparation *timelapse.HybridPreparation `json:"hybridPreparation,omitempty"`
 	timelapse.Strategy
 	Shop                *rubyShopObservation              `json:"shop,omitempty"`
 	BalanceMatches      *bool                             `json:"balanceMatches,omitempty"`
@@ -64,9 +65,15 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		if err != nil {
 			return fmt.Errorf("locate Ruby Shop: %w", err)
 		}
-		ui, err := readRubyShop(ctx, compactCrop(screen, roi))
+		screen = compactCrop(screen, roi)
+		ui, err := readRubyShop(ctx, screen)
 		if err != nil {
 			return err
+		}
+		if ui.Dialog == "timelapse" {
+			if pool := readTimelapsePool(ctx, screen); pool.known && pool.total > 0 {
+				ui.Clickers = &timelapse.ClickerPool{Free: pool.available, Owned: pool.total}
+			}
 		}
 		shop = &ui
 		inputs = append(inputs, in.screenshot)
@@ -94,6 +101,10 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 	}
 	if shop != nil {
 		preview.observeShop(*shop)
+		// A receipt describes an earlier choice, possibly a different duration.
+		if in.afterSave == "" {
+			preview.planPreparation(*shop, shop.Clickers, nil)
+		}
 	}
 	if in.afterSave != "" {
 		after, err := readPreviewSave(in.afterSave)
@@ -108,7 +119,23 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, in.save))
 }
 
+func (p *timelapsePreview) planPreparation(ui rubyShopObservation, pool *timelapse.ClickerPool, budgetErr error) {
+	p.HybridPreparation = nil
+	if ui.Dialog != "timelapse" || len(p.Forecast.Rows) == 0 {
+		return
+	}
+	hours := p.Forecast.Rows[0].Hours
+	next := p.PreparationForOffer(hours, ui.TimelapsePrices[hours], ui.Rubies, budgetErr)
+	if next != nil && (next.Cost != "" || next.Next == "verify_idle_setup") &&
+		(pool == nil || int64(pool.Owned) != p.State.AutoClickers || pool.Free != pool.Owned) {
+		next = &timelapse.HybridPreparation{Next: "verify_clickers", StartZone: next.StartZone, Hours: hours, Rubies: next.Rubies, Reserve: next.Reserve,
+			Reason: "the forecast assumes all owned Auto Clickers are free"}
+	}
+	p.HybridPreparation = next
+}
+
 func (p *timelapsePreview) observeShop(ui rubyShopObservation) {
+	p.HybridPreparation = nil
 	matches := ui.Rubies >= 0 && uint64(ui.Rubies) == p.State.Rubies
 	p.Shop, p.BalanceMatches, p.QuickComparison, p.Outcome = &ui, &matches, nil, nil
 	if !matches {
@@ -144,7 +171,7 @@ func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []b
 	} else if p.Shop.Dialog != "shop" || p.Shop.QuickAscensionReward == "" {
 		return errors.New("supply -timelapse-hours for the duration chooser or a Ruby Shop screenshot for Quick Ascension")
 	}
-	observed, err := timelapse.CompareOfferOutcome(ctx, before, after, hours, price)
+	observed, err := timelapse.CompareOfferWithPool(ctx, before, after, hours, price, p.Shop.Clickers)
 	if err != nil {
 		return err
 	}

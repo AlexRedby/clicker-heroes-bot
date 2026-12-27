@@ -159,7 +159,7 @@ func gildDecimalString(n *big.Rat, places int) string {
 // Eligible means this snapshot fits the policy; live application still needs
 // fresh state, modal ownership and native verification in the shared pipeline.
 func CalculateGilds(ctx context.Context, exported []byte, reserve string) (GildPlan, error) {
-	return calculateGilds(ctx, exported, reserve, TimelapseGildForecast{})
+	return calculateGilds(ctx, exported, reserve, TimelapseGildForecast{}, false)
 }
 
 // CalculateTimelapseGilds checks a forecast-selected hero using current save
@@ -175,7 +175,7 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 	if forecast.HeroID < 1 || forecast.HeroID > 54 || forecast.Level < 1 || forecast.Level > maxGildInteger || forecast.WithoutTransferZones < 0 || forecast.WithoutTransferZones > maxGildInteger || forecast.WithTransferZones < 0 || forecast.WithTransferZones > maxGildInteger {
 		return invalid, errors.New("invalid Timelapse gild forecast")
 	}
-	p, err := calculateGilds(ctx, exported, reserve, forecast)
+	p, err := calculateGilds(ctx, exported, reserve, forecast, false)
 	if err != nil {
 		return p, err
 	}
@@ -198,7 +198,13 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 	return p, nil
 }
 
-func calculateGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast) (GildPlan, error) {
+// ReadOfferRoster returns the original wallet, heroes and purchased damage
+// effects for offline comparison. It does not plan a gild transfer.
+func ReadOfferRoster(ctx context.Context, exported []byte) (GildPlan, error) {
+	return calculateGilds(ctx, exported, "", TimelapseGildForecast{}, true)
+}
+
+func calculateGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast, rosterOnly bool) (GildPlan, error) {
 	targetID := forecast.HeroID
 	p := GildPlan{PreviewOnly: true, UnitCost: 80, Heroes: []GildHero{}, MissingUpgrades: []int{}, Reasons: []string{}}
 	if ctx == nil {
@@ -275,8 +281,12 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			p.Target = row
 		}
 	}
-	if targetID != 0 {
+	if targetID != 0 || rosterOnly {
 		p.savedHeroDamage(definitions, save.Upgrades)
+	}
+	if rosterOnly {
+		p.Souls = string(save.HeroSouls)
+		return p, ctx.Err()
 	}
 	if p.Target.ID == 0 {
 		p.Reasons = append(p.Reasons, "no purchased hero")

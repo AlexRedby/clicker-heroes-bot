@@ -185,6 +185,69 @@ func TestTimelapseRunReleasesAndRejectsLateResults(t *testing.T) {
 	}
 }
 
+func TestTimelapseOfferHoldsOnlyTheOriginalFloor(t *testing.T) {
+	wallet := rubyBudgetState("1/4", 40)
+	wallet.Build, wallet.AutoClickers = timelapse.QuickAscensionBuild, 3
+	row := timelapse.Row{Hours: 8, StartZone: 40, Zone: 24000, Rubies: 100, Hero: "Tsuchi", Level: 4500}
+	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 1000, TimelapsePrices: map[int]int{8: 100}}
+	preview := &timelapsePreview{Strategy: timelapse.Strategy{
+		PreviewOnly: true, State: wallet, Forecast: timelapse.Forecast{Rows: []timelapse.Row{row}},
+		Hybrid: ancientcalc.BuildPlan{Mode: ancientcalc.HybridBuild, SaveHash: "first"},
+		Gilds: &ancientcalc.GildPlan{SaveHash: "first", Reserve: "500000.5", MoveGilds: 2, Eligible: true, Cost: "160", RequiredLevel: 4500,
+			Target: ancientcalc.GildHero{ID: 41, Name: "Tsuchi", Level: 4500}, Heroes: []ancientcalc.GildHero{{ID: 41, Name: "Tsuchi", Level: 4500}}},
+		GildEconomics: &timelapse.GildEconomics{BenefitKnown: true, BaselineKnown: true, WorthMoving: true, WithTransfer: &timelapse.GildScenario{Zones: 23960}},
+	}}
+	tl := &timelapseRun{jobs: make(chan analysisJob, 1)}
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: tl, export: &saveExportOptions{reserve: "50%"}})
+	f := testPipelineFrame()
+	p.frame, p.layout, p.generation = f, f.layout, f.generation
+	p.export.requested = false
+	visit := func(free int, budgetErr error) *timelapse.HybridPreparation {
+		t.Helper()
+		tl.check = &timelapseCheck{wallet: wallet, budgetErr: budgetErr, visit: &timelapseOfferVisit{preview: preview, row: row, free: free}}
+		p.finishTimelapseOffer(ui, "")
+		if tl.check != nil || p.export.requested || p.ancient.active || p.gildMoving || len(p.queue) != 0 || p.controls.isPaused() {
+			t.Fatal("advisory step held the pipeline or issued input")
+		}
+		return preview.HybridPreparation
+	}
+	for _, count := range []int{-1, 0, 1} {
+		if got := visit(count, nil); got == nil || got.Next != "verify_clickers" || got.Cost != "" || tl.hybridFloor != nil {
+			t.Fatal(got)
+		}
+	}
+	if got := visit(3, rubybudget.ErrPending); got == nil || got.Next != "continue_play" || got.Reason != rubybudget.ErrPending.Error() || tl.hybridFloor != nil {
+		t.Fatal(got)
+	}
+	next := visit(3, nil)
+	if next == nil || !next.ZoneVerified || next.Next != "move_gilds" || next.Cost != "160" || tl.hybridFloor == nil {
+		t.Fatal(next)
+	}
+	newJob := func(w ancientcalc.TimelapseState) *timelapseJob {
+		t.Helper()
+		f.id++
+		p.frame = f
+		p.acceptTimelapseSave(exportResult{at: f.at, forecast: &timelapseSource{wallet: w, saveHash: "second", data: []byte("fresh")}}, f, f.at)
+		if len(tl.jobs) != 1 {
+			t.Fatal("new save was not used for a fresh calculation")
+		}
+		return (<-tl.jobs).forecast
+	}
+	if job := newJob(wallet); job.build.Reserve != "500000.5" || string(job.data) != "fresh" || job.build.Mode != ancientcalc.HybridBuild || p.options.export.reserve != "50%" {
+		t.Fatal(job)
+	}
+	other := wallet
+	other.AscensionID = "1/5"
+	if job := newJob(other); job.build.Reserve != "50%" || tl.hybridFloor != nil {
+		t.Fatal("carried a stale floor across Ascensions")
+	}
+	visit(3, nil)
+	p.timelapseReset()
+	if tl.hybridFloor != nil {
+		t.Fatal("reset retained a previous preparation")
+	}
+}
+
 func TestTimelapseRunBudgetFollowsOnlyOwnedReset(t *testing.T) {
 	t.Chdir(t.TempDir())
 	b := newTestRubyBudget(t, 200)

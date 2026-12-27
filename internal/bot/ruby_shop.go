@@ -16,13 +16,14 @@ import (
 // Diagnostic observations only. The rounded reward is not an exact receipt,
 // and the duration buttons are offers, not a confirmed purchase.
 type rubyShopObservation struct {
-	Dialog               string      `json:"dialog"`
-	Close                image.Point `json:"close"`
-	Rubies               int         `json:"rubies"`
-	Hover                string      `json:"hover,omitempty"`
-	QuickAscensionPrice  int         `json:"quickAscensionPrice,omitempty"`
-	QuickAscensionReward string      `json:"quickAscensionReward,omitempty"`
-	TimelapsePrices      map[int]int `json:"timelapsePrices,omitempty"`
+	Dialog               string                 `json:"dialog"`
+	Close                image.Point            `json:"close"`
+	Rubies               int                    `json:"rubies"`
+	Hover                string                 `json:"hover,omitempty"`
+	QuickAscensionPrice  int                    `json:"quickAscensionPrice,omitempty"`
+	QuickAscensionReward string                 `json:"quickAscensionReward,omitempty"`
+	TimelapsePrices      map[int]int            `json:"timelapsePrices,omitempty"`
+	Clickers             *timelapse.ClickerPool `json:"clickers,omitempty"`
 }
 
 func rubyShopControls(screen image.Image) (rubyShopObservation, bool) {

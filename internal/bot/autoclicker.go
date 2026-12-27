@@ -36,11 +36,27 @@ func readAutoClickerPool(ctx context.Context, frame gameFrame) (autoClickerPool,
 	if frame.image == nil || !bootstrapHeroes(frame.context) {
 		return autoClickerPool{}, nil
 	}
-	found, err := vision.MatchControl(frame.image, image.Rect(1197, 368, 1257, 409), "ui/autoclicker-pool.png")
+	return readPoolCount(ctx, frame.image, -180)
+}
+
+// A duration chooser dims the HUD. A missing count does not invalidate its prices.
+func readTimelapsePool(ctx context.Context, screen image.Image) autoClickerPool {
+	if screen == nil || ctx.Err() != nil {
+		return autoClickerPool{}
+	}
+	pool, err := readPoolCount(ctx, screen, -110)
+	if err != nil || ctx.Err() != nil {
+		return autoClickerPool{}
+	}
+	return pool
+}
+
+func readPoolCount(ctx context.Context, screen image.Image, threshold int) (autoClickerPool, error) {
+	found, err := vision.MatchControl(screen, image.Rect(1197, 368, 1257, 409), "ui/autoclicker-pool.png")
 	if err != nil || !found {
 		return autoClickerPool{}, err
 	}
-	raw, err := readGameText(ctx, frame.image, autoClickerCountRegion(frame.image), max(2, 4096/frame.image.Bounds().Dx()), 7, -180, "0123456789/")
+	raw, err := readGameText(ctx, screen, autoClickerCountRegion(screen), max(2, 4096/screen.Bounds().Dx()), 7, threshold, "0123456789/")
 	if err != nil {
 		return autoClickerPool{}, err
 	}

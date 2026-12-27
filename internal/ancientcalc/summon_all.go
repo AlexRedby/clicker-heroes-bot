@@ -77,6 +77,41 @@ func PlanSummonAll(ctx context.Context, state TranscensionState) (SummonAllPlan,
 	return plan, ctx.Err()
 }
 
+// ProjectHybridSummon simulates the verified Summon All price and level-one
+// roster. The caller supplies the original, absolute reserve. Only a fresh
+// export can establish the actual roster and fund subsequent purchases.
+func ProjectHybridSummon(ctx context.Context, exported []byte, options BuildOptions) (SummonAllPlan, BuildPlan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var empty BuildPlan
+	state, err := ReadTranscensionState(ctx, exported)
+	if err != nil {
+		return SummonAllPlan{}, empty, err
+	}
+	plan, err := PlanSummonAll(ctx, state)
+	if err != nil || !plan.Eligible {
+		return plan, empty, err
+	}
+	wallet, _ := new(big.Rat).SetString(state.HeroSouls)
+	cost, _ := new(big.Rat).SetString(plan.Cost)
+	reserve, err := exactPrestigeNumber(json.Number(options.Reserve), "original Hero Soul reserve")
+	if err != nil || wallet.Sub(wallet, cost).Cmp(reserve) < 0 {
+		return SummonAllPlan{}, empty, errors.New("Summon All would consume the protected Hero Souls")
+	}
+	save, err := decodeAncientSave(ctx, exported)
+	if err != nil {
+		return SummonAllPlan{}, empty, err
+	}
+	save.HeroSouls = json.Number(ExactDecimal(wallet))
+	for _, missing := range plan.Missing {
+		save.Ancients.Ancients[strconv.Itoa(missing.ID)] = ancientSaveEntry{Level: json.Number(missing.Level)}
+	}
+	options.Mode = HybridBuild
+	projected, err := allocateBuild(ctx, exported, save, options)
+	return plan, projected, err
+}
+
 // VerifySummonAllReceipt proves the reserved immediate debit and every new level,
 // retaining existing levels while ordinary combat may advance zones.
 func VerifySummonAllReceipt(ctx context.Context, before, after TranscensionState, reserved SummonAllPlan) error {

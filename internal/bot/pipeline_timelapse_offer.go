@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"clicker-heroes-bot/internal/timelapse"
@@ -246,8 +247,20 @@ func (p *gamePipeline) finishTimelapseOffer(ui rubyShopObservation, reason strin
 	c := t.check
 	v := c.visit
 	status := ""
-	if price := ui.TimelapsePrices[v.row.Hours]; price > 0 && uint64(ui.Rubies) == c.wallet.Rubies {
+	v.preview.HybridPreparation = nil
+	if price := ui.TimelapsePrices[v.row.Hours]; reason == "" && ui.Dialog == "timelapse" && price > 0 && uint64(ui.Rubies) == c.wallet.Rubies {
 		status = c.budgetStatus(uint64(price))
+		var pool *timelapse.ClickerPool
+		if v.free >= 0 {
+			pool = &timelapse.ClickerPool{Free: v.free, Owned: int(c.wallet.AutoClickers)}
+		}
+		v.preview.planPreparation(ui, pool, c.budgetError(uint64(price)))
+		if next := v.preview.HybridPreparation; next != nil {
+			next.ZoneVerified = true
+			if next.RefreshAfter && next.Reserve != "" && p.options.export != nil && strings.HasSuffix(strings.TrimSpace(p.options.export.reserve), "%") {
+				t.hybridFloor = &hybridFloor{profile: c.wallet.ProfileID, ascension: c.wallet.AscensionID, build: c.wallet.Build, rubies: c.wallet.Rubies, amount: next.Reserve}
+			}
+		}
 	}
 	if reason != "" {
 		fmt.Println("Timelapse offer check ended:", reason)

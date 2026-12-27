@@ -16,15 +16,16 @@ const SteamBuild = "1.0e12-5684"
 
 // OfferOutcome reports observations at the precision stored in two exports.
 type OfferOutcome struct {
-	Build                  string   `json:"build"`
-	Kind                   string   `json:"kind"`
-	Hours                  int      `json:"hours"`
-	RubyDebit              uint64   `json:"rubyDebit"`
-	ZoneDelta              int64    `json:"zoneDelta"`
-	HighestZoneDelta       int64    `json:"highestZoneDelta"`
-	TimelapsesCounterDelta *int64   `json:"timelapsesCounterDelta,omitempty"`
-	HeroSoulsDelta         string   `json:"heroSoulsDelta,omitempty"`
-	Limitations            []string `json:"limitations"`
+	Nogardnit              *NogardnitComparison `json:"nogardnit,omitempty"`
+	Build                  string               `json:"build"`
+	Kind                   string               `json:"kind"`
+	Hours                  int                  `json:"hours"`
+	RubyDebit              uint64               `json:"rubyDebit"`
+	ZoneDelta              int64                `json:"zoneDelta"`
+	HighestZoneDelta       int64                `json:"highestZoneDelta"`
+	TimelapsesCounterDelta *int64               `json:"timelapsesCounterDelta,omitempty"`
+	HeroSoulsDelta         string               `json:"heroSoulsDelta,omitempty"`
+	Limitations            []string             `json:"limitations"`
 }
 
 // CompareOfferOutcome compares two supplied exports for diagnostics. Hours is
@@ -32,6 +33,16 @@ type OfferOutcome struct {
 // screenshot. Attribution requires timely captures and native result evidence.
 // This comparison cannot authorize input or settle a ruby reservation.
 func CompareOfferOutcome(ctx context.Context, before, after []byte, hours int, price int) (OfferOutcome, error) {
+	return CompareOfferWithPool(ctx, before, after, hours, price, nil)
+}
+
+// CompareOfferWithPool additionally compares saved DPS scenarios when the
+// duration chooser exposes a clicker count. An unreadable HUD never changes
+// the receipt or the Quick Ascension checks.
+func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, price int, pool *ClickerPool) (OfferOutcome, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var empty OfferOutcome
 	if hours != 0 && offerForHours(hours).Hours == 0 {
 		return empty, errors.New("unsupported Timelapse duration")
@@ -67,11 +78,11 @@ func CompareOfferOutcome(ctx context.Context, before, after []byte, hours int, p
 		return empty, errors.New("saved ruby debit does not match the observed offer price")
 	}
 
-	priorRun, err := ancientcalc.CalculateGilds(ctx, before, "0")
+	priorRun, err := ancientcalc.ReadOfferRoster(ctx, before)
 	if err != nil {
 		return empty, fmt.Errorf("before export: %w", err)
 	}
-	currentRun, err := ancientcalc.CalculateGilds(ctx, after, "0")
+	currentRun, err := ancientcalc.ReadOfferRoster(ctx, after)
 	if err != nil {
 		return empty, fmt.Errorf("after export: %w", err)
 	}
@@ -113,7 +124,10 @@ func CompareOfferOutcome(ctx context.Context, before, after []byte, hours int, p
 		if !heroesUnchanged {
 			out.Limitations = append(out.Limitations, "Heroes or gilds changed between exports, which limits attribution to the offer.")
 		}
-		return out, nil
+		if pool != nil {
+			out.Nogardnit = out.compareNogardnit(ctx, before, after, prior, priorRun, currentRun, *pool)
+		}
+		return out, ctx.Err()
 	}
 
 	if currentRun.Ascensions != priorRun.Ascensions+1 {

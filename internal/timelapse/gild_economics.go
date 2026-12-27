@@ -16,6 +16,7 @@ type GildEconomics struct {
 	Approximate         bool                     `json:"approximate"`
 	TargetActionable    bool                     `json:"targetActionable"`
 	BenefitKnown        bool                     `json:"benefitKnown"`
+	BaselineKnown       bool                     `json:"baselineKnown"`
 	WorthMoving         bool                     `json:"worthMoving"`
 	Hours               int                      `json:"hours"`
 	Rubies              int                      `json:"rubies"`
@@ -98,7 +99,16 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 	if len(p.Hybrid.SummoningRequired) > 0 {
 		e.Reasons = append(e.Reasons, "Hybrid Ancients must be summoned before comparison")
 	}
+	// Keep the affordable baseline even when the gild debit would touch the reserve.
+	before, beforeErr := savedGildZones(ctx, in, row, *g, e.WithoutTransfer.Hybrid, relics.levels, false)
+	if beforeErr == nil && relics.err == nil && !relics.unsupported && p.HybridError == "" &&
+		len(p.Hybrid.SummoningRequired) == 0 && len(g.MissingUpgrades) == 0 && len(g.IncompleteHeroes) == 0 &&
+		!g.Target.Locked && g.Target.Level >= max(1000, g.RequiredLevel) {
+		e.BaselineKnown = true
+		e.WithoutTransfer.Zones, e.WithoutTransfer.EndZone = before, row.StartZone+before
+	}
 	projected := p.Hybrid
+	after, afterErr := before, beforeErr
 	if g.MoveGilds > 0 {
 		var err error
 		projected, err = ancientcalc.CalculateBuildAfterGildTransfer(ctx, exported, options, target)
@@ -106,14 +116,9 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 			e.Reasons = append(e.Reasons, err.Error())
 			return
 		}
-	}
-	e.WithTransfer = &GildScenario{Hybrid: projected}
-	// Only the gild distribution and the post-debit Hybrid plan change.
-	before, beforeErr := savedGildZones(ctx, in, row, *g, e.WithoutTransfer.Hybrid, relics.levels, false)
-	after, afterErr := before, beforeErr
-	if g.MoveGilds > 0 {
 		after, afterErr = savedGildZones(ctx, in, row, *g, projected, relics.levels, true)
 	}
+	e.WithTransfer = &GildScenario{Hybrid: projected}
 	if beforeErr == nil && afterErr == nil {
 		e.ConditionalEstimate = &ConditionalGildEstimate{before, after, after - before,
 			"saved hero levels and purchased upgrades with projected Hybrid levels and supported equipped bonuses"}
@@ -142,7 +147,6 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 		return
 	}
 	e.ConditionalEstimate = nil
-	e.WithoutTransfer.Zones, e.WithoutTransfer.EndZone = before, row.StartZone+before
 	e.WithTransfer.Zones, e.WithTransfer.EndZone = after, row.StartZone+after
 	e.BenefitKnown = true
 	e.AdditionalZones = after - before

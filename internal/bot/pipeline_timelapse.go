@@ -23,6 +23,24 @@ type timelapseRun struct {
 	check           *timelapseCheck
 	nextOfferExport time.Time
 	nextOfferZone   int64
+	hybridFloor     *hybridFloor
+}
+
+// Preserve the first offer's absolute soul reserve while taking new
+// snapshots. Never reuse estimates, prices or planned purchases.
+type hybridFloor struct {
+	profile, ascension, build string
+	rubies                    uint64
+	amount                    string
+}
+
+func (t *timelapseRun) preparationReserve(wallet ancientcalc.TimelapseState, configured string) string {
+	f := t.hybridFloor
+	if f != nil && f.profile == wallet.ProfileID && f.ascension == wallet.AscensionID && f.build == wallet.Build && f.rubies == wallet.Rubies {
+		return f.amount
+	}
+	t.hybridFloor = nil
+	return configured
 }
 
 type timelapseSource struct {
@@ -127,6 +145,7 @@ func (p *gamePipeline) timelapseReset() {
 	if t := p.options.timelapse; t != nil {
 		p.cancelTimelapseCheck()
 		t.resetZone = 1
+		t.hybridFloor = nil
 		t.nextOfferZone = 0
 		t.nextOfferExport = time.Time{}
 	}
@@ -180,7 +199,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	t.check = c
 	replaceJob(t.jobs, analysisJob{frame: c.source, forecast: &timelapseJob{
 		data: s.data, rate: p.metrics.returnRate.zonesPerHour(),
-		build: ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: o.reserve, SkillRate: o.skillRate, Beyond8k: o.beyond8k},
+		build: ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: t.preparationReserve(s.wallet, o.reserve), SkillRate: o.skillRate, Beyond8k: o.beyond8k},
 	}})
 }
 
@@ -213,15 +232,19 @@ func (p *gamePipeline) expireTimelapseCheck(now time.Time) {
 	}
 }
 
+func (c *timelapseCheck) budgetError(cost uint64) error {
+	if c.budgetErr != nil || c.limits.InitialAllowance == 0 {
+		return c.budgetErr
+	}
+	return c.limits.Check(cost, c.wallet.AscensionID, c.wallet.Rubies)
+}
+
 func (c *timelapseCheck) budgetStatus(cost uint64) string {
-	if c.budgetErr != nil {
-		return c.budgetErr.Error()
+	if err := c.budgetError(cost); err != nil {
+		return err.Error()
 	}
 	if c.limits.InitialAllowance == 0 {
 		return "no allowance"
-	}
-	if err := c.limits.Check(cost, c.wallet.AscensionID, c.wallet.Rubies); err != nil {
-		return err.Error()
 	}
 	return "within limits"
 }
@@ -249,6 +272,7 @@ func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 		fmt.Printf("Quick Ascension preview: ~%s Hero Souls for %d rubies, %s. Purchases disabled.\n", q.HeroSoulsEstimate, q.Rubies, c.budgetStatus(q.Rubies))
 	}
 	if len(v.Forecast.Rows) == 0 || v.Forecast.Rows[0].Hours == 0 {
+		t.hybridFloor = nil
 		// Shared saves always refresh the forecast. Only interrupt a climb
 		// for a dedicated export once a predicted offer is within reach.
 		for _, row := range v.Forecast.Rows {

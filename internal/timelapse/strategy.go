@@ -26,6 +26,10 @@ type StrategyEvidence struct {
 // Strategy compares the first step of an ideal forecast with one export.
 // Blocked lists preparation gaps. It never grants any purchase permission.
 type Strategy struct {
+	benefitPolicy        Policy
+	summon               ancientcalc.SummonAllPlan
+	summonErr            error
+	afterSummonZones     int
 	PreviewOnly          bool                             `json:"previewOnly"`
 	State                ancientcalc.TimelapseState       `json:"state"`
 	Hybrid               ancientcalc.BuildPlan            `json:"hybrid"`
@@ -52,7 +56,7 @@ type BenefitEstimate struct {
 }
 
 func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, evidence StrategyEvidence) (Strategy, error) {
-	p := Strategy{PreviewOnly: true, Blocked: []string{
+	p := Strategy{benefitPolicy: evidence.Policy, PreviewOnly: true, Blocked: []string{
 		"paid confirmation, cancellation and outcome are not verified",
 		"paid automation requires an explicit finite persisted ruby allowance",
 	}}
@@ -100,7 +104,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 		p.HybridError = err.Error()
 	}
 	var relics preparationRelics
-	if p.State.Build == "1.0e12-6144" {
+	if p.State.Build == QuickAscensionBuild {
 		relics = readPreparationRelics(ctx, exported)
 	}
 	p.checkClickers(evidence)
@@ -111,7 +115,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	}
 	row := p.Forecast.Rows[0]
 	p.estimate(row, evidence.Policy)
-	if p.State.Build != "1.0e12-6144" {
+	if p.State.Build != QuickAscensionBuild {
 		p.GildError = "unsupported hero catalog for this build"
 	} else if err := p.checkHero(ctx, exported, options, in, row, relics); err != nil {
 		p.GildError = err.Error()
@@ -133,6 +137,10 @@ func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancie
 		return err
 	}
 	p.Gilds = &plan
+	if len(p.Hybrid.SummoningRequired) > 0 && plan.Target.Level >= max(1000, plan.RequiredLevel) &&
+		len(plan.MissingUpgrades) == 0 && len(plan.IncompleteHeroes) == 0 {
+		p.summon, p.afterSummonZones, p.summonErr = p.quoteSummons(ctx, exported, options, in, row, relics)
+	}
 	p.compareGildPreparation(ctx, exported, options, in, row, target, relics)
 	p.Blocked = append(p.Blocked, p.Gilds.PreparationBlockers()...)
 	if plan.TotalGilds < p.Estimate.AssumedGilds {

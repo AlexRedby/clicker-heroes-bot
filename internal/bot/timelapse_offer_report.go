@@ -96,6 +96,36 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 		fmt.Fprintf(&b, ". Preparation and forecast gaps include %s", strings.Join(reasons, ", "))
 	}
 	v.writeGildEstimate(&b, reasons)
+	if next := v.HybridPreparation; next != nil {
+		fmt.Fprintf(&b, ". Next Hybrid step (preview only): %s", next.Next)
+		if next.Reason != "" {
+			fmt.Fprintf(&b, " (%s)", next.Reason)
+		}
+		for _, h := range next.Levels {
+			fmt.Fprintf(&b, ", %s level %d to %d", h.Name, h.Current, h.Required)
+			if h.Locked {
+				b.WriteString(" (locked)")
+			}
+		}
+		if len(next.Upgrades) > 0 {
+			fmt.Fprintf(&b, ", upgrade IDs %v", next.Upgrades)
+		}
+		if len(next.DamageHeroes) > 0 {
+			fmt.Fprintf(&b, ", check damage upgrades on hero IDs %v", next.DamageHeroes)
+		}
+		if next.SummonCount > 0 {
+			fmt.Fprintf(&b, ", all %d missing Ancients", next.SummonCount)
+		}
+		if next.Target != "" {
+			fmt.Fprintf(&b, " to %s", next.Target)
+		}
+		if next.Cost != "" {
+			fmt.Fprintf(&b, " for %s Hero Souls", next.Cost)
+		}
+		if next.RefreshAfter {
+			b.WriteString(", replan from a fresh save afterwards")
+		}
+	}
 	if price <= 0 || !shopWalletKnown || uint64(ui.Rubies) != v.State.Rubies || ui.Rubies < price || len(reasons) > 0 {
 		b.WriteString(". Continuing ordinary play")
 	}
@@ -114,6 +144,9 @@ func (v *timelapsePreview) writeGildEstimate(b *strings.Builder, reported []stri
 			fmt.Fprintf(b, " without moving gilds and %d after transfer (%+d zones for %s Hero Souls)", e.WithTransfer.Zones, e.AdditionalZones, g.Cost)
 		}
 		return
+	}
+	if e.BaselineKnown {
+		fmt.Fprintf(b, ". Saved hero levels with projected Hybrid upgrades yield an estimated %d zones without moving gilds", e.WithoutTransfer.Zones)
 	}
 	if g.MoveGilds == 0 {
 		return
