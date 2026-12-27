@@ -402,7 +402,7 @@ func testAncientScrollWithSlowFish(t *testing.T, stalledWheel bool) {
 		capture: func() (image.Image, error) { return original, nil },
 		move:    func(image.Point) error { return nil },
 		scroll: func(point image.Point, direction int) error {
-			if direction != 1 {
+			if direction != ancientWheelUnits {
 				t.Fatal("wheel direction", direction)
 			}
 			if !stalledWheel {

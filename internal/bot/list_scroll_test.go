@@ -18,6 +18,7 @@ func TestListScrollModesUseSharedInput(t *testing.T) {
 		{"hero page", gameAction{kind: scrollHeroes, hero: heroObservation{startup: true, sweep: startupSweep{bottom: true}, startupScroll: image.Pt(20, 60)}}, listScrollPage, "drag"},
 		{"mercenary top", gameAction{kind: handleMercenary, mercenary: mercenaryCommand{step: scrollMercenariesTop}}, listScrollEdge, "drag"},
 		{"mercenary bottom", gameAction{kind: handleMercenary, mercenary: mercenaryCommand{step: scrollMercenariesBottom}}, listScrollEdge, "drag"},
+		{"ancient drag", gameAction{kind: handleAncient, ancient: ancientCommand{step: scrollAncients, direction: 1}}, listScrollEdge, "drag"},
 		{"ancient record", gameAction{kind: handleAncient, ancient: ancientCommand{step: scrollAncients, direction: 1}}, listScrollRecord, "wheel"},
 		{"ancient fine", gameAction{kind: handleAncient, ancient: ancientCommand{step: scrollAncients, direction: -1, fine: true}}, listScrollFine, "click"},
 	} {
@@ -25,7 +26,9 @@ func TestListScrollModesUseSharedInput(t *testing.T) {
 			a := tc.action
 			a.frame = testPipelineFrame()
 			a.point = image.Pt(20, 40)
-			a.target = image.Pt(20, 60)
+			if tc.primitive == "drag" {
+				a.target = image.Pt(20, 60)
+			}
 			s, ok := listScrollAction(a)
 			if !ok || s.mode != tc.mode {
 				t.Fatal("navigation mode", s, ok)
@@ -38,7 +41,7 @@ func TestListScrollModesUseSharedInput(t *testing.T) {
 				calls = append(calls, "drag")
 				return nil
 			}, scroll: func(point image.Point, direction int) error {
-				if point != a.point || direction != a.ancient.direction {
+				if point != a.point || direction != a.ancient.direction*ancientWheelUnits {
 					t.Fatal("wheel arguments")
 				}
 				calls = append(calls, "wheel")
@@ -64,6 +67,25 @@ func TestListScrollModesUseSharedInput(t *testing.T) {
 				t.Fatal("F8 replayed scroll", acted, err, calls)
 			}
 		})
+	}
+}
+
+func TestAncientWheelUsesNativeUnitsOnlyForRecordScroll(t *testing.T) {
+	for _, dir := range []int{-1, 1} {
+		a := gameAction{kind: handleAncient, ancient: ancientCommand{step: scrollAncients, direction: dir}}
+		sc, ok := listScrollAction(a)
+		if !ok || sc.mode != listScrollRecord || sc.direction != dir*ancientWheelUnits {
+			t.Fatal("wheel", sc)
+		}
+		a.ancient.fine = true
+		sc, ok = listScrollAction(a)
+		if !ok || sc.mode != listScrollFine || sc.direction != dir {
+			t.Fatal("arrow", sc)
+		}
+	}
+	a := gameAction{kind: handleGildRedistribution, gildMove: gildRedistributionCommand{action: gildScrollHeroes}}
+	if sc, ok := listScrollAction(a); !ok || sc.mode != listScrollRecord || sc.direction != 5 {
+		t.Fatal("gild wheel", sc)
 	}
 }
 

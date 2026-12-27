@@ -145,6 +145,22 @@ func TestAncientNavigationControlsAndClipping(t *testing.T) {
 	}
 }
 
+func TestAncientCardTitleAnchors(t *testing.T) {
+	requireAncientOCR(t)
+	for _, w := range []int{640, 960, 1280, 1920, 2560, 3408} {
+		t.Run(fmt.Sprint(w), func(t *testing.T) {
+			screen := exportFixture(t, "ancient-kumawakamaru-leveled.png", w)
+			out, err := readAncientNames(t.Context(), gameFrame{image: screen, context: gameContext{ancients: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.anchors) < 2 || out.anchors[0].name != "Kleptos" || out.anchors[1].name != "Kumawakamaru" {
+				t.Fatalf("missing title or art mistaken for a name: %+v", out.anchors)
+			}
+		})
+	}
+}
+
 func TestAncientAlphabeticalSeek(t *testing.T) {
 	exported, err := calculateAncients(context.Background(), "../ancientcalc/testdata/ancient-save.txt", "1%", 1, false)
 	if err != nil {
@@ -158,8 +174,7 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 	original := loadTestImage(t, "../../testdata/ascension-ancients.png")
 	base := image.NewRGBA(image.Rect(0, 0, 1280, 720))
 	xdraw.CatmullRom.Scale(base, base.Bounds(), original, original.Bounds(), draw.Src, nil)
-	// Displacements deliberately differ from card pitch; these are model values,
-	// not a measurement of the installed game's wheel or arrow increment.
+	// Model both overshoot and undershoot relative to the 148-pixel card pitch.
 	for _, tc := range []struct {
 		name                string
 		start, wheel, arrow int
@@ -169,6 +184,7 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 		{"top", 0, 163, 8, false, false, ""},
 		{"middle", 1500, 181, 11, false, false, ""},
 		{"bottom", 9999, 169, 9, false, false, ""},
+		{"distant", 9999, 150, 8, false, false, "Argaiv"},
 		{"missing", 0, 163, 8, true, false, ""},
 		{"no-motion", 0, 163, 8, false, true, ""},
 		{"wheel-no-motion", 0, 0, 8, false, false, ""},
@@ -191,7 +207,7 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 			p := ancientPlanner{plan: &plan, active: true, started: true, selected: -1, done: map[int]bool{}, seekTarget: -1}
 			frame := gameFrame{image: base, context: gameContext{known: true, ancients: true, bounds: base.Bounds(), window: "game"}}
 			now := time.Now()
-			fine, coarse := 0, 0
+			fine, coarse, drags := 0, 0, 0
 			for n := 0; n < 1000 && !p.finished && !p.blocked; n++ {
 				now = now.Add(time.Second)
 				frame.id++
@@ -231,7 +247,12 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 						t.Fatal("invalid native navigation control", a)
 					}
 					step := tc.wheel
-					if a.ancient.fine {
+					if a.target != (image.Point{}) {
+						// This model leaves the thumb at its original location.
+						// Simulate missed drags independently from wheel motion.
+						drags++
+						step = 0
+					} else if a.ancient.fine {
 						fine++
 						step = tc.arrow
 					} else {
@@ -265,16 +286,109 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 				if !p.blocked || !strings.Contains(p.failure, "target=") || !strings.Contains(p.failure, "neighbors=") || p.seekClicks > 128 {
 					t.Fatal("missing/no-motion navigation did not stop with diagnostics", p.failure)
 				}
-			} else if !p.finished || len(p.done) != len(plan.Rows) || coarse == 0 || tc.name != "bottom" && fine == 0 {
+			} else if !p.finished || len(p.done) != len(plan.Rows) || coarse == 0 || tc.start < limit && fine == 0 {
 				t.Fatal("alphabetical batch incomplete", len(p.done), fine, coarse, p.failure)
 			}
-			if tc.only == "Fragsworth" && (coarse != 2 || fine <= 24) {
-				t.Fatal("distant target did not get one bounded arrow recovery", coarse, fine)
+			if tc.only == "Fragsworth" && (drags != 1 || coarse != 2 || fine <= 24) {
+				t.Fatal("distant target did not get one bounded arrow recovery", drags, coarse, fine)
 			}
 			if tc.stalled && (coarse != 2 || fine != 3) {
 				t.Fatal("stalled arrows inherited wheel failures or retried forever", coarse, fine)
 			}
 		})
+	}
+}
+
+func TestAncientLongSeek(t *testing.T) {
+	plan, err := calculateAncients(t.Context(), "../ancientcalc/testdata/ancient-save.txt", "1%", 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := exportFixture(t, "ascension-ancients.png", 1280)
+	b := screen.Bounds()
+	// Position the thumb at the bottom, leaving screen content outside the rail unchanged.
+	rail := image.Rect(570, 298, 600, 695)
+	atBottom := image.NewRGBA(b)
+	draw.Draw(atBottom, b, screen, image.Point{}, draw.Src)
+	draw.Draw(atBottom, rail, image.NewUniform(color.Black), image.Point{}, draw.Src)
+	draw.Draw(atBottom, image.Rect(577, 634, 595, 693), image.NewUniform(color.RGBA{245, 190, 20, 255}), image.Point{}, draw.Src)
+	makeFrame := func(img image.Image) gameFrame {
+		return gameFrame{id: 1, image: img, context: gameContext{known: true, ancients: true, bounds: b}}
+	}
+	top := ancientObservation{frame: makeFrame(screen), namesOnly: true, anchors: []ancientNameAnchor{{"Argaiv", 295}, {"Atman", 441}, {"Berserker", 591}}}
+	bottom := ancientObservation{frame: makeFrame(atBottom), namesOnly: true, anchors: []ancientNameAnchor{{"Sniperino", 346}, {"Vaagur", 493}}}
+	next := func(out ancientObservation, names ...string) (*ancientPlanner, gameAction) {
+		t.Helper()
+		p := &ancientPlanner{plan: &ancientPlan{Plan: ancientcalc.Plan{Owned: plan.Owned}}, active: true, selected: -1, seekTarget: -1, done: map[int]bool{}}
+		for _, name := range names {
+			p.plan.Rows = append(p.plan.Rows, ancientcalc.Purchase{Name: name})
+		}
+		p.observe(out, nil, time.Time{})
+		a, ok := p.action(out.frame, time.Time{})
+		if !ok || a.ancient.step != scrollAncients || !ancientActionStable(a, out.frame) {
+			t.Fatalf("expected stable scroll for %v, got %+v", names, a.ancient)
+		}
+		return p, a
+	}
+	p, up := next(bottom, "Argaiv")
+	if sc, ok := listScrollAction(up); !ok || sc.mode != listScrollEdge || sc.to.Y >= 330 || sc.from.X != sc.to.X || sc.from.Y < 630 {
+		t.Fatalf("expected drag to top: %+v", sc)
+	}
+	if ancientActionStable(up, top.frame) {
+		t.Fatal("moved thumb retained drag authority")
+	}
+	mid, middle := next(bottom, "Argaiv", "Juggernaut")
+	if middle.target.Y < 455 || middle.target.Y > 540 {
+		t.Fatalf("skipped intervening Juggernaut: %v", middle.target)
+	}
+	// Landing above Juggernaut must start a downward correction, even though
+	// Argaiv, the first planned purchase, is still farther up.
+	now := time.Now()
+	mid.sent(middle, now)
+	overshoot := top
+	overshoot.frame.id++
+	overshoot.anchors = []ancientNameAnchor{{"Fragsworth", 300}, {"Hecatoncheir", 448}}
+	mid.observe(overshoot, nil, now.Add(time.Second))
+	correction, ok := mid.action(overshoot.frame, now.Add(time.Second))
+	if !ok || correction.ancient.direction != 1 || correction.ancient.fine || correction.target != (image.Point{}) || mid.seekTarget != 1 {
+		t.Fatalf("lost intermediate target after overshoot: %s", mid.seekStatus())
+	}
+	_, near := next(bottom, "Argaiv", "Siyalatas")
+	if sc, _ := listScrollAction(near); sc.mode != listScrollRecord {
+		t.Fatal("jumped over a nearby purchase", sc)
+	}
+	_, down := next(top, "Vaagur")
+	if down.target.Y < 660 || down.ancient.direction != 1 {
+		t.Fatal("downward drag", down.target)
+	}
+	blocked := image.NewRGBA(b)
+	draw.Draw(blocked, b, atBottom, image.Point{}, draw.Src)
+	draw.Draw(blocked, rail, image.NewUniform(color.Black), image.Point{}, draw.Src)
+	if ancientActionStable(up, makeFrame(blocked)) {
+		t.Fatal("missing thumb retained drag authority")
+	}
+	unseen := bottom
+	unseen.frame = makeFrame(blocked)
+	if _, a := next(unseen, "Argaiv"); a.target != (image.Point{}) {
+		t.Fatal("dragged without a thumb")
+	}
+	// Delayed frames must not complete the drag. A fresh, unchanged panel
+	// gets two independent wheel attempts before switching to the arrow.
+	now = time.Now()
+	p.sent(up, now)
+	p.observe(bottom, nil, now.Add(time.Second))
+	if p.pending == nil {
+		t.Fatal("old frame completed drag")
+	}
+	for i := 0; i < 3; i++ {
+		now = now.Add(time.Second)
+		bottom.frame.id++
+		p.observe(bottom, nil, now)
+		a, ok := p.action(bottom.frame, now)
+		if !ok || a.target != (image.Point{}) || a.ancient.fine != (i == 2) || a.ancient.direction != -1 {
+			t.Fatalf("missed drag recovery step %d: %+v", i, a.ancient)
+		}
+		p.sent(a, now)
 	}
 }
 
@@ -369,6 +483,37 @@ func TestAncientClippedLevelKeepsNavigation(t *testing.T) {
 	}
 }
 
+func TestAncientMisreadTitleKeepsNeighborNavigation(t *testing.T) {
+	screen := exportFixture(t, "ancient-dora-submitted.png", 1280)
+	frame := gameFrame{id: 1, image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}}
+	plan := ancientPlan{Plan: ancientcalc.Plan{
+		Owned: []ancientcalc.Level{{Name: "Chronos"}, {Name: "Dogcog"}, {Name: "Dora"}},
+		Rows:  []ancientcalc.Purchase{{Name: "Dogcog", Current: "1", Quantity: "1", Cost: "1"}},
+		Souls: "10", Reserve: "0",
+	}}
+	p := ancientPlanner{plan: &plan, active: true, selected: -1, done: map[int]bool{}}
+	out := ancientObservation{
+		frame:   frame,
+		anchors: []ancientNameAnchor{{"Chronos", 300}, {"Dogcag", 448}, {"Dora", 596}},
+		rows:    []ancientScreenRow{{name: "Dogcag", level: "1", point: image.Pt(121, 507)}},
+	}
+	now := time.Now()
+	p.observe(out, nil, now)
+	move, ok := p.action(frame, now)
+	if !ok || move.ancient.step != scrollAncients || !move.ancient.fine || p.selected != -1 {
+		t.Fatalf("misread name did not trigger a local adjustment: %+v", move.ancient)
+	}
+	p.sent(move, now)
+	out.frame.id++
+	out.anchors[1].name, out.rows[0].name = "Dogcog", "Dogcog"
+	now = now.Add(time.Second)
+	p.observe(out, nil, now)
+	buy, ok := p.action(out.frame, now)
+	if !ok || buy.ancient.step != openAncientQuantity || buy.point != out.rows[0].point {
+		t.Fatalf("fresh exact title did not recover purchase: %+v", buy.ancient)
+	}
+}
+
 func TestAncientUnknownNeighborsAreBounded(t *testing.T) {
 	for _, anchors := range [][]ancientNameAnchor{
 		{{"garbled", 700}},
@@ -405,7 +550,7 @@ func TestAncientNavigationDispatchAndF8(t *testing.T) {
 		p := newGamePipeline(&controls, heroInput{
 			click: func(point image.Point) error { clicks++; return nil },
 			scroll: func(point image.Point, direction int) error {
-				if direction != 1 || point != a.point {
+				if direction != ancientWheelUnits || point != a.point {
 					t.Fatal("wheel primitive changed")
 				}
 				wheel++

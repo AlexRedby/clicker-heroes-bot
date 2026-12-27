@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -289,6 +290,63 @@ func (p *ancientPlanner) canonicalAnchors(out ancientObservation) ([]ancientName
 	}
 	return known, len(known) > 0
 }
+
+// Try one long drag per target. Estimate the thumb position from the saved
+// roster, then use fresh names for any remaining wheel or arrow correction.
+func (p *ancientPlanner) dragAncients(a *gameAction, anchors []ancientNameAnchor) {
+	const visibleCards = 3
+	if p.seekClicks != 0 || a.ancient.fine || len(anchors) < 2 || len(p.plan.Owned) <= visibleCards {
+		return
+	}
+	dir := a.ancient.direction
+	nearest := p.seekTarget
+	first, last := anchors[0].name, anchors[len(anchors)-1].name
+	// An upward search aims at the nearest pending purchase along the way.
+	for i, buy := range p.plan.Rows {
+		if p.done[i] {
+			continue
+		}
+		if buy.Name >= first && buy.Name <= last {
+			return
+		}
+		if dir < 0 && buy.Name < first && buy.Name > p.plan.Rows[nearest].Name {
+			nearest = i
+		}
+	}
+	names := make([]string, 0, len(p.plan.Owned))
+	for _, row := range p.plan.Owned {
+		names = append(names, row.Name)
+	}
+	slices.Sort(names)
+	index, found := slices.BinarySearch(names, p.plan.Rows[nearest].Name)
+	if !found {
+		return
+	}
+	if dir > 0 {
+		first = last
+	}
+	edge, found := slices.BinarySearch(names, first)
+	if !found || (index-edge)*dir <= visibleCards {
+		return
+	}
+	from, h, ok := listScrollbarThumb(a.frame.image, 415)
+	if !ok {
+		return
+	}
+	b := a.frame.image.Bounds()
+	top := b.Min.Y + b.Dy()*415/1000
+	bottom := b.Min.Y + b.Dy()*965/1000
+	// Expanded cards put about three names on screen. Center an interior
+	// target and allow the game to clamp drags to the ends of the track.
+	y := top + h/2 + (index-1)*(bottom-top-h)/(len(names)-visibleCards)
+	y = max(top, min(y, bottom))
+	if (y-from.Y)*dir < h/2 {
+		return
+	}
+	p.beginSeek(nearest)
+	a.point, a.target = from, image.Pt(from.X, y)
+}
+
 func (p *ancientPlanner) beginSeek(index int) {
 	if p.seekTarget == index {
 		return
@@ -422,6 +480,11 @@ func (p *ancientPlanner) observe(out ancientObservation, err error, now time.Tim
 			return
 		}
 		p.seekNames = anchors
+		if a.target != (image.Point{}) {
+			// A missed or overshooting drag still gets the full wheel recovery.
+			p.seekDirection = 0
+			break
+		}
 		moved := false
 		for _, before := range a.ancient.before {
 			for _, after := range anchors {
@@ -553,13 +616,17 @@ func (p *ancientPlanner) action(frame gameFrame, now time.Time) (gameAction, boo
 	if len(p.done) == len(p.plan.Rows) {
 		return makeAction(returnAncientHeroes, ancientTabPoint(frame.image, true))
 	}
-	target := -1
-	for i, buy := range p.plan.Rows {
-		if !p.done[i] && (target < 0 || strings.ToLower(buy.Name) < strings.ToLower(p.plan.Rows[target].Name)) {
-			target = i
+	// Keep following the chosen purchase if a drag undershoots or overshoots it.
+	target := p.seekTarget
+	if p.seekClicks == 0 || target < 0 || p.done[target] {
+		target = -1
+		for i, buy := range p.plan.Rows {
+			if !p.done[i] && (target < 0 || strings.ToLower(buy.Name) < strings.ToLower(p.plan.Rows[target].Name)) {
+				target = i
+			}
 		}
+		p.beginSeek(target)
 	}
-	p.beginSeek(target)
 	anchors, valid := p.canonicalAnchors(p.latest)
 	p.seekNames = anchors
 	if !valid {
@@ -682,6 +749,7 @@ func (p *ancientPlanner) action(frame gameFrame, now time.Time) (gameAction, boo
 	}
 	a, _ := makeAction(scrollAncients, point)
 	a.ancient.direction, a.ancient.fine, a.ancient.before = direction, fine, append([]ancientNameAnchor(nil), anchors...)
+	p.dragAncients(&a, anchors)
 	return a, true
 }
 func (p *ancientPlanner) sent(a gameAction, now time.Time) {
@@ -701,7 +769,7 @@ func (p *ancientPlanner) sent(a gameAction, now time.Time) {
 		p.seekDirection = a.ancient.direction
 		p.seekReads = 0
 		p.needFullRead = false
-		fmt.Printf("Ancient seek: %s, fine=%t\n", p.seekStatus(), a.ancient.fine)
+		fmt.Printf("Ancient seek: %s, fine=%t, drag=%t\n", p.seekStatus(), a.ancient.fine, a.target != (image.Point{}))
 	}
 	p.pending = &a
 	p.latest = ancientObservation{}
@@ -726,6 +794,10 @@ func ancientActionStable(a gameAction, current gameFrame) bool {
 	if a.ancient.step == scrollAncients {
 		if !current.context.known || !current.context.ancients || current.context.ancientDialog || (a.ancient.direction != -1 && a.ancient.direction != 1) {
 			return false
+		}
+		if a.target != (image.Point{}) {
+			from, _, ok := listScrollbarThumb(current.image, 415)
+			return ok && !a.ancient.fine && from == a.point && a.target.X == from.X && a.target.In(current.image.Bounds()) && (a.target.Y-from.Y)*a.ancient.direction > 0
 		}
 		if !a.ancient.fine {
 			return a.point == vision.Rect(current.image, image.Rect(350, 510, 351, 511)).Min

@@ -10,6 +10,7 @@ import (
 	"clicker-heroes-bot/internal/vision"
 
 	"gocv.io/x/gocv"
+	xdraw "golang.org/x/image/draw"
 )
 
 var ancientLevelLabel = regexp.MustCompile(`(?i)^[li]?v[li1][li]*\s*`)
@@ -106,24 +107,55 @@ func ancientLevelRegion(screen image.Image, p image.Point) image.Rectangle {
 	return image.Rect(b.Min.X+b.Dx()*35/1280, p.Y-b.Dy()*100/1000, b.Min.X+b.Dx()*195/1280, p.Y-b.Dy()*58/1000)
 }
 
+// Preserve antialiased yellow strokes on small panels. Both gray
+// backgrounds and the purple outline have little or no green excess.
+func smallAncientLevelMask(screen image.Image, region image.Rectangle) *image.Gray {
+	mask := image.NewGray(image.Rect(0, 0, region.Dx(), region.Dy()))
+	for y := 0; y < region.Dy(); y++ {
+		for x := 0; x < region.Dx(); x++ {
+			_, g, b := rgb(screen.At(region.Min.X+x, region.Min.Y+y))
+			mask.Pix[y*mask.Stride+x] = byte(255 - max(g-b, 0))
+		}
+	}
+	return mask
+}
+
 func ancientLevelOne(screen image.Image, point image.Point) (bool, error) {
-	region := ancientLevelRegion(screen, point)
-	mask, err := gameTextMask(screen, region.Inset(-max(2, screen.Bounds().Dx()/640)), 0)
+	reference, err := vision.Template("ancients/level-one.png")
 	if err != nil {
 		return false, err
+	}
+	region := ancientLevelRegion(screen, point)
+	width := screen.Bounds().Dx()
+	size := region.Size()
+	var mask *image.Gray
+	if width < 1280 {
+		// In the 2560-wide reference the common Lvl prefix dominates
+		// at small scales. Keep the final stroke, digit and trailing space.
+		const prefix = 98
+		region.Min.X += prefix * width / 2560
+		digits := image.NewRGBA(image.Rect(0, 0, reference.Bounds().Dx()-prefix, reference.Bounds().Dy()))
+		xdraw.Draw(digits, digits.Bounds(), reference, image.Pt(prefix, 0), xdraw.Src)
+		reference = digits
+		ink := smallAncientLevelMask(screen, region.Inset(-2))
+		mask = image.NewGray(image.Rectangle{Max: ink.Bounds().Size().Mul(2)})
+		xdraw.CatmullRom.Scale(mask, mask.Bounds(), ink, ink.Bounds(), xdraw.Src, nil)
+		size = region.Size().Mul(2)
+	} else {
+		mask, err = gameTextMask(screen, region.Inset(-max(2, width/640)), 0)
+		if err != nil {
+			return false, err
+		}
 	}
 	scene, err := gocv.ImageToMatRGB(mask)
 	if err != nil {
 		return false, err
 	}
 	defer scene.Close()
-	reference, err := vision.Template("ancients/level-one.png")
-	if err != nil {
-		return false, err
-	}
-	score, err := vision.ControlScore(scene, reference, region.Size())
+	score, err := vision.ControlScore(scene, reference, size)
 	return score >= 0.90, err
 }
+
 func ancientNameRegion(screen image.Image, p image.Point) image.Rectangle {
 	b := screen.Bounds()
 	return image.Rect(b.Min.X+b.Dx()*170/1280, p.Y-b.Dy()*100/1000, b.Min.X+b.Dx()*570/1280, p.Y-b.Dy()*58/1000)
@@ -155,6 +187,32 @@ func ancientScrollArrow(screen image.Image, direction int) (image.Point, bool, e
 	return box.Min.Add(box.Size().Div(2)), found, err
 }
 
+func readAncientTitle(ctx context.Context, screen image.Image, crop image.Rectangle) (string, error) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ,'"
+	width := screen.Bounds().Dx()
+	// Resize the color crop first. Binarizing a small title first erases
+	// the distinction between rounded letters such as o and e.
+	if width < 1920 {
+		scaled := image.NewRGBA(image.Rect(0, 0, crop.Dx()*2560/width, crop.Dy()*2560/width))
+		xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), screen, crop, xdraw.Src, nil)
+		screen, crop = scaled, scaled.Bounds()
+	}
+	threshold := -205
+	if width < 1280 {
+		threshold = -165
+	}
+	raw, err := readGameText(ctx, screen, crop, 1, 7, threshold, alphabet)
+	if err != nil {
+		return "", err
+	}
+	// Purple artwork can produce a standalone letter between card titles.
+	name, subtitle, ok := strings.Cut(raw, ",")
+	if !ok || strings.TrimSpace(subtitle) == "" {
+		return "", nil
+	}
+	return strings.TrimSpace(name), nil
+}
+
 func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation, error) {
 	out := ancientObservation{frame: frame, namesOnly: true}
 	if !frame.context.ancients {
@@ -162,12 +220,15 @@ func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation,
 	}
 	b := frame.image.Bounds()
 	region := vision.Rect(frame.image, image.Rect(170, 275, 570, 699))
+	// Titles extend to the left of the portrait. Scan only that part for
+	// purple outlines, but keep the full width when reading the title.
+	scanEnd := region.Min.X + region.Dx()*2/3
 	first, last := -1, -1
 	gap := max(2, b.Dy()/200)
 	for y := region.Min.Y; y < region.Max.Y+gap; y++ {
 		pink := 0
 		if y < region.Max.Y {
-			for x := region.Min.X; x < region.Max.X; x++ {
+			for x := region.Min.X; x < scanEnd; x++ {
 				r, g, bl := rgb(frame.image.At(x, y))
 				if r > 150 && bl > 150 && g < 140 {
 					pink++
@@ -187,11 +248,10 @@ func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation,
 		if last-first >= b.Dy()/100 && last-first < b.Dy()/25 {
 			padding := max(gap, b.Dy()/100)
 			crop := image.Rect(region.Min.X, first-padding, region.Max.X, last+padding+1).Intersect(b)
-			raw, err := readGameText(ctx, frame.image, crop, max(1, 2560/b.Dx()), 7, -180, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ,'")
+			name, err := readAncientTitle(ctx, frame.image, crop)
 			if err != nil {
 				return out, err
 			}
-			name := strings.TrimSpace(strings.Split(raw, ",")[0])
 			if name != "" {
 				out.anchors = append(out.anchors, ancientNameAnchor{name, (first + last) / 2})
 			}
@@ -199,6 +259,19 @@ func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation,
 		first = -1
 	}
 	return out, nil
+}
+
+func readAncientLevel(ctx context.Context, screen image.Image, point image.Point) (string, error) {
+	const alphabet = "0123456789.eElLvViI"
+	region := ancientLevelRegion(screen, point)
+	width := screen.Bounds().Dx()
+	if width >= 1280 {
+		return readGameText(ctx, screen, region, 2, 7, 0, alphabet)
+	}
+	mask := smallAncientLevelMask(screen, region)
+	scaled := image.NewGray(image.Rect(0, 0, region.Dx()*2560/width, region.Dy()*2560/width))
+	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), mask, mask.Bounds(), xdraw.Src, nil)
+	return readTextImage(ctx, scaled, 7, alphabet)
 }
 
 func readAncientObservation(ctx context.Context, frame gameFrame) (ancientObservation, error) {
@@ -236,7 +309,7 @@ func readAncientObservation(ctx context.Context, frame gameFrame) (ancientObserv
 			out.rows = append(out.rows, ancientScreenRow{name, "1", point})
 			continue
 		}
-		raw, err := readGameText(ctx, screen, ancientLevelRegion(screen, point), max(2, 2560/screen.Bounds().Dx()), 7, 0, "0123456789.eElLvViI")
+		raw, err := readAncientLevel(ctx, screen, point)
 		if err != nil {
 			return out, err
 		}

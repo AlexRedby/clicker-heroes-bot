@@ -16,7 +16,7 @@ import (
 func TestNewlySummonedAncientLevelOne(t *testing.T) {
 	requireAncientOCR(t)
 	original := loadTestImage(t, "../../testdata/ancient-summoned-level-one.png")
-	for _, width := range []int{1280, 1920, 2560} {
+	for _, width := range []int{640, 960, 1280, 1920, 2560} {
 		screen := image.NewRGBA(image.Rect(0, 0, width, width*9/16))
 		xdraw.CatmullRom.Scale(screen, screen.Bounds(), original, original.Bounds(), draw.Src, nil)
 		frame := gameFrame{id: 1, image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}}
@@ -43,6 +43,9 @@ func TestNewlySummonedAncientLevelOne(t *testing.T) {
 			}
 		}
 		point := out.rows[0].point
+		if one, err := ancientLevelOne(screen, point); !one || err != nil {
+			t.Fatalf("width %d: complete Lvl1 did not match: %t, %v", width, one, err)
+		}
 		region := ancientLevelRegion(screen, point)
 		// A level 11 shares the level-1 prefix; the complete crop must reject its extra digit.
 		digit := image.Rect(region.Min.X+width*108/2560, region.Min.Y, region.Min.X+width*123/2560, region.Max.Y)
