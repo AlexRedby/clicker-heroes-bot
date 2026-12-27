@@ -12,6 +12,7 @@ type saveSnapshot struct {
 	wallZone, highestZone    int
 	rewardDirty, relicsDirty bool
 	relicAlertHandled        bool
+	mercenaryWindow          string
 }
 
 func (s *saveSnapshot) accept(result exportResult, wall, highest int) {
@@ -19,7 +20,10 @@ func (s *saveSnapshot) accept(result exportResult, wall, highest int) {
 	if s.result.relics != nil && result.relics != nil && !relicSameItems(s.result.relics.Snapshot, result.relics.Snapshot) {
 		handled = false
 	}
-	*s = saveSnapshot{result: result, wallZone: wall, highestZone: highest, relicAlertHandled: handled}
+	*s = saveSnapshot{
+		result: result, wallZone: wall, highestZone: highest, relicAlertHandled: handled,
+		mercenaryWindow: s.mercenaryWindow,
+	}
 }
 
 func (s *saveSnapshot) ascensionCurrent(wall int) bool {

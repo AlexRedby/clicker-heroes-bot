@@ -80,19 +80,27 @@ func mercenaryQuestDialog(screen image.Image) bool {
 	return mercenaryTemplate(screen, image.Rectangle{Min: mercenaryPoint(b, 278, 91), Max: mercenaryPoint(b, 722, 131)}, "mercenaries/quest-title.png", image.Pt(1105, 43))
 }
 
+var mercenaryTabRegion = image.Rect(468, 136, 512, 160)
+
+func mercenaryIdleTab(screen image.Image) bool {
+	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
+		return false
+	}
+	ok, err := vision.MatchControl(screen, mercenaryTabRegion, "mercenaries/tab.png")
+	return err == nil && ok
+}
+
 func mercenaryNotification(screen image.Image) bool {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return false
 	}
-	b := screen.Bounds()
 	source, err := vision.Template("mercenaries/tab.png")
 	if err != nil {
 		return false
 	}
 	// Check the unselected tab and yellow notification over its opaque skull.
 	// Only the roster buttons determine the next action.
-	region := image.Rect(b.Min.X+b.Dx()*936/2560, b.Min.Y+b.Dy()*272/1440,
-		b.Min.X+b.Dx()*1024/2560, b.Min.Y+b.Dy()*320/1440)
+	region := vision.Rect(screen, mercenaryTabRegion)
 	var reference image.Image = source
 	if region.Size() != source.Bounds().Size() {
 		mercenaryTabScale.Lock()

@@ -16,7 +16,7 @@ type mercenaryQuest struct {
 
 type mercenaryObservation struct {
 	frame                   gameFrame
-	notify                  bool
+	notify, inspect         bool
 	collect, start, running []image.Point
 	vacancy, clippedHire    bool
 	recruiting              bool
@@ -50,6 +50,7 @@ const (
 )
 
 type mercenaryCommand struct {
+	inspect  bool
 	step     mercenaryStep
 	quest    int
 	recruit  bool
@@ -63,27 +64,27 @@ type mercenaryAttempt struct {
 }
 
 type mercenaryPlanner struct {
-	latest                mercenaryObservation
-	roster                *mercenaryObservation
-	notificationConfirmed bool
-	pending               *mercenaryAttempt
-	nextScan              time.Time
-	unreadableUntil       time.Time
-	contextUntil          time.Time
-	active                bool
-	returnHeroes          bool
-	topVisited            bool
-	bottomVisited         bool
-	aborting              bool
-	collectOnly           bool
-	vacancy, recruiting   bool
-	recruitClaimed        bool
-	questRow              image.Point
-	questPriority         achievementgoal.QuestPriority
-	deathLogged           bool
-	recoveryRow           *mercenaryDeadCard
-	recoveryMethod        mercenaryRecoveryMethod
-	recoverySubmitted     bool
+	latest              mercenaryObservation
+	roster              *mercenaryObservation
+	tabConfirmed        bool
+	pending             *mercenaryAttempt
+	nextScan            time.Time
+	unreadableUntil     time.Time
+	contextUntil        time.Time
+	active              bool
+	returnHeroes        bool
+	topVisited          bool
+	bottomVisited       bool
+	aborting            bool
+	collectOnly         bool
+	vacancy, recruiting bool
+	recruitClaimed      bool
+	questRow            image.Point
+	questPriority       achievementgoal.QuestPriority
+	deathLogged         bool
+	recoveryRow         *mercenaryDeadCard
+	recoveryMethod      mercenaryRecoveryMethod
+	recoverySubmitted   bool
 }
 
 func mercenaryQuestRank(q mercenaryQuest) int {
@@ -281,7 +282,7 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 	// Two fresh observations in the same layout reject a transient obstruction.
 	previous := p.latest
 	age := o.frame.at.Sub(previous.frame.at)
-	p.notificationConfirmed = o.frame.context.heroes && o.notify && previous.notify &&
+	p.tabConfirmed = o.frame.context.heroes && (o.notify && previous.notify || o.inspect && previous.inspect) &&
 		o.frame.context == previous.frame.context && o.frame.layout == previous.frame.layout &&
 		o.frame.generation == previous.frame.generation && age >= 0 && age <= 5*time.Second
 	if o.readable {
@@ -354,8 +355,8 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 	if !p.active {
 		p.recoveryRow = nil
 		p.recoverySubmitted = false
-		if c.heroes && o.notify && p.notificationConfirmed {
-			a.mercenary.step = openMercenaries
+		if c.heroes && p.tabConfirmed {
+			a.mercenary = mercenaryCommand{step: openMercenaries, inspect: o.inspect}
 			a.point = mercenaryPoint(c.bounds, 383, 200)
 			return a, true
 		}
@@ -564,7 +565,7 @@ func mercenaryActionStable(a gameAction, current gameFrame) bool {
 	}
 	if a.mercenary.step == openMercenaries {
 		// The tab stays fixed while its notification moves between captures.
-		return mercenaryNotification(current.image)
+		return mercenaryNotification(current.image) || a.mercenary.inspect && mercenaryIdleTab(current.image)
 	}
 	if a.mercenary.step == openMercenaryRecovery {
 		if current.image == nil || !mercenaryDead(current.image, a.target) || mercenaryDeadControl(current.image, a.target, a.mercenary.recovery) != a.point {

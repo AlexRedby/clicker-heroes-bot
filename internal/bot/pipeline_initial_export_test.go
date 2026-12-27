@@ -15,7 +15,7 @@ import (
 	"clicker-heroes-bot/internal/ancientcalc"
 )
 
-func initialSetupSave(t *testing.T, ownedAncients bool) []byte {
+func initialSetupSave(t *testing.T, ownedAncients bool, roster json.RawMessage) []byte {
 	t.Helper()
 	var catalog []struct {
 		ID       int
@@ -45,6 +45,9 @@ func initialSetupSave(t *testing.T, ownedAncients bool) []byte {
 	if !ownedAncients {
 		payload["ancients"] = map[string]any{"ancients": map[string]any{}}
 	}
+	if roster != nil {
+		payload["mercenaries"] = map[string]any{"mercenaries": roster}
+	}
 	data, err = json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +64,7 @@ func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
 	if err := os.WriteFile(old, []byte("stale"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	data := initialSetupSave(t, true)
+	data := initialSetupSave(t, true, nil)
 	window := "game"
 	var steps []exportStep
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
@@ -119,7 +122,7 @@ func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
 				t.Fatal("initial purpose lost")
 			}
 			out := p.analyze(ctx, exportAnalysis, job)
-			if out.err != nil || out.export.heroErr != nil || out.export.heroSetup == nil || out.export.heroSetup.NeedsLevels {
+			if out.err != nil || out.export.heroErr != nil || out.export.startupPlan == nil || out.export.startupPlan.NeedsLevels {
 				t.Fatal("ready save did not establish setup", out.err, out.export.heroErr)
 			}
 			if err := p.accept(ctx, out, now); err != nil {
@@ -157,7 +160,7 @@ func TestInitialExportWaitsForCompleteHeroSaveWithoutAncients(t *testing.T) {
 	if err := os.WriteFile(path, []byte("partial"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	data := initialSetupSave(t, false)
+	data := initialSetupSave(t, false, nil)
 	written := make(chan error, 1)
 	go func() {
 		time.Sleep(450 * time.Millisecond)
@@ -169,8 +172,117 @@ func TestInitialExportWaitsForCompleteHeroSaveWithoutAncients(t *testing.T) {
 	if writeErr := <-written; writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	if err != nil || result.heroSetup == nil || result.heroErr != nil || result.heroSetup.NeedsLevels || result.plan != nil || result.ancientErr == nil {
+	if err != nil || result.startupPlan == nil || result.heroErr != nil || result.startupPlan.NeedsLevels || result.plan != nil || result.ancientErr == nil {
 		t.Fatal("fresh hero setup depended on Ancient ownership", err, result.heroErr, result.ancientErr)
+	}
+}
+
+func TestMercenaryStartupAfterNotificationCleared(t *testing.T) {
+	heroes := startupFrame(t, "../../testdata/hero-startup-zero.png")
+	heroes.context.window = "game"
+	locked := loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
+	if mercenaryNotification(heroes.image) {
+		t.Fatal("fixture must have a normal unselected tab")
+	}
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		roster  string
+		want    bool
+	}{
+		{"seen reward", true, `{"1":{"hasUpdate":false},"2":{"hasUpdate":true,"updateChecked":true}}`, true},
+		{"flag off", false, `{"1":{"hasUpdate":true}}`, false},
+		{"no update", true, `{"1":{"hasUpdate":false,"updateChecked":true}}`, false},
+		{"unknown format", true, `{"1":{"hasUpdate":"yes"}}`, false},
+		{"empty roster", true, `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			dir := t.TempDir()
+			data := initialSetupSave(t, false, json.RawMessage(tc.roster))
+			if err := os.WriteFile(filepath.Join(dir, "clickerHeroSave-start.txt"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			opts := &saveExportOptions{dir: dir, reserve: "1%", skillRate: 1}
+			result, err := readExport(exportJob{ctx: ctx, initialSetup: true, before: make(exportSnapshot), options: *opts})
+			if err != nil || result.heroErr != nil || result.startupPlan == nil {
+				t.Fatal("optional roster broke hero setup", err, result.heroErr)
+			}
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{mercenaries: readMercenaryObservation}, pipelineOptions{heroes: true, mercenaries: tc.enabled, export: opts, fishInterval: time.Second})
+			f := heroes
+			p.frame, p.startup, p.startupCheck = f, startupSave, false
+			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window}
+			if err := p.accept(ctx, observation{kind: exportAnalysis, frame: f, export: result}, f.at); err != nil {
+				t.Fatal(err)
+			}
+			// A tab transition or pause can interrupt startup before either observation.
+			p.reset(p.generation)
+			p.nextMonster = f.at.Add(time.Minute)
+			p.plan(f.at.Add(time.Second))
+			p.plan(f.at.Add(2 * time.Second))
+			if p.startup != noStartup || p.export.requested {
+				t.Fatal("roster inspection delayed startup or requested another export")
+			}
+			sample := func(screen image.Image) (gameAction, bool) {
+				t.Helper()
+				f.id++
+				f.at = f.at.Add(2 * time.Second)
+				f.image, f.layout, f.generation = screen, p.layout, p.generation
+				p.frame = f
+				out := p.analyze(ctx, mercenaryAnalysis, analysisJob{frame: f})
+				if out.err != nil {
+					t.Fatal(out.err)
+				}
+				if err := p.accept(ctx, out, f.at); err != nil {
+					t.Fatal(err)
+				}
+				p.plan(f.at)
+				a, ok := p.nextAction(f.at)
+				if ok && (a.kind != handleMercenary || a.mercenary.step != openMercenaries) {
+					t.Fatalf("unexpected input %v", a.kind)
+				}
+				return a, ok
+			}
+			f.context.window = "other-game"
+			for range 2 {
+				if _, ok := sample(heroes.image); ok {
+					t.Fatal("the inspection crossed game windows")
+				}
+			}
+			f.context.window = heroes.context.window
+			for _, im := range []image.Image{locked, locked, heroes.image} {
+				if _, ok := sample(im); ok {
+					t.Fatal("missing or unconfirmed tab opened")
+				}
+			}
+			a, ok := sample(heroes.image)
+			if ok != tc.want {
+				t.Fatalf("planned roster visit=%v, want %v", ok, tc.want)
+			}
+			if !ok {
+				return
+			}
+			changed := f
+			changed.image = locked
+			if mercenaryActionStable(a, changed) {
+				t.Fatal("a missing tab passed final validation")
+			}
+			// Pause before the acknowledgement of an already submitted click.
+			p.controls.toggle()
+			p.acknowledgeInput(ctx, actionResult{action: a, acted: true}, f.at)
+			p.reset(p.controls.snapshot())
+			p.controls.toggle()
+			p.reset(p.controls.snapshot())
+			if p.mercenary.pending != nil || p.export.requested {
+				t.Fatal("pause reactivated the old visit or export")
+			}
+			for range 2 {
+				if _, ok := sample(heroes.image); ok {
+					t.Fatal("already submitted inspection repeated")
+				}
+			}
+		})
 	}
 }
 
@@ -183,7 +295,7 @@ func TestSavedReadySetupUsesOnlyOptionalFreeFooterClicker(t *testing.T) {
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{heroes: noStartupOCR(t)}, pipelineOptions{heroes: true, autoClickers: true, export: &saveExportOptions{}})
 			p.frame, p.layout, p.startup, p.startupCheck = f, f.layout, startupSave, false
 			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window}
-			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{heroSetup: &ancientcalc.HeroSetupPlan{PassiveReady: true}}}, f.at); err != nil {
+			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{startupPlan: &ancientcalc.StartupPlan{PassiveReady: true}}}, f.at); err != nil {
 				t.Fatal(err)
 			}
 			f.id++
@@ -228,7 +340,7 @@ func TestInitialSaveF8RetainsPurposeAndRejectsOldPlan(t *testing.T) {
 	}
 	p.controls.toggle()
 	p.reset(p.controls.snapshot())
-	if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{heroSetup: &ancientcalc.HeroSetupPlan{PassiveReady: true}}}, f.at); err != nil {
+	if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{startupPlan: &ancientcalc.StartupPlan{PassiveReady: true}}}, f.at); err != nil {
 		t.Fatal(err)
 	}
 	if p.startup != startupSave || p.startupExported {
@@ -252,13 +364,13 @@ func TestInitialExportRoutesSupportedPartialAndUnknownSetup(t *testing.T) {
 	requireAncientOCR(t)
 	for _, tc := range []struct {
 		name    string
-		setup   *ancientcalc.HeroSetupPlan
+		setup   *ancientcalc.StartupPlan
 		heroErr error
 		phase   startupPhase
 	}{
-		{"levels needed", &ancientcalc.HeroSetupPlan{PassiveReady: true, NeedsLevels: true}, nil, startupHeroes},
-		{"unbought skill", &ancientcalc.HeroSetupPlan{PassiveReady: true, MissingUpgrades: []int{1}}, nil, startupUpgrades},
-		{"no passive hero", &ancientcalc.HeroSetupPlan{}, nil, startupHeroes},
+		{"levels needed", &ancientcalc.StartupPlan{PassiveReady: true, NeedsLevels: true}, nil, startupHeroes},
+		{"unbought skill", &ancientcalc.StartupPlan{PassiveReady: true, MissingUpgrades: []int{1}}, nil, startupUpgrades},
+		{"no passive hero", &ancientcalc.StartupPlan{}, nil, startupHeroes},
 		{"unknown roster", nil, ancientcalc.ErrHeroSetupUnsupported, startupHeroes},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,7 +379,7 @@ func TestInitialExportRoutesSupportedPartialAndUnknownSetup(t *testing.T) {
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{heroes: noStartupOCR(t)}, pipelineOptions{heroes: true, export: &saveExportOptions{planOutput: filepath.Join(t.TempDir(), "plan.json")}})
 			p.frame, p.layout, p.startup, p.startupCheck = f, f.layout, startupSave, false
 			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window}
-			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{heroSetup: tc.setup, heroErr: tc.heroErr, ancientErr: errors.New("no owned Ancients")}}, f.at); err != nil {
+			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{startupPlan: tc.setup, heroErr: tc.heroErr, ancientErr: errors.New("no owned Ancients")}}, f.at); err != nil {
 				t.Fatal(err)
 			}
 			if p.startup != tc.phase || !p.startupExported || p.ancient.plan != nil || p.controls.isPaused() {

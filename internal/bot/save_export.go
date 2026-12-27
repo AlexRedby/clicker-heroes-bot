@@ -121,7 +121,7 @@ type exportResult struct {
 	prestige            *ancientcalc.TranscensionPreview
 	relics              *ancientcalc.RelicPreview
 	relicErr            error
-	heroSetup           *ancientcalc.HeroSetupPlan
+	startupPlan         *ancientcalc.StartupPlan
 	heroErr, ancientErr error
 }
 
@@ -368,14 +368,14 @@ func readExport(job exportJob) (exportResult, error) {
 			}
 		}
 		if job.initialSetup {
-			value, err := ancientcalc.PlanHeroSetup(job.ctx, data)
+			value, err := ancientcalc.PlanStartup(job.ctx, data)
 			if err != nil && !errors.Is(err, ancientcalc.ErrHeroSetupUnsupported) {
 				last = err
 				continue
 			}
 			result.heroErr = err
 			if err == nil {
-				result.heroSetup = &value
+				result.startupPlan = &value
 			}
 		}
 		allocate := !job.prestigeOnly

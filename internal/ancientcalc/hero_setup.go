@@ -20,11 +20,12 @@ type HeroSetupHero struct {
 	NeedsLevels   bool
 }
 
-type HeroSetupPlan struct {
-	Heroes          []HeroSetupHero
-	MissingUpgrades []int
-	PassiveReady    bool
-	NeedsLevels     bool
+type StartupPlan struct {
+	InspectMercenaries bool
+	Heroes             []HeroSetupHero
+	MissingUpgrades    []int
+	PassiveReady       bool
+	NeedsLevels        bool
 }
 
 type setupUpgrade struct {
@@ -45,10 +46,10 @@ type setupHero struct {
 	Upgrades  []setupUpgrade
 }
 
-// PlanHeroSetup only describes skill preparation. Future heroes beyond the
-// latest hire belong to ordinary latest-hero progression, not the startup sweep.
-func PlanHeroSetup(ctx context.Context, exported []byte) (HeroSetupPlan, error) {
-	p := HeroSetupPlan{Heroes: []HeroSetupHero{}, MissingUpgrades: []int{}}
+// PlanStartup reads the initial export once for skill preparation and roster updates.
+// Future heroes beyond the latest hire belong to ordinary progression.
+func PlanStartup(ctx context.Context, exported []byte) (StartupPlan, error) {
+	p := StartupPlan{Heroes: []HeroSetupHero{}, MissingUpgrades: []int{}}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -62,10 +63,12 @@ func PlanHeroSetup(ctx context.Context, exported []byte) (HeroSetupPlan, error) 
 	var save struct {
 		HeroCollection struct{ Heroes gildSaveHeroes }
 		Upgrades       map[string]*bool
+		Mercenaries    json.RawMessage
 	}
 	if err := json.Unmarshal(payload, &save); err != nil {
 		return p, fmt.Errorf("%w: %v", ErrHeroSetupUnsupported, err)
 	}
+	p.InspectMercenaries = pendingMercenaryUpdate(save.Mercenaries)
 	var definitions []setupHero
 	if err := json.Unmarshal(gildHeroData, &definitions); err != nil {
 		return p, fmt.Errorf("%w: invalid hero catalog", ErrHeroSetupUnsupported)
@@ -148,7 +151,7 @@ func PlanHeroSetup(ctx context.Context, exported []byte) (HeroSetupPlan, error) 
 				continue
 			}
 			if err := need(upgrade.ID); err != nil {
-				return HeroSetupPlan{}, err
+				return StartupPlan{}, err
 			}
 		}
 	}
@@ -164,4 +167,21 @@ func PlanHeroSetup(ctx context.Context, exported []byte) (HeroSetupPlan, error) 
 	p.NeedsLevels = p.NeedsLevels || !p.PassiveReady
 	sort.Ints(p.MissingUpgrades)
 	return p, nil
+}
+
+// Viewing the tab clears its badge (updateChecked) but leaves hasUpdate set.
+// Missing or incompatible roster data must not prevent hero preparation.
+func pendingMercenaryUpdate(raw json.RawMessage) bool {
+	var roster struct {
+		Mercenaries map[string]struct{ HasUpdate bool }
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &roster) != nil {
+		return false
+	}
+	for _, row := range roster.Mercenaries {
+		if row.HasUpdate {
+			return true
+		}
+	}
+	return false
 }

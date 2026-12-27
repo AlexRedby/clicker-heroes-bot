@@ -693,14 +693,7 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				}
 				return done.err
 			}
-			if done.acted {
-				p.controls.runClick(ctx, done.action.frame.generation, func() error {
-					if done.action.frame.layout == p.layout {
-						p.actionCompleted(done, time.Now())
-					}
-					return nil
-				})
-			}
+			p.acknowledgeInput(ctx, done, time.Now())
 		case <-timer.C:
 			timerPoll = true
 			generation := p.controls.snapshot()
@@ -764,6 +757,24 @@ func (p *gamePipeline) captureFailed(now time.Time) {
 	// establish continuity. Reject SIFT results from before the failure.
 	p.clearPickups()
 	p.nextCapture = now.Add(time.Second)
+}
+
+// F8 can arrive after the game received a click but before its acknowledgement.
+// Consume the one-time visit even then, without reviving an interrupted plan.
+func (p *gamePipeline) acknowledgeInput(ctx context.Context, done actionResult, now time.Time) {
+	if !done.acted || done.err != nil {
+		return
+	}
+	a := done.action
+	if a.kind == handleMercenary && a.mercenary.step == openMercenaries && a.frame.context.window == p.save.mercenaryWindow {
+		p.save.mercenaryWindow = ""
+	}
+	p.controls.runClick(ctx, a.frame.generation, func() error {
+		if a.frame.layout == p.layout {
+			p.actionCompleted(done, now)
+		}
+		return nil
+	})
 }
 
 func (p *gamePipeline) requirePostInputFrame(done actionResult) {
@@ -1312,7 +1323,10 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			if out.export.heroErr != nil {
 				fmt.Printf("startup: save hero data unsupported; using bounded visual setup: %v\n", out.export.heroErr)
 			}
-			if setup := out.export.heroSetup; setup != nil {
+			if setup := out.export.startupPlan; setup != nil {
+				if p.options.mercenaries && setup.InspectMercenaries {
+					p.save.mercenaryWindow = out.frame.context.window
+				}
 				p.startupPassive = setup.PassiveReady
 				if setup.PassiveReady && !setup.NeedsLevels {
 					p.startup = startupUpgrades
@@ -1657,6 +1671,14 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			delete(p.queue, enableProgression)
 		}
 	case mercenaryAnalysis:
+		c := out.frame.context
+		if out.err == nil && p.save.mercenaryWindow != "" && p.save.mercenaryWindow == c.window {
+			if c.mercenaries && !c.questDialog && !c.mercenaryDialog && out.mercenary.readable {
+				p.save.mercenaryWindow = ""
+			} else if c.heroes && !out.mercenary.notify {
+				out.mercenary.inspect = mercenaryIdleTab(out.frame.image)
+			}
+		}
 		p.mercenary.observe(out.mercenary, now)
 		delete(p.queue, handleMercenary)
 	}
