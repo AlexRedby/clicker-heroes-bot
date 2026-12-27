@@ -77,29 +77,43 @@ func overlayClosePoint(screen image.Image) (image.Point, bool) {
 		}
 	}
 
+	// Rewind can cover Welcome Back. Check the sky and purple artwork of
+	// the foreground card before using its X, never the annual recap link.
+	if point, active := activeClosePoint(screen, 889, 73); active {
+		sky := func(r, g, b int) bool { return b > 225 && b-g > 25 && g-r > 45 && g > 165 }
+		purple := func(r, g, b int) bool { return r > 180 && b > 180 && g < 140 }
+		if overlayColor(screen, image.Rect(455, 184, 545, 195), 60, sky) &&
+			overlayColor(screen, image.Rect(605, 280, 640, 304), 60, purple) {
+			return point, true
+		}
+	}
+
 	// Welcome Back has a two-line purple heading above a scrollable notes panel.
 	// The gold amount and the release notes change between sessions.
 	closePoint, ok := activeClosePoint(screen, 1011, 96)
 	if !ok {
 		return image.Point{}, false
 	}
-	for _, rect := range []image.Rectangle{image.Rect(445, 164, 835, 180), image.Rect(500, 185, 780, 201)} {
-		r := vision.Rect(screen, rect)
-		purple, sampled := 0, 0
-		for y := r.Min.Y; y < r.Max.Y; y += 2 {
-			for x := r.Min.X; x < r.Max.X; x += 2 {
-				sampled++
-				red, green, blue := rgb(screen.At(x, y))
-				if blue > 210 && red < 160 && green < 120 {
-					purple++
-				}
-			}
-		}
-		if purple*10 < sampled {
-			return image.Point{}, false
-		}
+	heading := func(r, g, b int) bool { return b > 210 && r < 160 && g < 120 }
+	if !overlayColor(screen, image.Rect(445, 164, 835, 180), 10, heading) ||
+		!overlayColor(screen, image.Rect(500, 185, 780, 201), 10, heading) {
+		return image.Point{}, false
 	}
 	return closePoint, true
+}
+
+func overlayColor(screen image.Image, region image.Rectangle, minPercent int, matches func(r, g, b int) bool) bool {
+	r := vision.Rect(screen, region)
+	matched, sampled := 0, 0
+	for y := r.Min.Y; y < r.Max.Y; y += 2 {
+		for x := r.Min.X; x < r.Max.X; x += 2 {
+			sampled++
+			if matches(rgb(screen.At(x, y))) {
+				matched++
+			}
+		}
+	}
+	return sampled > 0 && matched*100 >= sampled*minPercent
 }
 
 // Recovery uses only verified free close/cancel controls, never confirmation.
