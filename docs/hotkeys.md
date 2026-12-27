@@ -23,13 +23,13 @@ Sources: [official client tooltips](https://cdn.clickerheroes.com/gamebuild/buil
 | Input | Target | Effect |
 | --- | --- | --- |
 | Hold `V` + click | Ancient level button | Enter a custom quantity of levels to purchase. |
-| Hold `Shift` | Ancient level button at `x1` | Preview 10 levels. |
+| Hold `Shift` and click | Ancient level button at `x1` | Buy 10 levels at the displayed bulk price. |
 | Hold `Ctrl` | Ancient level button at `x1` | Preview 100 levels. |
 | Hold `Z` | Ancient level button at `x1` | Preview 1,000 levels. |
 | Hold `Q` | Ancient level button at `x1` | Preview 10,000 levels. |
 | Hold `Shift`, `Ctrl` or `Z` | Expanded Ancient card | Show the collapse control. |
 
-Custom quantities support scientific notation with a decimal mantissa, such as `1.1e10`. On Steam build `1.0e12-5684`, holding a quantity key with `x1` selected changed the button and price until release. These observations cover previews only. Other base quantities and actual charges still need verification.
+Custom quantities support scientific notation with a decimal mantissa, such as `1.1e10`. On Steam build `1.0e12-5684`, holding a quantity key with `x1` selected changed the button and price until release. A `Shift` click bought 10 Juggernaut levels at the displayed price. The other keys were checked in preview only.
 
 Sources: [official client tooltips](https://cdn.clickerheroes.com/gamebuild/builds/6144_new2/Build/6144.data.unityweb), [1.0e11 developer patch notes](https://store.steampowered.com/oldnews/?appgroupname=Clicker+Heroes&appids=363970&enddate=1577865600&feed=steam_community_announcements).
 

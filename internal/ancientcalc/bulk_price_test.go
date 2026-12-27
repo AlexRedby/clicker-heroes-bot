@@ -14,7 +14,7 @@ import (
 
 const steamBulkPricingBuild = "1.0e12-5684"
 
-// Compare two local exports around ONE custom-quantity purchase. The exports
+// Compare two local exports around ONE bulk purchase. The exports
 // alone cannot distinguish multiple clicks on the same Ancient from one batch.
 // Restrict the rounding probe to whole, unit-resolvable values (15-digit saves).
 func checkBulkPrice(t *testing.T, before, after []byte) (string, error) {
@@ -92,6 +92,15 @@ func checkBulkPrice(t *testing.T, before, after []byte) (string, error) {
 		return report, fmt.Errorf("observed debit exceeds the purchase budget")
 	}
 	if b.Build == steamBulkPricingBuild {
+		// Only this Juggernaut batch has a measured Steam wallet debit.
+		if from.ID == 29 && start == 157 && end == 167 && equalStateNumber(b.Outsiders[1].Level, "7") {
+			const measured = 14468
+			report += fmt.Sprintf(" reference=%d", measured)
+			if debit != measured {
+				return report, fmt.Errorf("debit differs from the observed Steam bulk price")
+			}
+			return report, nil
+		}
 		return report + " (budget only, no Steam reference)", nil
 	}
 	// Only compare a unit-resolvable, matching 6144 vector. The guard
@@ -214,6 +223,54 @@ func TestAncientBulkPriceEvidence(t *testing.T) {
 				t.Errorf("Ancient %s accepted %s", id, name)
 			}
 		}
+	}
+}
+
+func TestSteamJuggernautObservedBulkDebit(t *testing.T) {
+	// This receipt observation applies only to this Steam build and state.
+	// The synthetic exports contain the observed debit, not the original save.
+	const debit = 14468
+	export := func(level, wallet, spent int) []byte {
+		return receiptFixture(t, false, func(s map[string]any) {
+			s["readPatchNumber"] = steamBulkPricingBuild
+			s["heroSouls"] = wallet
+			s["ancients"] = map[string]any{"ancients": map[string]any{
+				"29": map[string]any{"level": level, "spentHeroSouls": spent},
+			}}
+			chor := s["outsiders"].(map[string]any)["outsiders"].(map[string]any)["2"].(map[string]any)
+			chor["level"], chor["spentAncientSouls"] = 7, 28
+			s["ancientSoulsTotal"] = 317
+		})
+	}
+	before, after := export(157, 100000, 100000), export(167, 100000-debit, 100000+debit)
+	report, err := checkBulkPrice(t, before, after)
+	if err != nil || !strings.Contains(report, "debit=14468") || !strings.Contains(report, "reference=14468") {
+		t.Fatalf("observed receipt: %s (%v)", report, err)
+	}
+	// A smaller charge can pass the conservative budget check but still
+	// disagree with the native receipt.
+	if _, err := checkBulkPrice(t, before, export(167, 100000-debit+1, 100000+debit-1)); err == nil || !strings.Contains(err.Error(), "observed Steam bulk price") {
+		t.Fatalf("missed divergent Steam receipt: %v", err)
+	}
+	discount := ancientDiscount(smallAllocationSave(0, 7, false))
+	bulk, err := legacyAncientPrice("polynomial1_5", aConst("157"), aConst("167"), discount)
+	if err != nil || bulk.Cmp(aNew().SetInt64(debit)) != 0 {
+		t.Fatalf("bulk price %v, want %d (error %v)", bulk, debit, err)
+	}
+	var singles int64
+	for level := 157; level < 167; level++ {
+		price, err := legacyAncientPrice("polynomial1_5", aConst(strconv.Itoa(level)), aConst(strconv.Itoa(level+1)), discount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, accuracy := price.Int64()
+		if accuracy != big.Exact {
+			t.Fatal("single price is not an integer")
+		}
+		singles += value
+	}
+	if singles != 14472 || singles == debit {
+		t.Fatalf("sum of single-level prices = %d, want 14472, distinct from bulk debit %d", singles, debit)
 	}
 }
 
