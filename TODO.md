@@ -8,23 +8,18 @@
 
 - Recognize Ace Scout Dorothy without a successor once a bottom-of-list x1 frame shows her name, level, enabled LVL UP, scrollbar and upgrade footer. The footer alone also appears for earlier heroes.
 
-## Ancients
-
-- Verify installed-game Juggernaut and Solomon bulk costs and Chor'gorloth rounding with one isolated multi-level purchase per pair of local exports. Use whole levels, balances and investment totals below 1e15. Set `ANCIENT_BEFORE` and `ANCIENT_AFTER` and run `go test ./internal/ancientcalc -run '^TestLocalAncientBulkPrice$' -count=1 -v`. Correct budgets if the observed debit exceeds the guard.
-
 ## Mercenaries
 
-- Implement the extra-life chooser after obtaining the actual controls.
-- Calibrate the recruitment icon on real running and completed rows. Check the vacancy footer at the top of the list and the new roster after Collect, including any intervening dialog. Current tests use the offer icon on modeled rows.
+- Capture the extra-life chooser on a dead recruit with remaining lives. Verify the free confirmation and the subsequent roster before enabling the action. The decline path leads to paid revival.
 
 ## Budgeted Timelapse and Quick Ascension
 
-- For an intended purchase of each kind, establish whether a priced button charges immediately or opens a separate confirmation. Capture any confirmation, cancellation and result. Use `timelapse-plan -save ... -screenshot ... -after-save ...` with adjacent exports to verify the ruby debit and actual gains before enabling paid input. Pass `-timelapse-hours` for the duration chooser. Reserve the budget before the first possible debit.
+- Verify Windows shop dialog layouts and prices before allowing paid input on that platform.
 - Verify Windows ledger locking and replacement after an interrupted write on Windows. Keep positive allowances disabled there until durability is demonstrated.
 - After native payment verification, connect the shared ledger to one-shot shop submission through the existing navigation and input queue. Require an explicit finite allowance, reconcile a fresh post-purchase export and never replay an uncertain debit.
 - Use the next Hybrid preparation step for an affordable Timelapse once native payment is verified. Apply hero levels and upgrades, missing summons, worthwhile gild transfers and the recalculated Ancient batch through the existing controllers. Reconcile each changed roster or debit from a fresh save before continuing.
-- On an intended Timelapse, capture adjacent exports, the duration chooser and the native result. Use `nogardnitPreview` to identify a gain that differs from the no-bonus case and, for partially free clickers, from the all-free case. Compare it with `outcome.nogardnit` and keep the free clickers reserved until cancellation or completion is verified.
-- Validate the Quick Ascension estimate on Steam build 1.0e12-5684 against additional shop offers before extending the 1.0e12-6144 model. Verify the offer, debit, soul gain and unchanged run before applying the refreshed Ancient plan. Resume ordinary play when an offer is unavailable or uneconomic.
+- On a future intended Timelapse with partially assigned Auto Clickers, compare the native result with a forecast where the observed pool differs from both zero and all free. Keep clickers unchanged through the result.
+- Resolve the Steam Quick Ascension rounding difference before using exact forecasts for spending. Replan from the observed credit and verify the unchanged run before applying an Ancient batch.
 
 ## Windowed platform support
 

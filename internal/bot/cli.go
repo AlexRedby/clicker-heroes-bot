@@ -28,6 +28,7 @@ func Main() {
 	output := flag.String("out", "artifacts/screenshot.png", "screenshot file for shot or preview JSON for transcension-plan, timelapse-plan or achievements-plan mode")
 	save := flag.String("save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
 	afterSave := flag.String("after-save", "", "subsequent export for offline comparison with -save and -screenshot in timelapse-plan")
+	purchaseResult := flag.String("purchase-result", "", "optional native result screenshot for a timelapse-plan comparison with -after-save")
 	timelapseHours := flag.Int("timelapse-hours", 0, "observed duration for -after-save (8, 24, 48, 168 hours, or 0 for Quick Ascension)")
 	activeZonesPerHour := flag.Float64("active-zones-per-hour", 0, "observed Active return rate from -stats for timelapse-plan (0 omits the time estimate)")
 	achievementGoals := flag.String("achievement-goals", "", "ordered goal state/config JSON for achievements-plan or run (run persists progress)")
@@ -67,8 +68,8 @@ func Main() {
 	if tlErr != nil {
 		log.Fatal(tlErr)
 	}
-	if (*afterSave != "" || *timelapseHours != 0) && *mode != "timelapse-plan" {
-		log.Fatal("-after-save and -timelapse-hours require timelapse-plan")
+	if (*afterSave != "" || *purchaseResult != "" || *timelapseHours != 0) && *mode != "timelapse-plan" {
+		log.Fatal("-after-save, -purchase-result and -timelapse-hours require timelapse-plan")
 	}
 	if *activeZonesPerHour != 0 && (*mode != "timelapse-plan" || *activeZonesPerHour < 0 || math.IsNaN(*activeZonesPerHour) || math.IsInf(*activeZonesPerHour, 0)) {
 		log.Fatal("-active-zones-per-hour requires timelapse-plan and a positive finite measurement")
@@ -145,7 +146,7 @@ func Main() {
 		case "achievements-plan":
 			err = previewAchievements(ctx, *save, *achievementGoals, path, os.Stdout)
 		case "timelapse-plan":
-			in := timelapseInputs{save: *save, screenshot: *screenshot, afterSave: *afterSave, hours: *timelapseHours}
+			in := timelapseInputs{save: *save, screenshot: *screenshot, afterSave: *afterSave, purchaseResult: *purchaseResult, hours: *timelapseHours}
 			options := ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: *ancientReserve, SkillRate: *ancientSkillRate, Beyond8k: *ancientBeyond8k}
 			err = previewTimelapse(ctx, in, path, os.Stdout, options, *activeZonesPerHour)
 		case "transcension-plan":

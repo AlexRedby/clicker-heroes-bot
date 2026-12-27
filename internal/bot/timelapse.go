@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/timelapse"
 )
 
 type timelapseInputs struct {
-	save, screenshot, afterSave string
-	hours                       int
+	save, screenshot, afterSave, purchaseResult string
+	hours                                       int
 }
 
 type timelapsePreview struct {
@@ -41,9 +42,12 @@ type quickOfferComparison struct {
 
 type offerComparison struct {
 	timelapse.OfferOutcome
-	ForecastZones            *int64 `json:"forecastZones,omitempty"`
-	ZonesMinusForecast       *int64 `json:"zonesMinusForecast,omitempty"`
-	SoulCreditMatchesDisplay *bool  `json:"soulCreditMatchesDisplay,omitempty"`
+	NativeResult             *rubyDialogObservation `json:"nativeResult,omitempty"`
+	ZonesOutsideResult       *int64                 `json:"zonesOutsideResult,omitempty"`
+	ForecastZones            *int64                 `json:"forecastZones,omitempty"`
+	ZonesMinusForecast       *int64                 `json:"zonesMinusForecast,omitempty"`
+	CreditMinusEstimate      string                 `json:"creditMinusEstimate,omitempty"`
+	SoulCreditMatchesDisplay *bool                  `json:"soulCreditMatchesDisplay,omitempty"`
 }
 
 // This report never acquires game input, allocates a spending allowance or
@@ -51,6 +55,9 @@ type offerComparison struct {
 func previewTimelapse(ctx context.Context, in timelapseInputs, output string, stdout io.Writer, options ancientcalc.BuildOptions, activeZonesPerHour float64) error {
 	if in.afterSave != "" && (in.save == "" || in.screenshot == "") {
 		return errors.New("-after-save requires a before export (-save) and its offer screenshot (-screenshot)")
+	}
+	if in.purchaseResult != "" && in.afterSave == "" {
+		return errors.New("-purchase-result requires -after-save")
 	}
 	if in.hours != 0 && in.afterSave == "" {
 		return errors.New("-timelapse-hours requires -after-save")
@@ -60,6 +67,16 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 	if in.screenshot != "" {
 		screen, err := readPreviewScreenshot(in.screenshot)
 		if err != nil {
+			return err
+		}
+		// Native purchase prompts obscure the normal viewport anchors. A
+		// prompt or receipt must never stand in for the original offer.
+		if dialog, err := rubyDialogFromScreenshot(ctx, screen); err == nil {
+			if in.save != "" {
+				return errors.New("purchase dialog is not an offer: supply a Ruby Shop or duration chooser screenshot")
+			}
+			return writeReadOnlyPreview(ctx, dialog, output, stdout, []string{in.screenshot})
+		} else if !errors.Is(err, errUnrecognizedRubyDialog) {
 			return err
 		}
 		roi, err := findViewport(screen, screen.Bounds())
@@ -119,6 +136,20 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			return err
 		}
 		inputs = append(inputs, in.afterSave)
+		if in.purchaseResult != "" {
+			screen, err := readPreviewScreenshot(in.purchaseResult)
+			if err != nil {
+				return err
+			}
+			ui, err := rubyDialogFromScreenshot(ctx, screen)
+			if err != nil {
+				return fmt.Errorf("purchase result: %w", err)
+			}
+			if err := preview.observeReceipt(ui); err != nil {
+				return err
+			}
+			inputs = append(inputs, in.purchaseResult)
+		}
 	}
 	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, in.save))
 }
@@ -188,8 +219,46 @@ func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []b
 	} else if hours == 0 {
 		match := ancientDisplayMatches(p.Shop.QuickAscensionReward, observed.HeroSoulsDelta)
 		result.SoulCreditMatchesDisplay = &match
+		if q := p.QuickComparison; q != nil {
+			credit, creditOK := new(big.Rat).SetString(observed.HeroSoulsDelta)
+			estimate, estimateOK := new(big.Rat).SetString(q.HeroSoulsEstimate)
+			if creditOK && estimateOK {
+				result.CreditMinusEstimate = ancientcalc.ExactDecimal(credit.Sub(credit, estimate))
+			}
+		}
 	}
 	p.Outcome = result
+	return nil
+}
+
+// A Timelapse receipt counts zones beaten by that purchase alone. Combat
+// can continue while the shop is open or roll back after a failed boss.
+func (p *timelapsePreview) observeReceipt(ui rubyDialogObservation) error {
+	o := p.Outcome
+	if o == nil || p.Shop == nil || ui.Dialog != rubyResult || ui.Kind != o.Kind {
+		return errors.New("expected the purchase result for the observed offer")
+	}
+	switch ui.Kind {
+	case rubyQuick:
+		if o.SoulCreditMatchesDisplay == nil || !*o.SoulCreditMatchesDisplay || !ancientDisplayMatches(ui.HeroSoulsReward, o.HeroSoulsDelta) {
+			return errors.New("Quick Ascension result differs from the observed Hero Soul credit or offer")
+		}
+	case rubyTimelapse:
+		if ui.Rubies == nil || *ui.Rubies < 0 || p.Shop.Rubies < *ui.Rubies || uint64(p.Shop.Rubies-*ui.Rubies) != o.RubyDebit {
+			return errors.New("Timelapse result balance differs from the saved debit")
+		}
+		if ui.ZonesBeaten == nil || *ui.ZonesBeaten < 0 || o.TimelapsesCounterDelta != nil && *o.TimelapsesCounterDelta != 1 {
+			return errors.New("expected one Timelapse and a readable native zone count")
+		}
+		diff := o.ZoneDelta - int64(*ui.ZonesBeaten)
+		o.ZonesOutsideResult = &diff
+		if diff != 0 {
+			o.Limitations = append(o.Limitations, "The save interval includes zone movement outside the native result. Forecast differences use the entire interval.")
+		}
+	default:
+		return errors.New("unsupported purchase result")
+	}
+	o.NativeResult = &ui
 	return nil
 }
 

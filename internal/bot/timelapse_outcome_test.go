@@ -126,6 +126,24 @@ func TestSavedOfferQuickAscensionUsesActualCredit(t *testing.T) {
 	}
 }
 
+func TestSteamQuickAscensionMatchesDisplayButNotExactCredit(t *testing.T) {
+	const build = timelapse.SteamBuild
+	before := offerTestExport(t, build, 700, 40, 4, "2")
+	after := offerTestExport(t, build, 200, 40, 5, "4.2500289255561e13")
+	p := timelapsePreview{steamReference: "42500289255561"}
+	p.State.Rubies, p.State.Build = 700, build
+	p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: "4.250e13"})
+	if err := p.compareOutcome(t.Context(), before, after, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.observeReceipt(rubyDialogObservation{Dialog: rubyResult, Kind: rubyQuick, HeroSoulsReward: "4.250e13"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := p.QuickComparison; q == nil || !q.ReferenceOnly || !q.MatchesDisplay || p.Outcome.CreditMinusEstimate != "-2" || p.Outcome.HeroSoulsDelta != "42500289255559" {
+		t.Fatalf("rounded offer hid difference between credit and forecast: %+v", p.Outcome)
+	}
+}
+
 func TestSavedOfferRequiresAllInputs(t *testing.T) {
 	for _, in := range []timelapseInputs{
 		{afterSave: "after"}, {afterSave: "after", save: "before"}, {afterSave: "after", screenshot: "shop"}, {hours: 8},
@@ -135,6 +153,85 @@ func TestSavedOfferRequiresAllInputs(t *testing.T) {
 			!strings.Contains(err.Error(), "-after-save") || out.Len() != 0 {
 			t.Fatalf("did not reject incomplete comparison: %v", err)
 		}
+	}
+}
+
+func TestNativeOfferResultIsSeparateFromSavedMovement(t *testing.T) {
+	price, counter := 100, int64(1)
+	p := timelapsePreview{Shop: &rubyShopObservation{Dialog: "timelapse", Rubies: 700, TimelapsePrices: map[int]int{8: price}}}
+	p.Outcome = &offerComparison{OfferOutcome: timelapse.OfferOutcome{Kind: rubyTimelapse, Hours: 8, ZoneDelta: 182, RubyDebit: uint64(price), TimelapsesCounterDelta: &counter}}
+	wallet, zones := 600, 156
+	ui := rubyDialogObservation{Dialog: rubyResult, Kind: rubyTimelapse, Rubies: &wallet, ZonesBeaten: &zones, HeroSoulsReward: "9.154e6", GoldReward: "1.387e50"}
+	for _, bad := range []rubyDialogObservation{{Dialog: rubyConfirm, Kind: rubyTimelapse}, {Dialog: rubyResult, Kind: rubyQuick}, {Dialog: rubyResult, Kind: rubyTimelapse, Rubies: &wallet}, {Dialog: rubyResult, Kind: rubyTimelapse, ZonesBeaten: &zones}} {
+		if err := p.observeReceipt(bad); err == nil || p.Outcome.NativeResult != nil {
+			t.Fatalf("accepted unrelated result %+v", bad)
+		}
+	}
+	wallet++
+	if err := p.observeReceipt(ui); err == nil {
+		t.Fatal("ignored mismatched debit")
+	}
+	wallet--
+	counter++
+	if err := p.observeReceipt(ui); err == nil {
+		t.Fatal("ignored duplicate Timelapses")
+	}
+	counter--
+	if err := p.observeReceipt(ui); err != nil {
+		t.Fatal(err)
+	}
+	o := p.Outcome
+	if o.NativeResult == nil || *o.NativeResult.ZonesBeaten != 156 || o.ZonesOutsideResult == nil || *o.ZonesOutsideResult != 26 || o.ZoneDelta != 182 || len(o.Limitations) == 0 {
+		t.Fatalf("mixed native reward and saved movement: %+v", o)
+	}
+}
+
+func TestQuickResultMatchesBothOfferAndCredit(t *testing.T) {
+	match := true
+	p := timelapsePreview{Shop: &rubyShopObservation{Dialog: "shop", QuickAscensionReward: "4.250e13"}}
+	p.Outcome = &offerComparison{OfferOutcome: timelapse.OfferOutcome{Kind: rubyQuick, RubyDebit: 500, HeroSoulsDelta: "42500289255559"}, SoulCreditMatchesDisplay: &match}
+	ui := rubyDialogObservation{Dialog: rubyResult, Kind: rubyQuick, HeroSoulsReward: "4.817e13"}
+	if err := p.observeReceipt(ui); err == nil {
+		t.Fatal("accepted a different Quick Ascension")
+	}
+	ui.HeroSoulsReward = "4.250e13"
+	match = false
+	if err := p.observeReceipt(ui); err == nil {
+		t.Fatal("accepted a different shop offer")
+	}
+	match = true
+	if err := p.observeReceipt(ui); err != nil || p.Outcome.NativeResult == nil || p.Outcome.ZonesOutsideResult != nil {
+		t.Fatalf("Quick Ascension receipt: %v", err)
+	}
+}
+
+func TestRubyDialogPreviewOnly(t *testing.T) {
+	var out bytes.Buffer
+	if err := previewTimelapse(t.Context(), timelapseInputs{purchaseResult: "missing.png"}, "", &out, ancientcalc.BuildOptions{}, 0); err == nil || !strings.Contains(err.Error(), "-after-save") || out.Len() != 0 {
+		t.Fatalf("unpaired receipt: %v", err)
+	}
+	dir := os.Getenv("RUBY_DIALOG_FIXTURES")
+	if dir == "" {
+		t.Skip("local purchase dialogs unavailable")
+	}
+	requireAncientOCR(t)
+	for _, tc := range []struct{ name, kind, dialog string }{{"tl-submit", rubyTimelapse, rubyConfirm}, {"tl-result", rubyTimelapse, rubyResult}, {"qa-submit", rubyQuick, rubyConfirm}, {"qa-result", rubyQuick, rubyResult}} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := timelapseInputs{screenshot: filepath.Join(dir, tc.name+".png")}
+			out.Reset()
+			if err := previewTimelapse(t.Context(), in, "", &out, ancientcalc.BuildOptions{}, 0); err != nil {
+				t.Fatal(err)
+			}
+			var result rubyDialogObservation
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil || result.Kind != tc.kind || result.Dialog != tc.dialog {
+				t.Fatalf("preview = %s (%v)", out.Bytes(), err)
+			}
+			out.Reset()
+			in.save = "unused.txt"
+			if err := previewTimelapse(t.Context(), in, "", &out, ancientcalc.BuildOptions{}, 0); err == nil || !strings.Contains(err.Error(), "not an offer") || out.Len() != 0 {
+				t.Fatalf("dialog treated as an offer: %v", err)
+			}
+		})
 	}
 }
 

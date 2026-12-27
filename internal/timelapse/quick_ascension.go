@@ -171,5 +171,5 @@ func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Prepa
 	if err := budget.Check(forecast.Rubies, prep.AscensionID, prep.Rubies); err != nil {
 		return fail(err.Error())
 	}
-	return QuickAscensionReadiness{Candidate: true, Reason: "advisory candidate; native QA offer/confirmation/result recognition unavailable"}
+	return QuickAscensionReadiness{Candidate: true, Reason: "advisory candidate; automated Quick Ascension purchases are disabled"}
 }
