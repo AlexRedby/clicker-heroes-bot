@@ -14,7 +14,6 @@
 
 ## Mercenaries
 
-- Resolve ambiguous rank and bonus recognition on a native 640x360 dead card when a legible original is available. Keep unknown traits ineligible for revival or burial.
 - Implement the extra-life chooser after obtaining the actual controls.
 - Calibrate the recruitment icon on real running and completed rows. Check the vacancy footer at the top of the list and the new roster after Collect, including any intervening dialog. Current tests use the offer icon on modeled rows.
 
