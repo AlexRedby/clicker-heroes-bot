@@ -45,6 +45,80 @@ func TestProgressionZoneOCRLabels(t *testing.T) {
 	}
 }
 
+func TestCompactProgressionZone(t *testing.T) {
+	requireAncientOCR(t)
+	for _, tc := range []struct {
+		file        string
+		width, zone int
+	}{
+		{"hero-owned-disabled.png", 640, 5707},
+		{"hero-panel-max.png", 640, 5595},
+		{"fish-over-scrollbar.png", 640, 8171},
+		{"hero-economy-x1.png", 960, 6344},
+		{"hero-gog-before.png", 960, 2404},
+		{"hero-scrollbar-before.png", 1152, 8127},
+	} {
+		s := exportFixture(t, tc.file, tc.width)
+		if zone, err := readProgressionZone(t.Context(), s); err != nil || zone != tc.zone {
+			t.Errorf("%s width=%d: zone=%d, err=%v, want %d", tc.file, tc.width, zone, err, tc.zone)
+		}
+	}
+}
+
+func TestProgressionDamageRequiresBothAmounts(t *testing.T) {
+	if value, ok := progressionDamage("4.612e135 DPS (idle)\r\n1.118e136 Click Damage\r\n"); !ok || math.Abs(value-136-math.Log10(1.118)) > 0.001 {
+		t.Fatalf("damage=%f, known=%t", value, ok)
+	}
+	for _, raw := range []string{
+		"4.6126136 DPS (idle)\n1. 1180136 Click Damage",
+		"4.612e135 DPS\n1.1180136 Click Damage",
+		"4.612e135 DPS\n1 118e136 Click Damage",
+		"4.612e135 DPS\n1.118e136 DPS",
+		"4.612e135 DPS",
+		"4.612e135 DPS\n1.118e136 Click Damage\n42",
+	} {
+		if _, ok := progressionDamage(raw); ok {
+			t.Errorf("accepted ambiguous damage %q", raw)
+		}
+	}
+}
+
+func TestCompactProgressionWithoutDamage(t *testing.T) {
+	requireAncientOCR(t)
+	s := exportFixture(t, "hero-tsuchi-x1.png", 960)
+	f := gameFrame{image: s, context: gameContext{known: true, heroes: true}}
+	visible, err := readProgressionState(t.Context(), f, [9]skillState{}, false)
+	if err != nil || !visible.DamageKnown || math.Abs(visible.Damage-819-math.Log10(2.502)) > .001 {
+		t.Fatalf("compact damage=%+v err=%v", visible, err)
+	}
+
+	covered := compactCrop(s, s.Bounds())
+	draw.Draw(covered, image.Rect(30, 128, 172, 170), image.Black, image.Point{}, draw.Src)
+	f.image = covered
+	var skills [9]skillState
+	for _, key := range []int{1, 2, 3, 7} {
+		skills[key-1] = skillState{Known: true, Active: true}
+	}
+	got, err := readProgressionState(t.Context(), f, skills, false)
+	if err != nil || !got.Known || got.Enabled || got.Zone != 12654 || got.DamageKnown || !got.FullCombat {
+		t.Fatalf("lost progression with obscured damage: %+v, %v", got, err)
+	}
+	var planner progressionPlanner
+	now := time.Now()
+	if !planner.observe(got, now) {
+		t.Fatal("missing damage blocked initial progression")
+	}
+	planner.wallZone, planner.wallFullCombat, planner.wallBuffs = 12655, true, got.Buffs
+	planner.wallDamageKnown, planner.wallDamage = true, -1
+	if planner.observe(got, now.Add(time.Minute)) {
+		t.Fatal("missing damage triggered a growth retry")
+	}
+	draw.Draw(covered, progressionZoneRegion(covered), image.Black, image.Point{}, draw.Src)
+	if _, err := readProgressionState(t.Context(), f, skills, false); err == nil {
+		t.Fatal("accepted a missing zone")
+	}
+}
+
 func TestProgressionScreen(t *testing.T) {
 	for _, tc := range []struct {
 		path    string

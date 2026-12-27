@@ -13,7 +13,6 @@ import (
 	"clicker-heroes-bot/internal/vision"
 
 	"gocv.io/x/gocv"
-	xdraw "golang.org/x/image/draw"
 )
 
 var zoneLabel = regexp.MustCompile(`(?i)[li]v[li]{1,2}\s*([0-9]+)\s*$`)
@@ -101,26 +100,36 @@ func readProgressionState(ctx context.Context, frame gameFrame, states [9]skillS
 	if frame.context.heroes && (!enabled || s.Zone%5 == 0) {
 		b := screen.Bounds()
 		w, h := b.Dx(), b.Dy()
-		// Preserve antialiasing: a binary mask can turn small-font e into a digit.
-		region := image.Rect(b.Min.X+w*35/1000, b.Min.Y+h*243/1000, b.Min.X+w*150/1000, b.Min.Y+h*307/1000).Intersect(b)
-		damage := image.NewRGBA(image.Rect(0, 0, region.Dx()*2, region.Dy()*2))
-		xdraw.CatmullRom.Scale(damage, damage.Bounds(), screen, region, draw.Src, nil)
-		raw, err := readTextImage(ctx, damage, 6, "0123456789.eE ")
+		// Keep the labels in the crop. With only digits allowed, Tesseract
+		// can join part of the DPS label to a scientific exponent.
+		region := image.Rect(w*35/1000, h*243/1000, w*175/1000, h*307/1000).Add(b.Min)
+		damage := scaleTextCrop(screen, region, region.Size().Mul(max(2, 3840/w)))
+		raw, err := readTextImage(ctx, damage, 6, "0123456789.eE DPS(idle)ClickDamage")
 		if err != nil {
 			return s, err
 		}
-		lines := strings.Split(strings.TrimSpace(raw), "\n")
-		if len(lines) != 2 || len(strings.Fields(lines[0])) == 0 || len(strings.Fields(lines[1])) == 0 {
-			return s, fmt.Errorf("unreadable damage %q", strings.TrimSpace(raw))
-		}
-		dps, ok := parseGameNumber(strings.Fields(lines[0])[0])
-		click, clickOK := parseGameNumber(strings.Fields(lines[1])[0])
-		if !ok || !clickOK {
-			return s, fmt.Errorf("unreadable damage %q", strings.TrimSpace(raw))
-		}
-		s.Damage, s.DamageKnown = max(dps, click), true
+		s.Damage, s.DamageKnown = progressionDamage(raw)
 	}
 	return s, nil
+}
+
+// Damage only helps decide whether to retry a boss. An unreadable value
+// must not discard a recognized boot, zone or combat window.
+func progressionDamage(raw string) (float64, bool) {
+	first, second, ok := strings.Cut(strings.TrimSpace(raw), "\n")
+	if !ok || strings.Contains(second, "\n") {
+		return 0, false
+	}
+	dps, click := strings.Fields(first), strings.Fields(second)
+	if len(dps) < 2 || dps[1] != "DPS" || len(click) < 2 || click[1] != "Click" {
+		return 0, false
+	}
+	a, ok := parseGameNumber(dps[0])
+	b, clickOK := parseGameNumber(click[0])
+	if !ok || !clickOK {
+		return 0, false
+	}
+	return max(a, b), true
 }
 
 func progressionZoneRegion(screen image.Image) image.Rectangle {
@@ -130,8 +139,14 @@ func progressionZoneRegion(screen image.Image) image.Rectangle {
 }
 
 func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
-	scale := max(3, 8192/screen.Bounds().Dx())
-	raw, err := readGameText(ctx, screen, progressionZoneRegion(screen), scale, 7, -150, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+	region := progressionZoneRegion(screen)
+	scale, threshold := max(3, 8192/screen.Bounds().Dx()), -150
+	if screen.Bounds().Dx() < 1280 {
+		// Preserve the Lvl prefix and fine digit strokes before removing the scenery.
+		screen = scaleTextCrop(screen, region, region.Size().Mul(4))
+		region, scale, threshold = screen.Bounds(), 1, -180
+	}
+	raw, err := readGameText(ctx, screen, region, scale, 7, threshold, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
 	if err != nil {
 		return 0, err
 	}
