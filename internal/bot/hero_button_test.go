@@ -244,3 +244,47 @@ func TestHeroButtonObscuredCaption(t *testing.T) {
 		})
 	}
 }
+
+func TestHeroButtonWideRaster(t *testing.T) {
+	const width = 3408
+	levelUp, err := vision.Template("heroes/level-up.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hire, err := vision.Template("heroes/hire.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	button := image.Pt(width*8/100, 1190)
+	// At this viewport size the drawn caption is 186 px wide. The nominal
+	// size from the native reference and the viewport alone is 190 px.
+	label := image.Rect(230, 1153, 416, 1196)
+	background := image.NewUniform(color.RGBA{98, 190, 247, 255})
+	for _, tc := range []struct {
+		name      string
+		hideFirst bool
+		showHire  bool
+		want      heroButtonKind
+	}{
+		{name: "visible", want: heroButtonLevelUp},
+		{name: "first-letter-covered", hideFirst: true, want: heroButtonUnknown},
+		{name: "ambiguous", showHire: true, want: heroButtonUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := image.NewRGBA(image.Rect(0, 0, width, width*9/16))
+			draw.Draw(s, heroButtonCaptionRegion(s, button), background, image.Point{}, draw.Src)
+			xdraw.ApproxBiLinear.Scale(s, label, levelUp, levelUp.Bounds(), draw.Over, nil)
+			if tc.hideFirst {
+				draw.Draw(s, image.Rect(230, 1153, 260, 1196), background, image.Point{}, draw.Src)
+			}
+			if tc.showHire {
+				xdraw.ApproxBiLinear.Scale(s, image.Rect(230, 1095, 363, 1137), hire, hire.Bounds(), draw.Over, nil)
+			}
+			got, err := readHeroButtonKind(s, button)
+			if err != nil || got != tc.want {
+				scores, _ := heroButtonScores(s, button)
+				t.Fatalf("kind=%v want=%v scores=%v err=%v", got, tc.want, scores, err)
+			}
+		})
+	}
+}

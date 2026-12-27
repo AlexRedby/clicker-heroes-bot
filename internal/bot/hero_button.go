@@ -54,13 +54,14 @@ func heroButtonScores(screen image.Image, button image.Point) ([2]float32, error
 		return scores, err
 	}
 	defer scene.Close()
+	const largeNativeWidth = 2560
 	// Keep the two native rasterizations: scaling alone cannot recreate the
 	// different antialiasing of captions rendered at 1280 and 2560 pixels.
 	for _, artwork := range []struct {
 		name         string
 		index, width int
 	}{
-		{"heroes/hire.png", 0, 2560}, {"heroes/level-up.png", 1, 2560},
+		{"heroes/hire.png", 0, largeNativeWidth}, {"heroes/level-up.png", 1, largeNativeWidth},
 		{"heroes/hire-1280.png", 0, 1280}, {"heroes/level-up-1280.png", 1, 1280},
 	} {
 		reference, err := vision.Template(artwork.name)
@@ -68,14 +69,22 @@ func heroButtonScores(screen image.Image, button image.Point) ([2]float32, error
 			return scores, err
 		}
 		size := image.Pt(max(1, reference.Bounds().Dx()*b.Dx()/artwork.width), max(1, reference.Bounds().Dy()*b.Dy()/(artwork.width*9/16)))
-		if size.X > region.Dx() || size.Y > region.Dy() {
-			continue
+		widths := []int{size.X}
+		// Above the largest native raster, the caption can be slightly
+		// narrower than viewport scaling predicts.
+		if artwork.width == largeNativeWidth && b.Dx() > largeNativeWidth {
+			widths = append(widths, size.X*98/100)
 		}
-		score, err := vision.ControlScore(scene, reference, size)
-		if err != nil {
-			return scores, err
+		for _, width := range widths {
+			if width > region.Dx() || size.Y > region.Dy() {
+				continue
+			}
+			score, err := vision.ControlScore(scene, reference, image.Pt(width, size.Y))
+			if err != nil {
+				return scores, err
+			}
+			scores[artwork.index] = max(scores[artwork.index], score)
 		}
-		scores[artwork.index] = max(scores[artwork.index], score)
 	}
 	return scores, nil
 }

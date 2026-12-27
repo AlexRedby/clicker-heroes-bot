@@ -170,15 +170,13 @@ func heroScrollbarThumb(screen image.Image) (image.Point, int, bool) {
 	if screen == nil || !heroTabSelected(screen) {
 		return image.Point{}, 0, false
 	}
-	if point, height, found := listScrollbarThumb(screen, 320); found {
-		return point, height, true
+	// The quantity bar moves the start of the track below the up arrow.
+	// Including the arrow can merge it with the thumb or bias the best
+	// column toward a shorter run at the opposite end of the track.
+	if heroQuantityBarPresent(screen) {
+		return listScrollbarThumb(screen, 415)
 	}
-	if !heroQuantityBarPresent(screen) {
-		return image.Point{}, 0, false
-	}
-	// At the top of the Heroes list the arrow can merge with the gold thumb.
-	// Scan below the arrow while retaining the same shape and size checks.
-	return listScrollbarThumb(screen, 420)
+	return listScrollbarThumb(screen, 320)
 }
 
 func rgb(c color.Color) (int, int, int) {
@@ -214,7 +212,9 @@ func heroScrollbarAtBottom(screen image.Image) bool {
 // Footer controls need the actual end, beyond the ordinary hero-row tolerance.
 func heroScrollbarAtEnd(screen image.Image, thumb image.Point, height int) bool {
 	b := screen.Bounds()
-	return absDiff(thumb.Y+height/2, b.Min.Y+b.Dy()*965/1000) <= max(3, b.Dy()/250)
+	// The gold face ends at 96.2% of the viewport, above the track border.
+	// Allow one pixel for rounding the thumb center and half-height.
+	return thumb.Y+height/2+1 >= b.Min.Y+b.Dy()*962/1000
 }
 
 func heroListStable(before, after image.Image) bool {
