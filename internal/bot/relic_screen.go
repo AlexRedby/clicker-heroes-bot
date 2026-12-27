@@ -135,7 +135,13 @@ func readRelicUI(screen image.Image) relicUI {
 			ui.junk = append(ui.junk, vision.Rect(screen, region).Min.Add(vision.Rect(screen, region).Size().Div(2)))
 		}
 	}
-	salvageFound, err := vision.MatchControl(screen, image.Rect(225, 505, 415, 546), "relics/salvage.png")
+	salvageRegion := image.Rect(225, 505, 415, 546)
+	const salvageTemplate = "relics/salvage.png"
+	salvageFound, err := vision.MatchControl(screen, salvageRegion, salvageTemplate)
+	if err == nil && !salvageFound && len(ui.junk) > 0 {
+		// Steam can rasterize the caption differently within the same button.
+		salvageFound, err = vision.MatchSmoothedControl(screen, salvageRegion, salvageTemplate)
+	}
 	if err != nil {
 		return relicUI{}
 	}
