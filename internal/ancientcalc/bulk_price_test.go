@@ -8,8 +8,11 @@ import (
 	"math/big"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+const steamBulkPricingBuild = "1.0e12-5684"
 
 // Compare two local exports around ONE custom-quantity purchase. The exports
 // alone cannot distinguish multiple clicks on the same Ancient from one batch.
@@ -28,7 +31,7 @@ func checkBulkPrice(t *testing.T, before, after []byte) (string, error) {
 	if err := validateReceiptPair(ctx, b, a); err != nil {
 		return "", err
 	}
-	if b.Build != "1.0e12-6144" {
+	if b.Build != "1.0e12-6144" && b.Build != steamBulkPricingBuild {
 		return "", fmt.Errorf("unsupported bulk pricing build")
 	}
 	if b.Transcensions != a.Transcensions || b.Ascensions != a.Ascensions ||
@@ -88,7 +91,10 @@ func checkBulkPrice(t *testing.T, before, after []byte) (string, error) {
 	if price.Cmp(aNew().SetInt64(debit)) < 0 {
 		return report, fmt.Errorf("observed debit exceeds the purchase budget")
 	}
-	// Only compare a unit-resolvable, matching client vector. The guard
+	if b.Build == steamBulkPricingBuild {
+		return report + " (budget only, no Steam reference)", nil
+	}
+	// Only compare a unit-resolvable, matching 6144 vector. The guard
 	// includes a wallet allowance and is not the expected amount billed.
 	for _, v := range clientPriceVectors(t, "polynomial", 80) {
 		if v.Collapsed || v.Exponent >= 15 || v.Chor != b.Outsiders[1].Level || !equalStateNumber(v.Current, from.Level) || !equalStateNumber(v.Target, to.Level) {
@@ -174,6 +180,19 @@ func TestAncientBulkPriceEvidence(t *testing.T) {
 		if report, err := checkBulkPrice(t, before, after(nil)); err != nil {
 			t.Fatal(report, err)
 		}
+		steamBuild := func(s map[string]any) { s["readPatchNumber"] = steamBulkPricingBuild }
+		steamBefore := export(1, 100, 1, steamBuild)
+		// A synthetic debit distinct from the 6144 reference but within the guard.
+		steamAfter := export(5, 101-debit, debit, steamBuild)
+		if report, err := checkBulkPrice(t, steamBefore, steamAfter); err != nil || !strings.HasSuffix(report, "(budget only, no Steam reference)") {
+			t.Errorf("Ancient %s: %s (%v)", id, report, err)
+		}
+		if _, err := checkBulkPrice(t, steamBefore, export(6, 40, 61, steamBuild)); err == nil || err.Error() != "observed debit exceeds the purchase budget" {
+			t.Errorf("Ancient %s: expected over-budget Steam debit rejection, got %v", id, err)
+		}
+		if _, err := checkBulkPrice(t, before, after(steamBuild)); err == nil {
+			t.Errorf("Ancient %s accepted a mixed-build pair", id)
+		}
 		otherBuild := func(s map[string]any) { s["readPatchNumber"] = "1.0e12-9999" }
 		if _, err := checkBulkPrice(t, export(1, 100, 1, otherBuild), after(otherBuild)); err == nil {
 			t.Error("accepted a pair from an unsupported build")
@@ -194,6 +213,42 @@ func TestAncientBulkPriceEvidence(t *testing.T) {
 			if _, err := checkBulkPrice(t, before, candidate); err == nil {
 				t.Errorf("Ancient %s accepted %s", id, name)
 			}
+		}
+	}
+}
+
+func TestSteamAncientPriceQuoteBounds(t *testing.T) {
+	// Steam 5684 showed these Juggernaut quotes at level 157 with
+	// Chor'gorloth at level 7. A preview is not a purchase receipt.
+	const wallet = 4_000_000_000
+	discount := ancientDiscount(smallAllocationSave(0, 7, false))
+	price := guardedPrice(big.NewRat(wallet, 1))
+	for _, quote := range []struct {
+		target      string
+		shown, unit int64
+	}{
+		{"158", 1387, 1},                    // LVL UP
+		{"167", 14468, 1},                   // Shift x10
+		{"257", 210_200, 100},               // Ctrl x100: 2.102e5
+		{"1157", 12_640_000, 10_000},        // Z x1000: 1.264e7
+		{"10157", 2_904_000_000, 1_000_000}, // Q x10000: 2.904e9
+	} {
+		from, to := aConst("157"), aConst(quote.target)
+		nominal, err := legacyAncientPrice("polynomial1_5", from, to, discount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Check only displayed digits for abbreviated prices.
+		souls, accuracy := nominal.Int64()
+		if accuracy != big.Exact || souls/quote.unit*quote.unit != quote.shown {
+			t.Errorf("Steam quote to level %s: calculated %s, displayed %d at precision %d", quote.target, aString(nominal), quote.shown, quote.unit)
+		}
+		bound, err := price("polynomial1_5", from, to, discount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bound.Cmp(nominal) < 0 {
+			t.Errorf("Steam quote to level %s: budget %s is below nominal price %s", quote.target, aString(bound), aString(nominal))
 		}
 	}
 }

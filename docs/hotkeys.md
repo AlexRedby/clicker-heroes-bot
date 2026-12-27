@@ -23,8 +23,13 @@ Sources: [official client tooltips](https://cdn.clickerheroes.com/gamebuild/buil
 | Input | Target | Effect |
 | --- | --- | --- |
 | Hold `V` + click | Ancient level button | Enter a custom quantity of levels to purchase. |
+| Hold `Shift` | Ancient level button at `x1` | Preview 10 levels. |
+| Hold `Ctrl` | Ancient level button at `x1` | Preview 100 levels. |
+| Hold `Z` | Ancient level button at `x1` | Preview 1,000 levels. |
+| Hold `Q` | Ancient level button at `x1` | Preview 10,000 levels. |
+| Hold `Shift`, `Ctrl` or `Z` | Expanded Ancient card | Show the collapse control. |
 
-Custom quantities support scientific notation with a decimal mantissa, such as `1.1e10`. Ancient quantity modifiers also exist; their exact multipliers and base quantity need a client check before implementing bulk purchases (see the verification list below).
+Custom quantities support scientific notation with a decimal mantissa, such as `1.1e10`. On Steam build `1.0e12-5684`, holding a quantity key with `x1` selected changed the button and price until release. These observations cover previews only. Other base quantities and actual charges still need verification.
 
 Sources: [official client tooltips](https://cdn.clickerheroes.com/gamebuild/builds/6144_new2/Build/6144.data.unityweb), [1.0e11 developer patch notes](https://store.steampowered.com/oldnews/?appgroupname=Clicker+Heroes&appids=363970&enddate=1577865600&feed=steam_community_announcements).
 
@@ -78,8 +83,7 @@ The following mappings from the [community shortcut list](https://clickerheroes.
 | `8` | Energize |
 | `9` | Reload |
 | `A` | Toggle Farm Mode / Progression Mode. The bot uses this with `-progression` and visually confirms the resulting mode; verify the shortcut in the installed game. |
-| `Shift`, `Z`, `Ctrl`, `Q` + Ancient level click | Reported multipliers: 10, 1,000, 100, 10,000 times the base quantity respectively. Check how the base quantity is chosen. |
-| Hold `Shift`, `Z` or `Ctrl` | Reveal Hero/Ancient collapse and expand controls. |
+| Hold `Shift`, `Z` or `Ctrl` | Reveal Hero collapse and expand controls. |
 
 The progression skill controller selects actions from the toolbar's current readiness and active/energized glow, rather than a fixed hotkey order. Its core combo is `3,5,8,9` when both ordinary skills and utilities are ready; every cast is confirmed before the next utility input. Ready short-cooldown skills remain usable independently, and ongoing energized buffs are refreshed. An interrupted Energize is consumed by a freshly recognized ordinary buff before new utility combinations. Dark Ritual is separate: the game enforces its 20-use limit, and the bot neither reads a counter nor spends Energize/Reload on it. The [PC 1.0e12 community guide](https://www.reddit.com/r/ClickerHeroes/comments/ysawex/zone_1_to_1m_walkthrough_clicker_heroes_pc_v10e12/) explains Lucky Strikes + Golden Clicks + Energize + Reload. [Energized Reload shortens the cooldowns of the last two used skills, excluding Energize](https://clickerheroes.fandom.com/wiki/Skills). The [official 1.0e11 patch notes](https://store.steampowered.com/oldnews/?appgroupname=Clicker+Heroes&appids=363970&enddate=1577865600&feed=steam_community_announcements) confirm pink energized glow and preservation of Energize when refreshing an active skill. Installed-game recognition and transitions still need live validation.
 
