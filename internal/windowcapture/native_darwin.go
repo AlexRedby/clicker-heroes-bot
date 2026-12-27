@@ -19,8 +19,6 @@ import (
 	"unsafe"
 )
 
-const maxDisplayLead = 50 * time.Millisecond
-
 func NativeAvailable() error {
 	if !C.ch_supported() {
 		return errors.New("in-process capture requires macOS 14+")

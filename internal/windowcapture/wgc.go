@@ -1,6 +1,7 @@
 package windowcapture
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -28,10 +29,41 @@ type wgcTiming struct {
 	lastRefresh        time.Time
 }
 
+// A frame can arrive shortly before its SystemRelativeTime. A static
+// window may never send another one, so keep this texture until it is due.
+func (t *wgcTiming) canStage(source, now float64) bool {
+	return source > t.barrier && source > t.delivered &&
+		(frameAgeOK(now, source) || source > now && source-now <= maxDisplayLead.Seconds())
+}
+
 func (t *wgcTiming) accepts(source, now float64) bool {
-	return source > t.barrier && source > t.delivered && frameAgeOK(now, source)
+	return source <= now && t.canStage(source, now)
+}
+
+// The GPU copy is already queued and the frame has returned to WGC. Wait
+// on the same clock as the compositor before mapping the staging texture.
+func (t *wgcTiming) waitForDisplay(ctx context.Context, source float64, clock func() float64) error {
+	for {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		now := clock()
+		if t.accepts(source, now) {
+			return nil
+		}
+		if !t.canStage(source, now) {
+			return ErrNoFreshFrame
+		}
+		timer := time.NewTimer(time.Duration((source-now)*float64(time.Second)) + time.Nanosecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return context.Cause(ctx)
+		case <-timer.C:
+		}
+	}
 }
 
 func (t *wgcTiming) shouldRefresh(started, now time.Time) bool {
-	return now.Sub(started) >= idleRefreshDelay && now.Sub(t.lastRefresh) >= time.Second
+	return t.delivered > 0 && now.Sub(started) >= idleRefreshDelay && now.Sub(t.lastRefresh) >= time.Second
 }

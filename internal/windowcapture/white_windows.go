@@ -65,10 +65,10 @@ type displayConfigWhiteLevel struct {
 }
 
 // sdrWhiteLevel gives the monitor's SDR white in units of scRGB's 80 nits.
-// Mirrored outputs may share one GDI name, so require a unique target.
-func sdrWhiteLevel(monitor int) float64 {
+// An unavailable measurement is distinct from a measured white of 1.
+func sdrWhiteLevel(monitor int) (float64, bool) {
 	if monitor == 0 {
-		return 1
+		return 0, false
 	}
 	var info struct {
 		size          uint32
@@ -79,36 +79,62 @@ func sdrWhiteLevel(monitor int) float64 {
 	info.size = uint32(unsafe.Sizeof(info)) // MONITORINFOEXW
 	ok, _, _ := getMonitorInfo.Call(uintptr(monitor), uintptr(unsafe.Pointer(&info)))
 	if uint32(ok) == 0 || info.device[0] == 0 {
-		return 1
+		return 0, false
 	}
 	name := windows.UTF16ToString(info.device[:])
-	var target displayConfigEndpoint
-	found := false
-	for _, path := range activeDisplayPaths() {
-		var source displayConfigSourceName
-		source.header = displayConfigHeader{displayConfigGetSourceName, uint32(unsafe.Sizeof(source)), path.source.endpoint}
-		status, _, _ := getDisplayConfigDeviceInfo.Call(uintptr(unsafe.Pointer(&source)))
-		if uint32(status) != 0 || source.name[0] == 0 {
-			return 1
-		}
-		if !strings.EqualFold(windows.UTF16ToString(source.name[:]), name) {
-			continue
-		}
-		if path.target.available == 0 || found && target != path.target.endpoint {
-			return 1
-		}
-		target, found = path.target.endpoint, true
-	}
+	target, found := whiteLevelTarget(name, activeDisplayPaths(), displaySourceName)
 	if !found {
-		return 1
+		return 0, false
 	}
 	var white displayConfigWhiteLevel
 	white.header = displayConfigHeader{displayConfigGetWhiteLevel, uint32(unsafe.Sizeof(white)), target}
 	status, _, _ := getDisplayConfigDeviceInfo.Call(uintptr(unsafe.Pointer(&white)))
 	if uint32(status) != 0 || white.level == 0 {
-		return 1
+		return 0, false
 	}
-	return float64(white.level) / 1000
+	return float64(white.level) / 1000, true
+}
+
+func displaySourceName(endpoint displayConfigEndpoint) string {
+	var source displayConfigSourceName
+	source.header = displayConfigHeader{displayConfigGetSourceName, uint32(unsafe.Sizeof(source)), endpoint}
+	status, _, _ := getDisplayConfigDeviceInfo.Call(uintptr(unsafe.Pointer(&source)))
+	if uint32(status) != 0 {
+		return ""
+	}
+	return windows.UTF16ToString(source.name[:])
+}
+
+// Names belong to sources, but the white level belongs to a physical target.
+// Resolve an unrelated source independently. Then check every path of the
+// selected source by adapter and ID, including any mirrored displays.
+func whiteLevelTarget(name string, paths []displayConfigPath, sourceName func(displayConfigEndpoint) string) (displayConfigEndpoint, bool) {
+	var source, target displayConfigEndpoint
+	found := false
+	for _, path := range paths {
+		id := path.source.endpoint
+		if !strings.EqualFold(sourceName(id), name) {
+			continue
+		}
+		if found && source != id {
+			return displayConfigEndpoint{}, false
+		}
+		source, found = id, true
+	}
+	if !found {
+		return displayConfigEndpoint{}, false
+	}
+	found = false
+	for _, path := range paths {
+		if path.source.endpoint != source {
+			continue
+		}
+		if path.target.available == 0 || found && target != path.target.endpoint {
+			return displayConfigEndpoint{}, false
+		}
+		target, found = path.target.endpoint, true
+	}
+	return target, found
 }
 
 func activeDisplayPaths() []displayConfigPath {

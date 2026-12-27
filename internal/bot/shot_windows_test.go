@@ -4,14 +4,21 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image"
+	"image/color"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"clicker-heroes-bot/internal/windowcapture"
+
+	"github.com/go-vgo/robotgo"
 	"golang.org/x/sys/windows"
 )
 
@@ -19,8 +26,8 @@ import (
 // This test runs only on the disposable desktop of the Windows build job.
 func TestWindowsWindowedShot(t *testing.T) {
 	exe := os.Getenv("CH_TEST_BOT_EXE")
-	if os.Getenv("GITHUB_ACTIONS") != "true" || exe == "" {
-		t.Skip("requires the built bot on a Windows Actions runner")
+	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || exe == "" {
+		t.Skip("requires the built bot on a GitHub-hosted Windows runner")
 	}
 	if err := capturePreflight(); err != nil {
 		t.Fatal(err)
@@ -35,7 +42,7 @@ func TestWindowsWindowedShot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	script := filepath.Join("..", "..", "scripts", "test-windows-shot.ps1")
 	form := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-File", script, "-Fixture", path)
@@ -87,6 +94,132 @@ func TestWindowsWindowedShot(t *testing.T) {
 		t.Fatalf("shot -windowed: %v: %s", err, out)
 	}
 	checkShotPixels(t, "saved viewport", loadTestImage(t, result), want)
+	t.Run("pause", func(t *testing.T) { checkWindowsPause(t, ctx, scene, exe) })
+	t.Run("gestures", func(t *testing.T) { checkWindowsGestures(t, ctx, scene, ready) })
+}
+
+func checkWindowsGestures(t *testing.T, ctx context.Context, scene nativeScene, events *bufio.Scanner) {
+	t.Helper()
+	capture := screenCapture{windowed: true}
+	defer capture.close()
+	next := func(stage string) *viewportImage {
+		t.Helper()
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		afterInput := stage != "initial"
+		capture.afterInput = afterInput
+		barrier := time.Now()
+		idle := 0
+		for {
+			img, err := capture.capture(wait)
+			if errors.Is(err, windowcapture.ErrNoFreshFrame) {
+				idle++
+				continue
+			}
+			if err != nil {
+				t.Fatalf("%s capture after %d idle polls: %v", stage, idle, err)
+			}
+			shot := img.(*viewportImage)
+			if !shot.verifiedContext() || shot.geometry.Scene != scene {
+				t.Fatalf("lost fixture geometry or HUD: %s", shot.reason)
+			}
+			if afterInput && !shot.taken.After(barrier) {
+				t.Fatal("bot accepted a frame from before the post-input request")
+			}
+			return shot
+		}
+	}
+	shot := next("initial")
+	for _, step := range []struct {
+		kind     string
+		from, to image.Point
+		marker   color.RGBA
+	}{
+		{"click", image.Pt(389, 192), image.Pt(389, 192), color.RGBA{R: 255, B: 255, A: 255}},
+		{"drag", image.Pt(395, 146), image.Pt(443, 194), color.RGBA{G: 255, B: 255, A: 255}},
+	} {
+		input := bindViewportInput(ctx, heroInput{}, shot.geometry)
+		var err error
+		if step.kind == "click" {
+			err = input.click(step.from)
+		} else {
+			err = input.drag(step.from, step.to)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", step.kind, err)
+		}
+		if !events.Scan() {
+			t.Fatalf("no %s event from fixture: %v", step.kind, events.Err())
+		}
+		var kind string
+		var down, up image.Point
+		_, err = fmt.Sscan(events.Text(), &kind, &down.X, &down.Y, &up.X, &up.Y)
+		if err != nil || kind != step.kind || down != step.from || absDiff(up.X, step.to.X) > 1 || absDiff(up.Y, step.to.Y) > 1 {
+			t.Fatalf("fixture received %q, want %s from %v to %v", events.Text(), step.kind, step.from, step.to)
+		}
+		shot = next(step.kind)
+		r, g, b := rgb(shot.At(476, 216))
+		if absDiff(r, int(step.marker.R)) > 6 || absDiff(g, int(step.marker.G)) > 6 || absDiff(b, int(step.marker.B)) > 6 {
+			t.Fatalf("first frame after %s has marker %v, want %v", step.kind, shot.At(476, 216), step.marker)
+		}
+	}
+}
+
+// Drive the shipped process through its real Windows F8 hook. The fixture
+// must still own the foreground before each key. A second viewport log
+// proves that resume opened a fresh capture session.
+func checkWindowsPause(t *testing.T, ctx context.Context, scene nativeScene, exe string) {
+	t.Helper()
+	run := exec.CommandContext(ctx, exe, "-mode", "run", "-windowed", "-duration", "7s")
+	run.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	out, err := run.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	run.Stderr = &stderr
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	viewport := "viewport: window=" + scene.Window + " "
+	steps := []struct {
+		prefix string
+		toggle bool
+	}{
+		{"paused; press F8", true},
+		{"resumed", false}, {viewport, true}, {"paused: F8", true},
+		{"resumed", false}, {viewport, true}, {"paused: F8", false},
+	}
+	lines := bufio.NewScanner(out)
+	var log strings.Builder
+	stage := 0
+	for lines.Scan() {
+		line := lines.Text()
+		fmt.Fprintln(&log, line)
+		if stage == len(steps) || !strings.HasPrefix(line, steps[stage].prefix) {
+			continue
+		}
+		toggle := steps[stage].toggle
+		stage++
+		if toggle {
+			// hook.Start returns before the Windows hook thread is ready.
+			if err := waitInput(ctx, 250*time.Millisecond); err != nil {
+				t.Error(err)
+				break
+			}
+			if current, err := readNativeScene(); err != nil || current != scene {
+				t.Error("test form lost foreground before F8")
+				break
+			}
+			if err := robotgo.KeyTap("f8"); err != nil {
+				t.Error(err)
+				break
+			}
+		}
+	}
+	if err := run.Wait(); err != nil || lines.Err() != nil || stage != len(steps) {
+		t.Fatalf("F8 sequence stopped at step %d: %v %v %s %s", stage, err, lines.Err(), log.String(), stderr.String())
+	}
 }
 
 func checkShotPixels(t *testing.T, name string, got, want image.Image) {

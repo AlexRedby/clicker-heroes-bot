@@ -112,7 +112,15 @@ func (s *wgcStream) start(ctx context.Context, pid uint32, monitor int, bounds i
 	if err := s.gpu.init(adapter, crop, format); err != nil {
 		return err
 	}
-	s.pool, err = createPool(s.gpu.winRT, format, s.size)
+	return s.startSession(ctx)
+}
+
+func (s *wgcStream) startSession(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	var err error
+	s.pool, err = createPool(s.gpu.winRT, s.gpu.format, s.size)
 	if err != nil {
 		return err
 	}
@@ -123,7 +131,7 @@ func (s *wgcStream) start(ctx context.Context, pid uint32, monitor int, bounds i
 	if err := s.validate(ctx); err != nil {
 		return err
 	}
-	s.timing.barrier = s.now()
+	s.timing.barrier = max(s.timing.barrier, s.now())
 	hr, _, _ := syscall.SyscallN(s.session.vt[sessionStart], s.session.ptr())
 	if err := checkHR("StartCapture", hr); err != nil {
 		return err
@@ -165,8 +173,7 @@ func (s *wgcStream) Close() {
 		return
 	}
 	s.closed = true
-	s.session.close()
-	s.pool.close()
+	s.stopSession()
 	s.item.release()
 	s.gpu.close()
 	s.factory.release()
@@ -174,6 +181,12 @@ func (s *wgcStream) Close() {
 		windows.CloseHandle(s.process)
 	}
 	leaveWinRT()
+}
+
+func (s *wgcStream) stopSession() {
+	s.session.close()
+	s.pool.close()
+	s.session, s.pool = nil, nil
 }
 
 func (s *wgcStream) Capture(ctx context.Context, afterInput bool) (_ Frame, err error) {
@@ -198,10 +211,7 @@ func (s *wgcStream) Capture(ctx context.Context, afterInput bool) (_ Frame, err 
 		return Frame{}, err
 	}
 	if s.gpu.format == dxgiRGBA16F && time.Since(s.colorChecked) >= time.Second {
-		white := sdrWhiteLevel(s.layout.Monitor)
-		if s.gpu.transfer == nil || s.gpu.transfer.white != white {
-			s.gpu.transfer = newScRGBTransfer(white)
-		}
+		s.gpu.updateWhite(sdrWhiteLevel(s.layout.Monitor))
 		s.colorChecked = time.Now()
 	}
 	started := time.Now()
@@ -215,19 +225,21 @@ func (s *wgcStream) Capture(ctx context.Context, afterInput bool) (_ Frame, err 
 		if !errors.Is(err, ErrNoFreshFrame) {
 			return frame, err
 		}
-		// Static windows can stop producing frames. Recreate the same pool
-		// after releasing all samples, without weakening the input barrier.
+		// Recreating only the pool doesn't request a frame from a window
+		// that has stopped repainting. Restart capture on the same item,
+		// retaining the device, owner, crop and last delivered timestamp.
 		now := time.Now()
 		if s.timing.shouldRefresh(started, now) {
 			if err := s.validate(wait); err != nil {
 				return Frame{}, err
 			}
-			hr, _, _ := syscall.SyscallN(s.pool.vt[poolRecreate], s.pool.ptr(), s.gpu.winRT.ptr(),
-				uintptr(s.gpu.format), poolDepth, s.size.packed())
-			if err := checkHR("Direct3D11CaptureFramePool.Recreate", hr); err != nil {
+			s.stopSession()
+			// The short idle poll may expire during setup. Only the outer
+			// request can abort it and invalidate the stream.
+			if err := s.startSession(ctx); err != nil {
 				return Frame{}, err
 			}
-			s.timing.lastRefresh = now
+			s.timing.lastRefresh = time.Now()
 		}
 		select {
 		case <-wait.Done():
@@ -241,7 +253,7 @@ func (s *wgcStream) poll(ctx context.Context) (Frame, error) {
 	if err != nil {
 		return Frame{}, err
 	}
-	if err := context.Cause(ctx); err != nil {
+	if err := s.timing.waitForDisplay(ctx, source, s.now); err != nil {
 		return Frame{}, err
 	}
 	img, err := s.gpu.image()
@@ -289,14 +301,14 @@ func (s *wgcStream) stageLatest(ctx context.Context) (float64, error) {
 			return 0, err
 		}
 		seconds := float64(stamp) / 1e7
-		if seconds <= source || !s.timing.accepts(seconds, s.now()) {
+		if seconds <= source || !s.timing.canStage(seconds, s.now()) {
 			frame.close()
 			continue
 		}
 		latest.close()
 		latest, source = frame, seconds
 	}
-	if latest == nil || !s.timing.accepts(source, s.now()) {
+	if latest == nil || !s.timing.canStage(source, s.now()) {
 		return 0, ErrNoFreshFrame
 	}
 	if err := context.Cause(ctx); err != nil {

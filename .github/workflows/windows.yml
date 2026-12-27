@@ -43,10 +43,17 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           go test -count=1 -v ./internal/windowcapture 2>&1 | Tee-Object -Variable report
           $status = $LASTEXITCODE
+          foreach ($name in 'TestWindowsGraphicsCapture', 'TestWindowsPrimaryMonitor', 'TestD3D11Readback', 'TestD3D11ReadbackFP16') {
+            $passed = $report -match "^--- PASS: $name "
+            if ($passed) {
+              Write-Output "::notice title=Native capture::$passed"
+            } else {
+              Write-Output "::error title=Native capture::$name did not pass"
+              $status = 1
+            }
+          }
           foreach ($line in $report) {
-            if ($line -match '^--- (PASS|SKIP|FAIL): Test(WindowsGraphicsCapture|WindowsPrimaryMonitor|D3D11Readback) ') {
-              Write-Output "::notice title=Native capture::$line"
-            } elseif ($line -match '^\s*\w+_test\.go:\d+:' -or $line -match '^\S+\.go:\d+:\d+:|^panic:|^Exception ') {
+            if ($line -match '^\s*\w+_test\.go:\d+:' -or $line -match '^\S+\.go:\d+:\d+:|^panic:|^Exception ') {
               Write-Output "::notice title=Capture diagnostics::$line"
             }
           }
@@ -103,22 +110,26 @@ jobs:
             exit 1
           }
           & $exe -mode help
-      - name: Capture the game fixture with the built bot
+      - name: Check window pixels, mouse input and F8 on the hosted desktop
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           $env:CH_TEST_BOT_EXE = Join-Path $env:RUNNER_TEMP 'clicker-heroes-bot.exe'
-          go test -count=1 -tags customenv -v -run '^TestWindowsWindowedShot$' ./internal/bot 2>&1 | Tee-Object -Variable report
+          $testExe = Join-Path $env:RUNNER_TEMP 'bot.test.exe'
+          go test -c -tags customenv -o $testExe ./internal/bot
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Set-Location internal/bot
+          & $testExe '-test.v' '-test.run=^TestWindowsWindowedShot$' '-test.count=3' '-test.timeout=3m' 2>&1 | Tee-Object -Variable report
           $status = $LASTEXITCODE
           if ($status -ne 0 -or !($report -match '^--- PASS: TestWindowsWindowedShot ')) {
-            $detail = ($report | Select-Object -Last 12) -join ' '
-            Write-Output "::error title=Windowed shot::$detail"
+            $detail = ($report | Select-Object -First 16) -join ' '
+            Write-Output "::error title=Windowed shot::Exit $status, $detail"
             exit 1
           }
-          Write-Output '::notice title=Windowed shot::Verified raw WGC pixels, HUD and viewport from the built bot'
+          Write-Output '::notice title=Windowed capture::Verified WGC, saved HUD, click and drag responses, post-input frames and F8 restart'
       - name: Test bot capture integration
         run: >-
           go test -count=1 -v -tags customenv
-          -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPauseInterruptsReadAndPreservesInGenerationStream|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
+          -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
           ./internal/bot
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision

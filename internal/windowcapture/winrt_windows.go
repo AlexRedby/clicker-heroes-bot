@@ -56,7 +56,6 @@ const (
 	itemForMonitor          = 4
 	itemSize                = 7
 	createFreeThreaded      = 6
-	poolRecreate            = 6
 	poolTryGetNextFrame     = 7
 	poolCreateSession       = 10
 	sessionStart            = 6

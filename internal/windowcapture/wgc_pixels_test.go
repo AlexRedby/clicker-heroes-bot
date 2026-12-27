@@ -96,12 +96,20 @@ func TestDecodeMappedScRGB(t *testing.T) {
 }
 
 func TestHDRDesktopSDRWhite(t *testing.T) {
-	// At 200 nits, scRGB (2.5, 1.25, 0.625) is the same SDR color as
-	// (1, 0.5, 0.25) at 80 nits. Actual HDR peaks retain their ratios.
-	src := []byte{0, 0x41, 0, 0x3d, 0, 0x39, 0, 0, 0, 0x49, 0, 0x45, 0, 0x41, 0, 0}
-	img, err := decodeMapped(src, image.Pt(2, 1), 16, dxgiRGBA16F, newScRGBTransfer(2.5))
-	if err != nil || !bytes.Equal(img.Pix, []byte{255, 188, 137, 255, 255, 188, 137, 255}) {
-		t.Fatalf("incorrect SDR white or peak mapping: %v, %v", img, err)
+	// (1.25, .625, .3125) falls below 200-nit white but above 80-nit
+	// white. The 10:5:2.5 highlight is above both and keeps its ratios.
+	src := []byte{0, 0x3d, 0, 0x39, 0, 0x35, 0, 0, 0, 0x49, 0, 0x45, 0, 0x41, 0, 0}
+	for _, tc := range []struct {
+		white float64
+		want  []byte
+	}{
+		{1, []byte{255, 188, 137, 255, 255, 188, 137, 255}},
+		{2.5, []byte{188, 137, 99, 255, 255, 188, 137, 255}},
+	} {
+		img, err := decodeMapped(src, image.Pt(2, 1), 16, dxgiRGBA16F, newScRGBTransfer(tc.white))
+		if err != nil || !bytes.Equal(img.Pix, tc.want) {
+			t.Fatalf("incorrect SDR white %v or peak mapping: %v, %v", tc.white, img, err)
+		}
 	}
 }
 

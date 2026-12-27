@@ -13,6 +13,7 @@ var ErrNoFreshFrame = errors.New("waiting for fresh game pixels")
 
 const (
 	maxFrameAge       = 250 * time.Millisecond
+	maxDisplayLead    = 50 * time.Millisecond
 	firstFrameTimeout = 3 * time.Second
 	idleRefreshDelay  = 150 * time.Millisecond
 	maxFrameBytes     = 128 << 20

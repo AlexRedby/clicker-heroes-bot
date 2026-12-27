@@ -57,6 +57,20 @@ type readback struct {
 	transfer                        *scRGBTransfer
 }
 
+// Keep the last reading across transient DisplayConfig failures on this
+// stream. A new monitor gets a new readback and its own initial estimate.
+func (r *readback) updateWhite(white float64, measured bool) {
+	if !measured {
+		if r.transfer != nil {
+			return
+		}
+		white = 1
+	}
+	if r.transfer == nil || r.transfer.white != white {
+		r.transfer = newScRGBTransfer(white)
+	}
+}
+
 func (r *readback) close() {
 	r.staging.release()
 	r.winRT.close()

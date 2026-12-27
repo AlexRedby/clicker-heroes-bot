@@ -61,22 +61,15 @@ func TestWindowsGraphicsCapture(t *testing.T) {
 	first := awaitWGCTestFrame(t, ctx, stream, window.bounds.Size(), 0, false)
 	saved := bytes.Clone(first.Image.Pix)
 
-	// Stop painting longer than the frame-age budget. Windows may produce
-	// another compositor sample or stay idle. Never re-date queued pixels.
+	// Stop painting longer than the frame-age budget. Even a completely
+	// static window must eventually supply a newly dated compositor sample.
 	fixture.frozen.Store(true)
 	time.Sleep(maxFrameAge + 100*time.Millisecond)
-	barrier := time.Now()
-	static, err := stream.Capture(ctx, true)
-	if err != nil && !errors.Is(err, ErrNoFreshFrame) {
-		t.Fatal(err)
-	}
-	if err == nil && (!static.Taken.After(barrier) || checkWGCTestPixels(static.Image, 0) != nil) {
-		t.Fatal("received a stale or incorrect static frame")
-	}
+	static := awaitWGCTestFrame(t, ctx, stream, window.bounds.Size(), 0, true)
 	fixture.palette.Store(1)
 	fixture.frozen.Store(false)
 	changed := awaitWGCTestFrame(t, ctx, stream, window.bounds.Size(), 1, true)
-	if !changed.Taken.After(first.Taken) || !bytes.Equal(first.Image.Pix, saved) {
+	if !changed.Taken.After(static.Taken) || !bytes.Equal(first.Image.Pix, saved) {
 		t.Fatal("the updated frame has an old timestamp or overwrote the first frame")
 	}
 
@@ -85,9 +78,31 @@ func TestWindowsGraphicsCapture(t *testing.T) {
 	if _, err := stream.Capture(ctx, false); err == nil || errors.Is(err, ErrNoFreshFrame) {
 		t.Fatalf("capture after closing = %v, want a terminal error", err)
 	}
+	// Reopening on pause/resume must also work if the source hasn't
+	// painted since the last session.
+	fixture.frozen.Store(true)
+	time.Sleep(maxFrameAge + 100*time.Millisecond)
+	// The pipeline's replacement reader can run on a different OS thread.
+	// This parent is still pinned, so a subtest exercises that handoff.
+	t.Run("replacement", func(t *testing.T) {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		restore, err := wgcTestPMv2()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer restore()
+		replacement, err := OpenWindow(ctx, pid, int64(window.hwnd), window.bounds, window.bounds.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer replacement.Close()
+		awaitWGCTestFrame(t, ctx, replacement, window.bounds.Size(), 1, false)
+	})
 	active := open(window)
 	defer active.Close()
 	awaitWGCTestFrame(t, ctx, active, window.bounds.Size(), 1, false)
+	fixture.frozen.Store(false)
 
 	resized := fixture.resize(t, ctx)
 	if resized.bounds.Size() == window.bounds.Size() {
@@ -111,9 +126,11 @@ func awaitWGCTestFrame(t *testing.T, ctx context.Context, stream Stream, size im
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var mismatch error
+	barrier := time.Now()
+	firstPoll := true
 	for ctx.Err() == nil {
-		barrier := time.Now()
-		frame, err := stream.Capture(ctx, afterInput)
+		frame, err := stream.Capture(ctx, firstPoll && afterInput)
+		firstPoll = false
 		if errors.Is(err, ErrNoFreshFrame) {
 			continue
 		}
