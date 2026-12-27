@@ -81,6 +81,28 @@ func TestMercenaryRecoveryConfirmationRejectsChangedPriceAndWallet(t *testing.T)
 	}
 }
 
+func TestMercenaryRecoveryRequiresTheExpectedPrompt(t *testing.T) {
+	paid := loadTestImage(t, "../../testdata/mercenary-revive.png")
+	b := paid.Bounds()
+	frame := gameFrame{image: paid, context: gameContext{known: true, mercenaries: true, mercenaryDialog: true, bounds: b}}
+	for _, step := range []mercenaryStep{confirmMercenaryRecovery, cancelMercenaryRecovery} {
+		a := gameAction{frame: frame, mercenary: mercenaryCommand{step: step, recovery: mercenaryRecoveryBury}}
+		if mercenaryActionStable(a, frame) {
+			t.Fatalf("step %d for burial passed on paid revival", step)
+		}
+	}
+
+	// Identical controls do not make No a safe escape from an unknown prompt.
+	unknown := image.NewRGBA(b)
+	draw.Draw(unknown, b, paid, b.Min, draw.Src)
+	message := image.Rectangle{Min: mercenaryPoint(b, 310, 406), Max: mercenaryPoint(b, 690, 470)}
+	draw.Draw(unknown, message, image.White, image.Point{}, draw.Src)
+	frame.image = unknown
+	if _, ok, err := navigationControl(frame, navigationRecovery); err != nil || ok {
+		t.Fatalf("declined a changed dialog after interruption: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestMercenaryRecoveryTraitsRequireKnownBonus(t *testing.T) {
 	for _, test := range []struct {
 		level, bonus string

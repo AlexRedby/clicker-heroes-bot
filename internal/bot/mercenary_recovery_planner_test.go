@@ -153,6 +153,18 @@ func TestMercenaryRecoveryExtraLifeIsUnsupported(t *testing.T) {
 	}
 }
 
+func TestMercenaryRecoveryDoesNotDeclineBonusLife(t *testing.T) {
+	now := time.Now()
+	_, dialog := recoveryPlannerContexts()
+	for _, active := range []bool{false, true} {
+		p := mercenaryPlanner{active: active}
+		p.observe(recoveryPromptObservation(1, now, dialog, mercenaryRecoveryExtraLife, mercenaryRecoveryBudget{}), now)
+		if a, ok := p.action(now); ok {
+			t.Fatalf("unexpected input in a bonus-life chooser: %+v", a.mercenary)
+		}
+	}
+}
+
 func TestMercenaryRecoveryF8OrphanDialogAndTimeoutClickNo(t *testing.T) {
 	now := time.Now()
 	rosterContext, dialogContext := recoveryPlannerContexts()

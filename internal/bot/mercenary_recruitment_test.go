@@ -66,6 +66,8 @@ func TestMercenaryRecruitmentEligibility(t *testing.T) {
 	c, _ := recoveryPlannerContexts()
 	dialog := c
 	dialog.questDialog = true
+	im := loadTestImage(t, "../../testdata/mercenary-quests.png")
+	dialog.bounds = im.Bounds()
 	offers := []mercenaryQuest{{reward: "recruitment", duration: 8 * time.Hour}, {reward: "rubies", duration: 4 * time.Hour}, {reward: "gold", duration: time.Hour}}
 	for _, tc := range []struct {
 		vacancy, running bool
@@ -80,14 +82,21 @@ func TestMercenaryRecruitmentEligibility(t *testing.T) {
 			}
 			p.sent(open, now)
 			now = now.Add(time.Second)
-			p.observe(mercenaryObservation{frame: mercenaryPlannerFrame(uint64(2+i*2), now, dialog), readable: true, selected: -1, quests: offers}, now)
+			p.observe(mercenaryObservation{frame: gameFrame{id: uint64(2 + i*3), at: now, context: dialog, image: im}, readable: true, selected: -1, quests: offers}, now)
 			a, ok := p.action(now)
 			if !ok || a.mercenary.step != selectMercenaryQuest || a.mercenary.quest != want {
 				t.Fatalf("case %+v round %d selected %+v", tc, i, a.mercenary)
 			}
 			p.sent(a, now)
 			now = now.Add(time.Second)
-			p.captured(mercenaryPlannerFrame(uint64(3+i*2), now, c), now)
+			p.observe(mercenaryObservation{frame: gameFrame{id: uint64(3 + i*3), at: now, context: dialog, image: im}, readable: true, selected: want, okay: mercenaryPoint(dialog.bounds, 710, 480), quests: offers}, now)
+			confirm, ok := p.action(now)
+			if !ok || confirm.mercenary.step != confirmMercenaryQuest {
+				t.Fatal("missing confirmation")
+			}
+			p.sent(confirm, now)
+			now = now.Add(time.Second)
+			p.captured(mercenaryPlannerFrame(uint64(4+i*3), now, c), now)
 		}
 	}
 }

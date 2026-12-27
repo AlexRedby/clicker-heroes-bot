@@ -2075,7 +2075,7 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 	if input.bind != nil && !a.restoresFocus() {
 		input = input.bind(geometry)
 	} else if primary && !a.restoresFocus() {
-		// Recheck before each gesture, including the second click of a quest.
+		// Recheck before each gesture, including a combined Collect and Start Quest.
 		input = bindNativeInput(ctx, input, geometry, func() (nativeScene, error) {
 			if focusChanged() {
 				return nativeScene{}, errInputContext
@@ -2215,9 +2215,6 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 					return err
 				}
 			}
-			if a.mercenary.step == selectMercenaryQuest {
-				return nil
-			}
 			return input.move(parkPoint(a.frame.context.bounds))
 		case placeOwnedClicker:
 			if err := placeAutoClicker(ctx, input, a.clicker); err != nil {
@@ -2253,24 +2250,6 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 		}
 		return fmt.Errorf("unknown game action %d", a.kind)
 	})
-	if acted && err == nil && a.kind == handleMercenary && a.mercenary.step == selectMercenaryQuest {
-		// Okay is fixed. Wait outside the input lock so F8 can cancel the second click.
-		if err := waitInput(ctx, 300*time.Millisecond); err != nil {
-			return false, nil
-		}
-		acted, err = p.controls.runClick(ctx, a.frame.generation, func() error {
-			if p.frame.context != a.frame.context {
-				return errInputContext
-			}
-			if focusChanged() {
-				return errInputContext
-			}
-			if err := input.click(mercenaryPoint(a.frame.context.bounds, 710, 500)); err != nil {
-				return err
-			}
-			return input.move(parkPoint(a.frame.context.bounds))
-		})
-	}
 	if errors.Is(err, errInputContext) {
 		if p.options.windowed || primary {
 			return false, err

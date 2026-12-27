@@ -21,6 +21,11 @@ type mercenaryRecoveryPrompt struct {
 	yes, no image.Point
 }
 
+// On the bonus-life chooser, No leads to a paid revival instead of canceling.
+func (m mercenaryRecoveryMethod) canDecline() bool {
+	return m == mercenaryRecoveryRubies || m == mercenaryRecoveryBury
+}
+
 func mercenaryRecoveryDialog(screen image.Image) bool {
 	return mercenaryRecoveryDialogMethod(screen) != mercenaryRecoverySkip
 }

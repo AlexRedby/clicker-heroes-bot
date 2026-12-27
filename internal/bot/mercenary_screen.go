@@ -23,7 +23,7 @@ var mercenaryTabScale struct {
 	image image.Image
 }
 
-func mercenaryTemplate(screen image.Image, region image.Rectangle, name string, originalSize image.Point) bool {
+func mercenaryTemplate(screen image.Image, region image.Rectangle, name string, originalSizes ...image.Point) bool {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return false
 	}
@@ -44,12 +44,17 @@ func mercenaryTemplate(screen image.Image, region image.Rectangle, name string, 
 		return false
 	}
 	defer icon.Close()
-	size := image.Pt(max(1, screen.Bounds().Dx()*originalSize.X/2560), max(1, screen.Bounds().Dy()*originalSize.Y/1440))
-	if region.Dx() < size.X || region.Dy() < size.Y {
-		return false
+	for _, originalSize := range originalSizes {
+		size := image.Pt(max(1, screen.Bounds().Dx()*originalSize.X/2560), max(1, screen.Bounds().Dy()*originalSize.Y/1440))
+		if region.Dx() < size.X || region.Dy() < size.Y {
+			continue
+		}
+		score, err := vision.TemplateScore(scene, icon, size)
+		if err == nil && score >= .87 {
+			return true
+		}
 	}
-	score, err := vision.TemplateScore(scene, icon, size)
-	return err == nil && score >= .87
+	return false
 }
 
 func mercenaryTabSelected(screen image.Image) bool {
@@ -76,8 +81,80 @@ func mercenaryQuestDialog(screen image.Image) bool {
 		return false
 	}
 	b := screen.Bounds()
-	// Match the specific title, not just a cream modal with purple text.
-	return mercenaryTemplate(screen, image.Rectangle{Min: mercenaryPoint(b, 278, 91), Max: mercenaryPoint(b, 722, 131)}, "mercenaries/quest-title.png", image.Pt(1105, 43))
+	anchor := mercenaryPoint(b, 275, 113)
+	r, g, blue := rgb(screen.At(anchor.X, anchor.Y))
+	if r < 235 || g < 235 || blue < 180 || blue > 240 {
+		return false
+	}
+	// The same title is slightly narrower in the Clickmas capture.
+	return mercenaryTemplate(screen, image.Rectangle{Min: mercenaryPoint(b, 278, 91), Max: mercenaryPoint(b, 722, 131)},
+		"mercenaries/quest-title.png", image.Pt(1105, 43), image.Pt(1080, 43))
+}
+
+const mercenaryRegularQuests = 4
+
+func mercenaryQuestStarts(screen image.Image) []int {
+	// The extra card is blue even while another choice dims it. In the
+	// four-card layout the same spot lies on the brown first card.
+	p := mercenaryPoint(screen.Bounds(), 580, 225)
+	r, g, blue := rgb(screen.At(p.X, p.Y))
+	if blue > g+8 && g > r+4 {
+		return []int{126, 277, 428, 579, 730}
+	}
+	return []int{202, 353, 505, 656}
+}
+
+func mercenaryQuestTextRegion(b image.Rectangle, start int) image.Rectangle {
+	return image.Rectangle{Min: mercenaryPoint(b, 258, start+7), Max: mercenaryPoint(b, 595, start+130)}
+}
+
+func mercenaryQuestPoint(b image.Rectangle, start int) image.Point {
+	return mercenaryPoint(b, 400, start+70)
+}
+
+func mercenaryQuestBright(screen image.Image, start int) bool {
+	// Only the selected card keeps its color after a selection.
+	p := mercenaryPoint(screen.Bounds(), 580, start+100)
+	r, g, blue := rgb(screen.At(p.X, p.Y))
+	return r >= 60 && g >= 35 && blue >= 25
+}
+
+func mercenaryQuestOkayPoint(screen image.Image) (image.Point, bool) {
+	if screen == nil {
+		return image.Point{}, false
+	}
+	b := screen.Bounds()
+	// This band lies inside Okay and above Reroll in both dialog states.
+	const safeY = 480
+	for _, x := range []int{680, 740} {
+		p := mercenaryPoint(b, x, safeY)
+		r, g, blue := rgb(screen.At(p.X, p.Y))
+		if g < 185 || g-r < 45 || g-blue < 55 {
+			return image.Point{}, false
+		}
+	}
+	return mercenaryPoint(b, 710, safeY), true
+}
+
+func mercenaryOkayRegion(b image.Rectangle) image.Rectangle {
+	return image.Rectangle{Min: mercenaryPoint(b, 668, 468), Max: mercenaryPoint(b, 754, 527)}
+}
+
+func readMercenaryQuestOkay(ctx context.Context, screen image.Image) (image.Point, error) {
+	point, ok := mercenaryQuestOkayPoint(screen)
+	if !ok {
+		return image.Point{}, fmt.Errorf("mercenary Okay button absent")
+	}
+	b := screen.Bounds()
+	region := mercenaryOkayRegion(b)
+	raw, err := readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, 170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+	if err != nil {
+		return image.Point{}, err
+	}
+	if strings.TrimSpace(raw) != "Okay" {
+		return image.Point{}, fmt.Errorf("unreadable mercenary Okay button %q", raw)
+	}
+	return point, nil
 }
 
 var mercenaryTabRegion = image.Rect(468, 136, 512, 160)
@@ -433,17 +510,20 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 		out.readable = true
 		return out, nil
 	}
-	out.quests = make([]mercenaryQuest, 4)
+	starts := mercenaryQuestStarts(screen)
+	firstRegular := len(starts) - mercenaryRegularQuests
+	out.quests = make([]mercenaryQuest, len(starts))
 	bright := 0
-	for i, start := range []int{202, 353, 505, 656} {
-		// The selected card stays brown; all other cards turn almost black.
-		r, g, blue := rgb(screen.At(b.Min.X+w*58/100, b.Min.Y+h*(start+100)/1000))
-		if r < 60 || g < 35 || blue < 25 {
+	for i, start := range starts {
+		if !mercenaryQuestBright(screen, start) {
 			continue
 		}
 		bright++
 		out.selected = i
-		region := image.Rectangle{Min: mercenaryPoint(b, 258, start+7), Max: mercenaryPoint(b, 595, start+130)}
+		if i < firstRegular {
+			continue
+		}
+		region := mercenaryQuestTextRegion(b, start)
 		raw, err := readGameText(ctx, screen, region, max(2, 4096/w), 6, 170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+% .:")
 		if err != nil {
 			return out, err
@@ -466,20 +546,20 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 		if !ok {
 			return out, fmt.Errorf("unrecognized mercenary duration %q", raw)
 		}
-		out.quests[i] = mercenaryQuest{reward: reward, duration: duration, point: mercenaryPoint(b, 400, start+70)}
+		out.quests[i] = mercenaryQuest{reward: reward, duration: duration, point: mercenaryQuestPoint(b, start)}
 	}
 	switch bright {
-	case 4:
+	case len(starts):
 		out.selected = -1
 	case 1:
-		raw, err := readGameText(ctx, screen, image.Rectangle{Min: mercenaryPoint(b, 668, 468), Max: mercenaryPoint(b, 754, 527)}, max(2, 4096/w), 7, 170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+		if out.selected < firstRegular {
+			return out, fmt.Errorf("unsupported seasonal mercenary quest selected")
+		}
+		var err error
+		out.okay, err = readMercenaryQuestOkay(ctx, screen)
 		if err != nil {
 			return out, err
 		}
-		if strings.TrimSpace(raw) != "Okay" {
-			return out, fmt.Errorf("unreadable mercenary Okay button %q", raw)
-		}
-		out.okay = mercenaryPoint(b, 710, 500)
 	default:
 		return out, fmt.Errorf("ambiguous mercenary selection: %d bright cards", bright)
 	}

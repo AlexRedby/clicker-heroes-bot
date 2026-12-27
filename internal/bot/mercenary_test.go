@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,9 +115,12 @@ func TestMercenaryPolicyAndConfirmedCycle(t *testing.T) {
 	step(openMercenaries, merc)
 	dialog := mercenaryObservation{frame: gameFrame{context: gameContext{known: true, mercenaries: true, questDialog: true, bounds: bounds}}, selected: -1, readable: true,
 		quests: []mercenaryQuest{{reward: "gold", duration: 2 * time.Hour, point: image.Pt(1000, 390)}, {reward: "gold", duration: 4 * time.Hour, point: image.Pt(1000, 600)}}}
+	dialog.frame.image = loadTestImage(t, "../../testdata/mercenary-quests.png")
 	step(claimAndOpenMercenaryQuest, dialog)
 	merc.collect, merc.start = nil, nil
-	a := step(selectMercenaryQuest, merc)
+	dialog.selected, dialog.okay = 0, mercenaryPoint(bounds, 710, 480)
+	a := step(selectMercenaryQuest, dialog)
+	step(confirmMercenaryQuest, merc)
 	if a.mercenary.quest != 0 {
 		t.Fatalf("wrong quest: %+v", a)
 	}
@@ -168,6 +170,7 @@ func TestMercenaryInterruptedDialogAndPipelineGuards(t *testing.T) {
 
 	// Changed offer text invalidates the original selection decision.
 	a.mercenary.step = selectMercenaryQuest
+	a.point = mercenaryPoint(screen.Bounds(), 400, 272)
 	changed := image.NewRGBA(screen.Bounds())
 	draw.Draw(changed, changed.Bounds(), screen, screen.Bounds().Min, draw.Src)
 	region := image.Rectangle{Min: mercenaryPoint(screen.Bounds(), 255, 209), Max: mercenaryPoint(screen.Bounds(), 595, 799)}
@@ -398,6 +401,7 @@ func TestMercenaryFastClaimAndSingleSweep(t *testing.T) {
 	observe(roster)
 	dialog := mercenaryObservation{frame: gameFrame{context: gameContext{known: true, mercenaries: true, questDialog: true, bounds: bounds}}, readable: true,
 		quests: []mercenaryQuest{{reward: "rubies", duration: time.Hour, point: image.Pt(1000, 390)}}}
+	questFrame := loadTestImage(t, "../../testdata/mercenary-quests.png")
 	for i := 0; i < 5; i++ {
 		row := roster.collect[0]
 		a := send(claimAndOpenMercenaryQuest)
@@ -413,14 +417,18 @@ func TestMercenaryFastClaimAndSingleSweep(t *testing.T) {
 			t.Fatal("F8 allowed a queued claim/start pair")
 		}
 		dialog.selected, dialog.okay = -1, image.Point{}
+		dialog.frame.image = questFrame
 		observe(dialog)
 		send(selectMercenaryQuest)
+		dialog.selected, dialog.okay = 0, mercenaryPoint(bounds, 710, 480)
+		observe(dialog)
+		send(confirmMercenaryQuest)
 		roster.collect = roster.collect[1:]
 		id++
 		now = now.Add(300 * time.Millisecond)
 		frame := roster.frame
 		frame.id, frame.at = id, now
-		p.captured(frame, now) // No button, selected-card or timer observation.
+		p.captured(frame, now) // Closing the quest does not require roster OCR.
 		if p.needsRead(frame.context) {
 			t.Fatal("completed quest requested another roster OCR")
 		}
@@ -457,56 +465,127 @@ func TestMercenaryFastClaimAndSingleSweep(t *testing.T) {
 	send(returnToHeroes)
 }
 
-func TestMercenarySelectionUsesDelayedFixedOkay(t *testing.T) {
-	for _, cancel := range []string{"", "F8", "window", "resize"} {
-		t.Run(cancel, func(t *testing.T) {
-			bounds := image.Rect(0, 0, 2560, 1440)
-			a := gameAction{kind: handleMercenary, point: image.Pt(1000, 390), mercenary: mercenaryCommand{step: selectMercenaryQuest},
-				frame: gameFrame{context: gameContext{known: true, mercenaries: true, questDialog: true, bounds: bounds, window: "game"}}}
-			var window atomic.Value
-			window.Store("game")
-			selected := make(chan struct{}, 1)
+func TestMercenaryConfirmationNeedsFreshMatchingSelection(t *testing.T) {
+	before := mercenarySeasonalScreen(t, -1)
+	selected := mercenarySeasonalScreen(t, 1)
+	changed := mercenarySeasonalScreen(t, 3)
+	b := before.Bounds()
+	c := gameContext{known: true, mercenaries: true, questDialog: true, bounds: b, window: "game"}
+	q := mercenaryQuest{reward: "recruitment", duration: 8 * time.Hour, point: mercenaryPoint(b, 400, 347)}
+	offers := []mercenaryQuest{{}, q, {}, {reward: "rubies", duration: 2 * time.Hour, point: mercenaryPoint(b, 400, 649)}, {}}
+	okay := mercenaryPoint(b, 710, 480)
+	for _, change := range []string{"none", "early", "miss", "F8", "other card", "other reward", "other amount", "late OCR", "missing Okay", "stale", "refocus", "closed"} {
+		t.Run(change, func(t *testing.T) {
+			now := time.Now()
+			o := mercenaryObservation{frame: gameFrame{id: 1, at: now, context: c, image: before}, readable: true, selected: -1, quests: append([]mercenaryQuest(nil), offers...)}
+			window := "game"
 			var clicks []image.Point
-			var selectedAt, okayAt time.Time
-			input := heroInput{click: func(point image.Point) error {
-				clicks = append(clicks, point)
-				if len(clicks) == 1 {
-					selectedAt = time.Now()
-					selected <- struct{}{}
-				} else {
-					okayAt = time.Now()
+			input := heroInput{click: func(p image.Point) error { clicks = append(clicks, p); return nil }, move: func(image.Point) error { return nil }}
+			p := newGamePipeline(&pauseControl{}, input, pipelineReaders{window: func() string { return window }}, pipelineOptions{mercenaries: true})
+			p.frame = o.frame
+			m := &p.mercenary
+			m.active, m.vacancy, m.questRow = true, true, image.Pt(700, 300)
+			m.observe(o, now)
+			a, ok := m.action(now)
+			if !ok || a.mercenary.step != selectMercenaryQuest || !mercenaryActionStable(a, p.frame) {
+				t.Fatal("missing recruit selection")
+			}
+			if acted, err := p.execute(t.Context(), a); err != nil || !acted || len(clicks) != 1 || clicks[0] != q.point {
+				t.Fatalf("expected only the card click, got %v (%v)", clicks, err)
+			}
+			p.actionCompleted(actionResult{action: a, acted: true}, now)
+			if m.recruiting || !m.needsRead(c) {
+				t.Fatal("no fresh selection requested")
+			}
+			now = now.Add(time.Second)
+			o.frame.id++
+			o.frame.at = now
+			if change == "early" || change == "miss" {
+				m.observe(o, now)
+				if _, ok := m.action(now); ok || !m.needsRead(c) {
+					t.Fatal("missed selection must not click Reroll or block a new observation")
 				}
-				return nil
-			}, move: func(image.Point) error { return nil }}
-			p := newGamePipeline(&pauseControl{}, input, pipelineReaders{window: func() string { return window.Load().(string) }}, pipelineOptions{})
-			p.frame = a.frame
-			done := make(chan actionResult, 1)
-			go func() {
-				acted, err := p.execute(context.Background(), a)
-				done <- actionResult{acted: acted, err: err}
-			}()
-			<-selected
-			switch cancel {
-			case "F8":
+				if change == "miss" {
+					m.captured(o.frame, now.Add(6*time.Second))
+					if a, ok := m.action(now.Add(6 * time.Second)); !ok || a.mercenary.step != closeMercenaryQuest {
+						t.Fatal("did not safely close after timeout")
+					}
+					return
+				}
+				o.frame.id++
+			}
+			o.selected, o.okay, o.frame.image = 1, okay, selected
+			switch change {
+			case "other card":
+				o.selected, o.frame.image = 3, changed
+			case "other reward":
+				o.quests[1].reward = "relics"
+			case "other amount":
+				im := image.NewRGBA(b)
+				draw.Draw(im, b, selected, b.Min, draw.Src)
+				amount := image.Rectangle{Min: mercenaryPoint(b, 317, 288), Max: mercenaryPoint(b, 354, 309)}
+				draw.Draw(im, amount, image.White, image.Point{}, draw.Src)
+				o.frame.image = im
+			case "late OCR":
+				now = now.Add(5 * time.Second)
+			case "missing Okay":
+				o.okay = image.Point{}
+			case "closed":
+				o.frame.context.questDialog = false
+			}
+			p.frame = o.frame
+			m.observe(o, now)
+			a, ok = m.action(now)
+			switch change {
+			case "other card", "other reward", "other amount", "late OCR", "missing Okay":
+				if !ok || a.mercenary.step != closeMercenaryQuest {
+					t.Fatal("unexpected selection did not close")
+				}
+				return
+			case "closed":
+				if m.recruiting || m.choice != nil || m.questRow != (image.Point{}) {
+					t.Fatal("unconfirmed closure counted as a hire")
+				}
+				return
+			}
+			if !ok || a.mercenary.step != confirmMercenaryQuest || a.point != okay || !mercenaryActionStable(a, p.frame) {
+				t.Fatal("no safe confirmation")
+			}
+			if change == "stale" {
+				for _, im := range []image.Image{before, changed} {
+					p.frame.image = im
+					if mercenaryActionStable(a, p.frame) {
+						t.Fatal("lost selection still allowed Okay")
+					}
+				}
+				return
+			}
+			if change == "F8" {
 				p.controls.toggle()
-			case "window":
-				window.Store("elsewhere")
-			case "resize":
-				p.controls.runClick(context.Background(), a.frame.generation, func() error {
-					p.frame.context.bounds.Max.X--
-					return nil
-				})
+				p.reset(p.controls.snapshot())
 			}
-			result := <-done
-			if result.err != nil || result.acted != (cancel == "") {
-				t.Fatalf("acted=%t err=%v", result.acted, result.err)
+			if change == "refocus" {
+				window = "elsewhere"
 			}
-			if cancel != "" {
-				if len(clicks) != 1 {
-					t.Fatal("cancelled selection still clicked Okay")
+			acted, err := p.execute(t.Context(), a)
+			if change == "F8" || change == "refocus" {
+				if acted || len(clicks) != 1 || m.recruiting {
+					t.Fatal("interrupted selection confirmed")
 				}
-			} else if len(clicks) != 2 || clicks[1] != mercenaryPoint(bounds, 710, 500) || okayAt.Sub(selectedAt) < 300*time.Millisecond {
-				t.Fatalf("Okay clicked without fixed coordinates/delay: clicks=%v gap=%v", clicks, okayAt.Sub(selectedAt))
+				return
+			}
+			if !acted || err != nil || len(clicks) != 2 || clicks[1] != okay {
+				t.Fatalf("expected one safe Okay, got %v (%v)", clicks, err)
+			}
+			p.actionCompleted(actionResult{action: a, acted: true}, now)
+			if m.needsRead(c) || m.recruiting || m.choice != nil {
+				t.Fatal("must wait for the pending dialog to close")
+			}
+			o.frame.id++
+			o.frame.context.questDialog = false
+			m.captured(o.frame, now.Add(time.Second))
+			if !m.recruiting || m.pending != nil || m.questRow != (image.Point{}) {
+				t.Fatal("recruitment not recorded after dialog closed")
 			}
 		})
 	}

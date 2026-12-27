@@ -305,7 +305,7 @@ func TestMercenaryQuestOCR(t *testing.T) {
 			if !o.readable || o.selected != tc.selected || (o.okay != (image.Point{})) != wantOkay {
 				t.Fatalf("%s scale%d observation=%+v", tc.path, scale, o)
 			}
-			if wantOkay && o.okay != mercenaryPoint(o.frame.image.Bounds(), 710, 500) {
+			if wantOkay && o.okay != mercenaryPoint(o.frame.image.Bounds(), 710, 480) {
 				t.Fatal("Okay target does not match the actual button")
 			}
 			if tc.selected < 0 {

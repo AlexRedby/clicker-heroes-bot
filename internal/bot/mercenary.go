@@ -39,6 +39,7 @@ const (
 	claimMercenaryReward
 	openMercenaryQuest
 	selectMercenaryQuest
+	confirmMercenaryQuest
 	closeMercenaryQuest
 	scrollMercenariesTop
 	scrollMercenariesBottom
@@ -53,6 +54,7 @@ type mercenaryCommand struct {
 	inspect  bool
 	step     mercenaryStep
 	quest    int
+	offer    mercenaryQuest
 	recruit  bool
 	recovery mercenaryRecoveryMethod
 }
@@ -80,6 +82,7 @@ type mercenaryPlanner struct {
 	vacancy, recruiting bool
 	recruitClaimed      bool
 	questRow            image.Point
+	choice              *mercenaryAttempt
 	questPriority       achievementgoal.QuestPriority
 	deathLogged         bool
 	recoveryRow         *mercenaryDeadCard
@@ -175,7 +178,7 @@ func (p *mercenaryPlanner) expects(c gameContext, now time.Time) bool {
 		return p.active && c.known && c.mercenaries && !c.questDialog && !c.mercenaryDialog
 	}
 	switch p.pending.action.mercenary.step {
-	case openMercenaries, claimMercenaryReward, selectMercenaryQuest, closeMercenaryQuest, scrollMercenariesTop, scrollMercenariesBottom:
+	case openMercenaries, claimMercenaryReward, selectMercenaryQuest, confirmMercenaryQuest, closeMercenaryQuest, scrollMercenariesTop, scrollMercenariesBottom:
 		return c.known && c.mercenaries && !c.questDialog && !c.mercenaryDialog
 	case openMercenaryRecovery:
 		return c.known && c.mercenaryDialog
@@ -210,8 +213,8 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 		case openMercenaryQuest, claimAndOpenMercenaryQuest:
 			confirmed = o.frame.context.questDialog
 		case selectMercenaryQuest:
-			confirmed = mainRoster
-		case closeMercenaryQuest:
+			confirmed = mainRoster || o.frame.context.questDialog && o.readable && o.selected >= 0
+		case confirmMercenaryQuest, closeMercenaryQuest:
 			confirmed = mainRoster
 		case openMercenaryRecovery:
 			confirmed = o.frame.context.mercenaryDialog && o.recovery != nil && o.recovery.method == a.mercenary.recovery
@@ -227,6 +230,7 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 		if !confirmed && now.Before(p.pending.until) {
 			return
 		}
+		attempt := p.pending
 		p.pending = nil
 		if !confirmed {
 			fmt.Printf("mercenary action %d not confirmed; leaving quests for the next check\n", a.mercenary.step)
@@ -264,7 +268,18 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 					fmt.Println("mercenary quest skipped; collecting remaining rewards before returning to Heroes")
 				}
 			case selectMercenaryQuest:
+				if mainRoster {
+					// The dialog closed before our Okay. Do not report a quest.
+					p.questRow = image.Point{}
+				} else {
+					p.choice = attempt
+				}
+			case confirmMercenaryQuest:
 				p.questRow = image.Point{}
+				if a.mercenary.recruit {
+					p.recruiting = true
+				}
+				fmt.Println("mercenary quest sent")
 			case confirmMercenaryRecovery:
 				// Recovery can reorder every row. Only its confirmed closure retires
 				// the old click plan; a fresh roster read supplies the new positions.
@@ -321,7 +336,7 @@ func (p *mercenaryPlanner) captured(frame gameFrame, now time.Time) {
 		o := *p.roster
 		o.frame = frame
 		p.observe(o, now)
-	} else if p.pending != nil && (p.pending.action.mercenary.step == selectMercenaryQuest || p.pending.action.mercenary.step == closeMercenaryQuest || p.pending.action.mercenary.step == returnToHeroes) {
+	} else if p.pending != nil && (p.pending.action.mercenary.step == selectMercenaryQuest || p.pending.action.mercenary.step == confirmMercenaryQuest || p.pending.action.mercenary.step == closeMercenaryQuest || p.pending.action.mercenary.step == returnToHeroes) {
 		p.observe(mercenaryObservation{frame: frame, selected: -1}, now)
 	}
 }
@@ -334,7 +349,7 @@ func (p *mercenaryPlanner) needsRead(c gameContext) bool {
 		return p.latest.frame.id == 0 || !p.latest.readable || p.latest.recovery == nil
 	}
 	if c.questDialog {
-		if p.pending != nil && (p.pending.action.mercenary.step == selectMercenaryQuest || p.pending.action.mercenary.step == closeMercenaryQuest) {
+		if p.pending != nil && (p.pending.action.mercenary.step == confirmMercenaryQuest || p.pending.action.mercenary.step == closeMercenaryQuest) {
 			return false
 		}
 		return p.latest.frame.id == 0 || !p.latest.readable || !p.latest.frame.context.questDialog
@@ -343,6 +358,23 @@ func (p *mercenaryPlanner) needsRead(c gameContext) bool {
 		return p.roster == nil
 	}
 	return p.pending == nil
+}
+
+func (attempt *mercenaryAttempt) matchesSelection(o mercenaryObservation, now time.Time) bool {
+	if attempt == nil || !now.Before(attempt.until) || o.okay == (image.Point{}) {
+		return false
+	}
+	a := attempt.action
+	idx := o.selected
+	if idx < 0 || idx >= len(o.quests) || idx != a.mercenary.quest || o.quests[idx] != a.mercenary.offer ||
+		a.frame.context != o.frame.context || a.frame.generation != o.frame.generation || a.frame.layout != o.frame.layout || o.frame.id <= a.frame.id || a.frame.image == nil || o.frame.image == nil {
+		return false
+	}
+	// Reward type and duration can stay the same when the amount changes.
+	starts := mercenaryQuestStarts(o.frame.image)
+	return idx >= len(starts)-mercenaryRegularQuests && idx < len(starts) &&
+		len(mercenaryQuestStarts(a.frame.image)) == len(starts) &&
+		mercenaryRegionStable(a.frame.image, o.frame.image, mercenaryQuestTextRegion(o.frame.context.bounds, starts[idx]), 170)
 }
 
 func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
@@ -367,15 +399,15 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 		p.active, p.returnHeroes, p.topVisited, p.bottomVisited, p.aborting, p.collectOnly = true, true, false, false, false, false
 	}
 	if c.mercenaryDialog {
-		if o.recovery == nil {
-			return a, false // Never guess a control on an unknown prompt.
+		if o.recovery == nil || !o.recovery.method.canDecline() {
+			return a, false
 		}
+		a.mercenary.recovery = o.recovery.method
 		a.mercenary.step, a.point = cancelMercenaryRecovery, o.recovery.no
 		if p.recoveryRow != nil && !p.recoverySubmitted && !p.aborting {
 			decision := chooseMercenaryRecovery(p.recoveryRow.traits, o.recovery.budget)
 			if decision.method == p.recoveryMethod && decision.method == o.recovery.method {
 				a.mercenary.step, a.point = confirmMercenaryRecovery, o.recovery.yes
-				a.mercenary.recovery = decision.method
 			}
 		}
 		return a, true
@@ -390,12 +422,17 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 			a.mercenary.step = closeMercenaryQuest
 			a.point = mercenaryPoint(c.bounds, 811, 53)
 			p.aborting = true
-		} else if o.selected >= 0 {
-			p.aborting = true
-			return p.action(now)
+		} else if p.choice != nil || o.selected >= 0 {
+			if !p.choice.matchesSelection(o, now) {
+				p.aborting = true
+				return p.action(now)
+			}
+			a.mercenary, a.point = p.choice.action.mercenary, o.okay
+			a.mercenary.step = confirmMercenaryQuest
 		} else if index := chooseMercenaryQuestForGoal(o.quests, p.questPriority, p.vacancy && !p.recruiting); index >= 0 {
-			a.mercenary = mercenaryCommand{step: selectMercenaryQuest, quest: index, recruit: o.quests[index].reward == "recruitment"}
-			a.point = o.quests[index].point
+			q := o.quests[index]
+			a.mercenary = mercenaryCommand{step: selectMercenaryQuest, quest: index, offer: q, recruit: q.reward == "recruitment"}
+			a.point = q.point
 		} else {
 			p.aborting = true
 			return p.action(now)
@@ -485,6 +522,7 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 
 func (p *mercenaryPlanner) sent(a gameAction, now time.Time) {
 	prompt := p.latest.recovery
+	p.choice = nil
 	p.latest = mercenaryObservation{}
 	p.pending = &mercenaryAttempt{action: a, until: now.Add(5 * time.Second), recovery: prompt}
 	p.nextScan = now.Add(200 * time.Millisecond)
@@ -504,11 +542,6 @@ func (p *mercenaryPlanner) sent(a gameAction, now time.Time) {
 		p.questRow = a.point
 		// Accepted clicks consume the plan; the game applies them without another row read.
 		p.consumeRow(a.point)
-	case selectMercenaryQuest:
-		if a.mercenary.recruit {
-			p.recruiting = true
-		}
-		fmt.Println("mercenary quest sent")
 	case claimMercenaryReward:
 		if a.mercenary.recruit {
 			p.recruitClaimed = true
@@ -576,7 +609,7 @@ func mercenaryActionStable(a gameAction, current gameFrame) bool {
 		return mercenaryRegionStable(a.frame.image, current.image, region, 170)
 	}
 	if a.mercenary.step == confirmMercenaryRecovery || a.mercenary.step == cancelMercenaryRecovery {
-		if mercenaryRecoveryDialogMethod(current.image) == mercenaryRecoverySkip {
+		if !a.mercenary.recovery.canDecline() || mercenaryRecoveryDialogMethod(current.image) != a.mercenary.recovery {
 			return false
 		}
 		b := current.context.bounds
@@ -590,15 +623,41 @@ func mercenaryActionStable(a gameAction, current gameFrame) bool {
 		}
 		return true
 	}
-	if a.mercenary.step != selectMercenaryQuest {
+	if a.mercenary.step != selectMercenaryQuest && a.mercenary.step != confirmMercenaryQuest {
 		return true
 	}
 	if a.frame.image == nil || current.image == nil {
 		return false
 	}
 	b := current.context.bounds
-	// Offer text must still match the decision before the first selection click.
-	region := image.Rectangle{Min: mercenaryPoint(b, 255, 209), Max: mercenaryPoint(b, 595, 799)}
+	starts := mercenaryQuestStarts(current.image)
+	firstRegular := len(starts) - mercenaryRegularQuests
+	index := a.mercenary.quest
+	if len(starts) != len(mercenaryQuestStarts(a.frame.image)) || index < firstRegular || index >= len(starts) {
+		return false
+	}
+	// Check the target separately so a small text change cannot be diluted
+	// by the other rows. Changes anywhere in the offer can invalidate its rank.
+	target := mercenaryQuestTextRegion(b, starts[index])
+	if !mercenaryRegionStable(a.frame.image, current.image, target, 170) {
+		return false
+	}
+	if a.mercenary.step == confirmMercenaryQuest {
+		for i, start := range starts {
+			if mercenaryQuestBright(current.image, start) != (i == index) {
+				return false
+			}
+		}
+		point, ok := mercenaryQuestOkayPoint(current.image)
+		return ok && a.point == point && mercenaryRegionStable(a.frame.image, current.image, mercenaryOkayRegion(b), 170)
+	}
+	if !a.point.In(target) {
+		return false
+	}
+	region := image.Rectangle{
+		Min: mercenaryQuestTextRegion(b, starts[firstRegular]).Min,
+		Max: mercenaryQuestTextRegion(b, starts[len(starts)-1]).Max,
+	}
 	return mercenaryRegionStable(a.frame.image, current.image, region, 170)
 }
 
