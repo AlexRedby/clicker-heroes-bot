@@ -10,7 +10,6 @@
 
 ## Ancients
 
-- Improve title recognition on small panels with a native 640x360 frame showing Hecatoncheir or Morgulis. Both names lose letters on reduced captures. Keep the saved-name match mandatory before a purchase.
 - Verify installed-game Juggernaut and Solomon bulk costs and Chor'gorloth rounding with one isolated multi-level purchase per pair of local exports. Use whole levels, balances and investment totals below 1e15. Set `ANCIENT_BEFORE` and `ANCIENT_AFTER` and run `go test ./internal/ancientcalc -run '^TestLocalAncientBulkPrice$' -count=1 -v`. Correct budgets if the observed debit exceeds the guard.
 
 ## Mercenaries

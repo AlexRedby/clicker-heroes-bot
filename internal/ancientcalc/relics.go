@@ -187,13 +187,11 @@ func RelicAncientName(kind int) string {
 	if !ok {
 		return ""
 	}
-	var definitions struct {
-		Ancients []ancientDefinition `json:"ancients"`
-	}
-	if json.Unmarshal(ancientDataJSON, &definitions) != nil {
+	definitions, err := transcensionDefinitions()
+	if err != nil {
 		return ""
 	}
-	for _, definition := range definitions.Ancients {
+	for _, definition := range definitions {
 		if definition.ID == id {
 			return definition.Name
 		}

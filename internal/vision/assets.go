@@ -49,20 +49,36 @@ func Rect(screen image.Image, r image.Rectangle) image.Rectangle {
 		b.Min.X+r.Max.X*b.Dx()/1280, b.Min.Y+r.Max.Y*b.Dy()/720)
 }
 
-// Match only the fixed control region, allowing a few pixels of rendering offset.
+// MatchControl checks the fixed control region with a small rendering margin.
 func MatchControl(screen image.Image, region image.Rectangle, name string) (bool, error) {
+	return matchControl(screen, region, name, image.Point{}, false)
+}
+
+// MatchTrimmedControl retries artwork that occupies one pixel less on a small
+// display. Apply the trim in capture pixels, keeping the search area fixed.
+func MatchTrimmedControl(screen image.Image, region image.Rectangle, name string, trim image.Point) (bool, error) {
+	return matchControl(screen, region, name, trim, false)
+}
+
+// MatchSmoothedControl compares an opaque caption and its template after
+// identical smoothing. Markers and other small icons retain full detail.
+func MatchSmoothedControl(screen image.Image, region image.Rectangle, name string) (bool, error) {
+	return matchControl(screen, region, name, image.Point{}, true)
+}
+
+func matchControl(screen image.Image, region image.Rectangle, name string, trim image.Point, smooth bool) (bool, error) {
 	r := Rect(screen, region)
 	margin := max(2, screen.Bounds().Dx()/640)
-	_, found, err := findControl(screen, r.Inset(-margin).Intersect(screen.Bounds()), r.Size(), name)
+	_, found, err := findControl(screen, r.Inset(-margin).Intersect(screen.Bounds()), r.Size().Sub(trim), name, smooth)
 	return found, err
 }
 
 // FindControl locates fixed-size artwork within a reference-coordinate region.
 func FindControl(screen image.Image, search image.Rectangle, size image.Point, name string) (image.Rectangle, bool, error) {
-	return findControl(screen, Rect(screen, search).Intersect(screen.Bounds()), Rect(screen, image.Rectangle{Max: size}).Size(), name)
+	return findControl(screen, Rect(screen, search).Intersect(screen.Bounds()), Rect(screen, image.Rectangle{Max: size}).Size(), name, false)
 }
 
-func findControl(screen image.Image, search image.Rectangle, size image.Point, name string) (image.Rectangle, bool, error) {
+func findControl(screen image.Image, search image.Rectangle, size image.Point, name string, smooth bool) (image.Rectangle, bool, error) {
 	reference, err := Template(name)
 	if err != nil {
 		return image.Rectangle{}, false, err
@@ -77,7 +93,7 @@ func findControl(screen image.Image, search image.Rectangle, size image.Point, n
 		return image.Rectangle{}, false, err
 	}
 	defer scene.Close()
-	score, point, err := controlMatch(scene, reference, size)
+	score, point, err := matchControlImage(scene, reference, size, smooth)
 	return image.Rectangle{Min: point.Add(search.Min), Max: point.Add(search.Min).Add(size)}, score >= 0.90, err
 }
 
@@ -88,6 +104,10 @@ func ControlScore(scene gocv.Mat, reference image.Image, size image.Point) (floa
 }
 
 func controlMatch(scene gocv.Mat, reference image.Image, size image.Point) (float32, image.Point, error) {
+	return matchControlImage(scene, reference, size, false)
+}
+
+func matchControlImage(scene gocv.Mat, reference image.Image, size image.Point, smooth bool) (float32, image.Point, error) {
 	source, err := gocv.ImageToMatRGB(reference)
 	if err != nil {
 		return 0, image.Point{}, err
@@ -114,6 +134,13 @@ func controlMatch(scene gocv.Mat, reference image.Image, size image.Point) (floa
 	defer mask.Close()
 	if err := gocv.Resize(source, &scaled, size, 0, 0, gocv.InterpolationArea); err != nil {
 		return 0, image.Point{}, err
+	}
+	if smooth && !transparent {
+		for _, m := range []*gocv.Mat{&scene, &scaled} {
+			if err := gocv.Blur(*m, m, image.Pt(3, 3)); err != nil {
+				return 0, image.Point{}, err
+			}
+		}
 	}
 	if transparent {
 		sourceMask, err := gocv.NewMatFromBytes(b.Dy(), b.Dx(), gocv.MatTypeCV8U, pixels)

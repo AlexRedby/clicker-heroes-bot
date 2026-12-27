@@ -3,6 +3,8 @@ package bot
 import (
 	"context"
 	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 )
 
@@ -22,6 +24,20 @@ func TestEarlyHeroLargeScrollbar(t *testing.T) {
 	out := p.analyze(context.Background(), heroAnalysis, analysisJob{frame: f, startup: startupUpgrades})
 	if out.err != nil || out.hero.bottom || out.hero.startupScroll == (image.Point{}) || out.hero.startupScroll.Y <= thumb.Y {
 		t.Fatalf("footer seek did not scroll: %+v", out)
+	}
+}
+
+func TestCompactScrollbarHighlight(t *testing.T) {
+	source := loadTestImage(t, "../../testdata/hero-startup-fisherman-before.png")
+	// The highlight can cover the center or a nearby row after scaling.
+	for dy := -3; dy <= 3; dy++ {
+		screen := heroButtonResized(source, 640).(draw.Image)
+		grip := image.Rect(290, 172+dy, 296, 177+dy)
+		draw.Draw(screen, grip, image.NewUniform(color.RGBA{253, 241, 176, 255}), image.Point{}, draw.Src)
+		thumb, height, found := heroScrollbarThumb(screen)
+		if !found || absDiff(thumb.X, 292) > 1 || absDiff(thumb.Y, 174) > 1 || absDiff(height, 27) > 2 {
+			t.Errorf("grip offset %d: thumb=%v height=%d found=%t", dy, thumb, height, found)
+		}
 	}
 }
 

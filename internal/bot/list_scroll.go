@@ -133,22 +133,23 @@ func listScrollbarThumb(screen image.Image, top int) (image.Point, int, bool) {
 				continue
 			}
 			centerY := (candidate.start + candidate.end) / 2
-			left, right := span(x, centerY)
-			width := right - left + 1
-			if width < w*8/1000 || width > w*25/1000 || left == xStart || right == xEnd-1 {
-				continue
-			}
-			// A thumb has parallel sides; an orange fish can contain a tall gold run.
-			rectangular := true
-			for _, y := range []int{centerY - height*3/10, centerY + height*3/10} {
-				l, r := span(x, y)
-				if absDiff(l, left) > max(2, w/1000) || absDiff(r, right) > max(2, w/1000) {
-					rectangular = false
-					break
+			// Check parallel sides above and below the grip to reject orange fish.
+			topLeft, topRight := span(x, centerY-height*3/10)
+			bottomLeft, bottomRight := span(x, centerY+height*3/10)
+			tolerance := max(2, w/1000)
+			// A bright grip may split the gold face on the center row.
+			for _, y := range []int{centerY, centerY - height/6, centerY + height/6} {
+				left, right := span(x, y)
+				width := right - left + 1
+				if width < w*8/1000 || width > w*25/1000 || left == xStart || right == xEnd-1 {
+					continue
 				}
-			}
-			if rectangular {
+				if absDiff(topLeft, left) > tolerance || absDiff(topRight, right) > tolerance ||
+					absDiff(bottomLeft, left) > tolerance || absDiff(bottomRight, right) > tolerance {
+					continue
+				}
 				bestScore, bestX, bestY, bestHeight = score, (left+right)/2, centerY, height
+				break
 			}
 		}
 	}

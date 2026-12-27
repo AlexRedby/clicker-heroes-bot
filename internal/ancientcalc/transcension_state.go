@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // TranscensionState contains export facts, not authorization to reset or spend.
@@ -33,12 +34,27 @@ type TranscensionState struct {
 	Outsiders                  []Level `json:"outsiders"`
 }
 
-func transcensionDefinitions() ([]ancientDefinition, error) {
+// The embedded catalog is shared by save decoding and screen readers. Treat it as read-only.
+var transcensionDefinitions = sync.OnceValues(func() ([]ancientDefinition, error) {
 	var definitions struct {
 		Ancients []ancientDefinition `json:"ancients"`
 	}
 	err := json.Unmarshal(ancientDataJSON, &definitions)
 	return definitions.Ancients, err
+})
+
+// KnownAncientName checks spelling only. Ownership still comes from the save.
+func KnownAncientName(name string) bool {
+	definitions, err := transcensionDefinitions()
+	if err != nil {
+		return false
+	}
+	for _, def := range definitions {
+		if strings.EqualFold(name, def.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadTranscensionState shares the bounded decoder and preserves the distinction

@@ -145,6 +145,46 @@ func TestAncientNavigationControlsAndClipping(t *testing.T) {
 	}
 }
 
+func TestAncientCompactNavigation(t *testing.T) {
+	requireAncientOCR(t)
+	// At 704 pixels the first pass can read Dogcog as Degcog.
+	for _, width := range []int{640, 704, 800, 960} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			screen := exportFixture(t, "ancient-dora-submitted.png", width)
+			out, err := readAncientNames(t.Context(), gameFrame{image: screen, context: gameContext{ancients: true}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.anchors) != 3 || out.anchors[0].name != "Chronos" || out.anchors[1].name != "Dogcog" || out.anchors[2].name != "Dora" {
+				t.Errorf("unexpected titles: %+v", out.anchors)
+			}
+			for _, direction := range []int{-1, 1} {
+				pt, ok, err := ancientScrollArrow(screen, direction)
+				y := 285
+				if direction > 0 {
+					y = 708
+				}
+				want := vision.Rect(screen, image.Rect(582, y-4, 590, y+4))
+				if err != nil || !ok || !pt.In(want) {
+					t.Fatalf("arrow %d at %v: found=%t err=%v", direction, pt, ok, err)
+				}
+				f := gameFrame{image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}}
+				a := gameAction{kind: handleAncient, point: pt, frame: f, ancient: ancientCommand{step: scrollAncients, direction: direction, fine: true}}
+				if !ancientActionStable(a, f) {
+					t.Fatal("visible arrow rejected before input")
+				}
+				covered := image.NewRGBA(screen.Bounds())
+				draw.Draw(covered, covered.Bounds(), screen, screen.Bounds().Min, draw.Src)
+				draw.Draw(covered, vision.Rect(screen, image.Rect(572, y-13, 600, y+13)), image.Black, image.Point{}, draw.Src)
+				f.image = covered
+				if ancientActionStable(a, f) {
+					t.Fatal("stale arrow accepted after obstruction")
+				}
+			}
+		})
+	}
+}
+
 func TestAncientCardTitleAnchors(t *testing.T) {
 	requireAncientOCR(t)
 	for _, w := range []int{640, 960, 1280, 1920, 2560, 3408} {
@@ -432,7 +472,7 @@ func TestAncientFineSeekUsesNamesWithoutLevelOCR(t *testing.T) {
 func TestAncientClippedLevelKeepsNavigation(t *testing.T) {
 	requireAncientOCR(t)
 	original := loadTestImage(t, "../../testdata/ancient-dora-clipped-level.png")
-	for _, width := range []int{2560, 1280} {
+	for _, width := range []int{640, 960, 1280, 2560} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := image.NewRGBA(image.Rect(0, 0, width, width*9/16))
 			xdraw.CatmullRom.Scale(screen, screen.Bounds(), original, original.Bounds(), draw.Src, nil)

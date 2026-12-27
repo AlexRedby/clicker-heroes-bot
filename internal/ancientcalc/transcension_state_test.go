@@ -10,6 +10,19 @@ import (
 	"testing"
 )
 
+func TestKnownAncientName(t *testing.T) {
+	for _, name := range []string{"Hecatoncheir", "MORGULIS", "Dogcog"} {
+		if !KnownAncientName(name) {
+			t.Errorf("missing catalog entry %q", name)
+		}
+	}
+	for _, name := range []string{"", "Hecatonchelr", "Morgulls", "Degcog", "Frags worth"} {
+		if KnownAncientName(name) {
+			t.Errorf("accepted a partial or misread name %q", name)
+		}
+	}
+}
+
 func receiptFixture(t *testing.T, reset bool, change func(map[string]any)) []byte {
 	t.Helper()
 	return prestigeFixture(t, func(s map[string]any) {

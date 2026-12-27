@@ -184,6 +184,10 @@ func ancientScrollArrow(screen image.Image, direction int) (image.Point, bool, e
 	}
 	found, err := vision.MatchControl(screen, r, name)
 	box := vision.Rect(screen, r)
+	if err == nil && !found && direction > 0 && box.Dy() <= 12 {
+		// Rounding the compact lower arrow can include the surrounding rail.
+		found, err = vision.MatchTrimmedControl(screen, r, name, image.Pt(0, 1))
+	}
 	return box.Min.Add(box.Size().Div(2)), found, err
 }
 
@@ -193,24 +197,30 @@ func readAncientTitle(ctx context.Context, screen image.Image, crop image.Rectan
 	// Resize the color crop first. Binarizing a small title first erases
 	// the distinction between rounded letters such as o and e.
 	if width < 1920 {
-		scaled := image.NewRGBA(image.Rect(0, 0, crop.Dx()*2560/width, crop.Dy()*2560/width))
-		xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), screen, crop, xdraw.Src, nil)
-		screen, crop = scaled, scaled.Bounds()
+		screen = scaleTextCrop(screen, crop, crop.Size().Mul(2560).Div(width))
+		crop = screen.Bounds()
 	}
-	threshold := -205
+	read := func(threshold int) (string, error) {
+		raw, err := readGameText(ctx, screen, crop, 1, 7, threshold, alphabet)
+		if err != nil {
+			return "", err
+		}
+		// Purple artwork can produce a standalone letter between card titles.
+		name, subtitle, ok := strings.Cut(raw, ",")
+		if !ok || strings.TrimSpace(subtitle) == "" {
+			return "", nil
+		}
+		return strings.TrimSpace(name), nil
+	}
 	if width < 1280 {
-		threshold = -165
+		// Preserve thin strokes. Retry a missing or unknown name with the
+		// standard threshold to separate letters joined by antialiasing.
+		name, err := read(-180)
+		if err != nil || ancientcalc.KnownAncientName(name) {
+			return name, err
+		}
 	}
-	raw, err := readGameText(ctx, screen, crop, 1, 7, threshold, alphabet)
-	if err != nil {
-		return "", err
-	}
-	// Purple artwork can produce a standalone letter between card titles.
-	name, subtitle, ok := strings.Cut(raw, ",")
-	if !ok || strings.TrimSpace(subtitle) == "" {
-		return "", nil
-	}
-	return strings.TrimSpace(name), nil
+	return read(-205)
 }
 
 func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation, error) {
@@ -268,6 +278,11 @@ func readAncientLevel(ctx context.Context, screen image.Image, point image.Point
 	if width >= 1280 {
 		return readGameText(ctx, screen, region, 2, 7, 0, alphabet)
 	}
+	// Leave space above and below the small Lvl prefix before scaling.
+	listTop := screen.Bounds().Min.Y + screen.Bounds().Dy()*275/720
+	region.Min.Y = max(listTop, region.Min.Y-1)
+	region.Max.Y++
+	region = region.Intersect(screen.Bounds())
 	mask := smallAncientLevelMask(screen, region)
 	scaled := image.NewGray(image.Rect(0, 0, region.Dx()*2560/width, region.Dy()*2560/width))
 	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), mask, mask.Bounds(), xdraw.Src, nil)

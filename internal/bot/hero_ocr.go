@@ -112,6 +112,12 @@ func runTesseract(ctx context.Context, encoded []byte, args ...string) (string, 
 	return string(output), nil
 }
 
+func scaleTextCrop(screen image.Image, crop image.Rectangle, size image.Point) image.Image {
+	scaled := image.NewRGBA(image.Rectangle{Max: size})
+	xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), screen, crop, draw.Src, nil)
+	return scaled
+}
+
 func gameTextMask(screen image.Image, region image.Rectangle, whiteThreshold int) (*image.Gray, error) {
 	if screen == nil {
 		return nil, fmt.Errorf("nil OCR screen")
