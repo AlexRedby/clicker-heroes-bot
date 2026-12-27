@@ -5,6 +5,46 @@ import (
 	"testing"
 )
 
+// The saved interval included 26 zones of regular combat. A model starting
+// anywhere in that gap should still reach the same boss on this short run.
+// Keep only the damage and zone inputs, with a rounded synthetic wallet.
+func TestSteamNogardnitReachesObservedBoss(t *testing.T) {
+	for _, start := range []int{188, 214} {
+		before := hybridExport(t, func(s map[string]any) {
+			s["readPatchNumber"], s["currentZoneHeight"] = SteamBuild, start
+			s["heroSouls"], s["paidForRubyMultiplier"], s["autoclickers"] = "9.46e13", true, 3
+			s["upgrades"] = map[string]bool{}
+			heroes := s["heroCollection"].(map[string]any)["heroes"].(map[string]any)
+			setup := map[string][2]int{"1": {5, 0}, "2": {4, 7}, "25": {22, 8}}
+			for id, hero := range heroes {
+				h := hero.(map[string]any)
+				h["level"], h["epicLevel"] = setup[id][0], setup[id][1]
+			}
+			outsiders := s["outsiders"].(map[string]any)["outsiders"].(map[string]any)
+			for id, level := range map[string]int{"3": 41, "6": 16, "8": 1, "9": 3} {
+				outsiders[id].(map[string]any)["level"] = level
+			}
+			ancients := s["ancients"].(map[string]any)["ancients"].(map[string]any)
+			for id, level := range map[string]int{"5": 1, "16": 308590, "17": 15, "18": 11, "21": 14, "28": 555, "32": 1} {
+				ancients[id] = map[string]any{"level": level, "spentHeroSouls": 1}
+			}
+			s["items"] = map[string]any{"equipmentSlots": 4, "slots": map[string]int{"1": 1}, "items": map[string]any{
+				"1": map[string]any{"uid": 1, "level": 1, "rarity": 1, "imageId": 1, "upgradeCount": 0,
+					"bonusType1": 1, "bonus1Level": 80, "bonusType2": 0, "bonus2Level": 0,
+					"bonusType3": 0, "bonus3Level": 0, "bonusType4": 0, "bonus4Level": 0},
+			}}
+		})
+		p := PreviewNogardnit(t.Context(), before, ClickerPool{Free: 3, Owned: 3}, map[int]int{8: 100})
+		if p == nil || !p.ReferenceOnly || len(p.Offers) != 1 {
+			t.Fatalf("missing Steam comparison: %+v", p)
+		}
+		o := p.Offers[0]
+		if start+o.NoBonusZones != 365 || start+o.ObservedPoolZones != 370 || o.DifferentFromAllFree {
+			t.Fatalf("start %d: %+v", start, o)
+		}
+	}
+}
+
 func TestNogardnitPreviewMatchesReceipt(t *testing.T) {
 	for _, build := range []string{QuickAscensionBuild, SteamBuild} {
 		t.Run(build, func(t *testing.T) {

@@ -109,6 +109,7 @@ func TestOfferPoolBadEvidenceKeepsIndependentReceipt(t *testing.T) {
 		}},
 		{"hero souls changed", ClickerPool{1, 4}, func(s map[string]any) { s["heroSouls"] = "1000001.00000000001" }},
 		{"upgrade changed", ClickerPool{1, 4}, func(s map[string]any) { delete(s["upgrades"].(map[string]bool), "196") }},
+		{"permanent damage changed", ClickerPool{1, 4}, func(s map[string]any) { s["paidForRubyMultiplier"] = true }},
 		{"invalid level key", ClickerPool{1, 4}, func(s map[string]any) {
 			s["ancients"].(map[string]any)["ancients"].(map[string]any)["032"] = map[string]any{"level": "42"}
 		}},

@@ -218,6 +218,7 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 		HeroSouls, NumWorldResets, NumberOfTranscensions, TranscensionTimestamp json.Number
 		HeroCollection                                                          struct{ Heroes gildSaveHeroes }
 		Upgrades                                                                map[string]*bool
+		PaidForRubyMultiplier                                                   bool
 	}
 	if err := json.Unmarshal(payload, &save); err != nil {
 		return p, fmt.Errorf("invalid gild save: %w", err)
@@ -282,7 +283,7 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 		}
 	}
 	if targetID != 0 || rosterOnly {
-		p.savedHeroDamage(definitions, save.Upgrades)
+		p.savedHeroDamage(definitions, save.Upgrades, save.PaidForRubyMultiplier)
 	}
 	if rosterOnly {
 		p.Souls = string(save.HeroSouls)

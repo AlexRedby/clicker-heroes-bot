@@ -22,6 +22,35 @@ func savedDamagePlan(t *testing.T, f gildFixture, target int) GildPlan {
 	return p
 }
 
+func TestSavedPermanentDamageBoost(t *testing.T) {
+	f := newGildFixture()
+	f.Upgrades = map[string]bool{"17": true}
+	setGildHero(f, 1, 5, 0, false)
+	setGildHero(f, 2, 10, 7, false)
+	setGildHero(f, 3, 1, 0, false)
+	for _, enabled := range []bool{false, true} {
+		f.DoubleDPS = enabled
+		p, err := ReadOfferRoster(t.Context(), f.save(t, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		factor := 1.
+		if enabled {
+			factor = 2
+		}
+		for _, roster := range []GildPlan{p, savedDamagePlan(t, f, 3)} {
+			if len(roster.HeroLogDPS) != 2 {
+				t.Fatal("expected only the passive heroes")
+			}
+			for id, base := range map[int]float64{2: 100, 3: 22} {
+				if got := math.Pow(10, roster.HeroLogDPS[id]); math.Abs(got-base*factor) > 1e-8 {
+					t.Fatalf("hero=%d double=%t got %g want %g", id, enabled, got, base*factor)
+				}
+			}
+		}
+	}
+}
+
 func TestGildDamageCatalog(t *testing.T) {
 	var defs []setupHero
 	if err := json.Unmarshal(gildHeroData, &defs); err != nil {

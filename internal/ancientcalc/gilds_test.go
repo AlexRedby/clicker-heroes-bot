@@ -111,6 +111,7 @@ type gildFixture struct {
 	Timestamp     any
 	Heroes        map[string]any
 	Upgrades      map[string]bool
+	DoubleDPS     bool
 }
 
 func newGildFixture() gildFixture {
@@ -131,6 +132,7 @@ func (f gildFixture) save(t *testing.T, raw bool) []byte {
 		"heroSouls": f.Souls, "numWorldResets": f.WorldResets,
 		"numberOfTranscensions": f.Transcensions, "transcensionTimestamp": f.Timestamp,
 		"heroCollection": map[string]any{"heroes": f.Heroes}, "upgrades": f.Upgrades,
+		"paidForRubyMultiplier": f.DoubleDPS,
 	})
 	if err != nil {
 		t.Fatal(err)

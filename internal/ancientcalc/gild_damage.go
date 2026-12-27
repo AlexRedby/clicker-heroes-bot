@@ -52,7 +52,7 @@ func (up setupUpgrade) beneficiary(owner int) int {
 	return owner
 }
 
-func (p *GildPlan) savedHeroDamage(defs []setupHero, bought map[string]*bool) {
+func (p *GildPlan) savedHeroDamage(defs []setupHero, bought map[string]*bool, doubleDPS bool) {
 	p.HeroLogDPS = make(map[int]float64)
 	for _, h := range p.Heroes {
 		if h.ID != 1 && h.Level > 0 && !h.Locked { // Cid only deals click damage.
@@ -62,6 +62,9 @@ func (p *GildPlan) savedHeroDamage(defs []setupHero, bought map[string]*bool) {
 	// A later hero can improve an earlier one, or vice versa. Apply their
 	// multipliers only after initializing every hired hero's base damage.
 	global := 0.0
+	if doubleDPS {
+		global = math.Log10(2) // Permanent shop upgrade, applied once to every passive hero.
+	}
 	for _, def := range defs {
 		hero := p.Heroes[def.ID-1]
 		incomplete := false

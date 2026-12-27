@@ -87,7 +87,7 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 		Reasons: append([]string{}, g.PreparationReasons...), Assumptions: []string{
 			"same first offer and saved hero levels in both alternatives",
 			"purchased upgrades and expected monster counts, starting with a full current zone",
-			"no Dark Ritual stacks, shop damage multiplier or temporary bonuses",
+			"saved permanent shop damage multiplier, no Dark Ritual stacks or temporary bonuses",
 			"native Timelapse effects require verification",
 			"all owned Auto Clickers freed for Nogardnit",
 		}}
