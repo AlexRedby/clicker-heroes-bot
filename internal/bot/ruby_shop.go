@@ -85,6 +85,41 @@ func rubyShopControls(screen image.Image) (rubyShopObservation, bool) {
 	return rubyShopObservation{}, false
 }
 
+type shopTextLine struct {
+	region                         image.Rectangle
+	compactWidth, compactThreshold int
+}
+
+func shopTextLines(chooser, compact bool) ([]shopTextLine, string) {
+	const text = "0123456789. Hero Souls Timelapse Quick Ascension"
+	if chooser {
+		rows := []shopTextLine{{image.Rect(661, 143, 751, 171), 2560, -230}}
+		for i := range timelapse.Offers() {
+			y := 110 * i
+			rows = append(rows, shopTextLine{image.Rect(517, 217+y, 625, 257+y), 2560, -230},
+				shopTextLine{image.Rect(787, 227+y, 843, 252+y), 2560, -230})
+		}
+		return rows, "0123456789h"
+	}
+	balance, quickLabel := image.Rect(692, 150, 785, 180), image.Rect(855, 400, 994, 420)
+	if compact {
+		// Exclude the wallet ornament and keep the last letter of Ascension.
+		balance.Max.X, quickLabel.Max.X = 784, 997
+	}
+	reward := image.Rect(848, 331, 1071, 354)
+	rows := []shopTextLine{
+		{balance, 2560, -230},
+		{reward, 2560, -202},
+		{image.Rect(992, 388, 1038, 411), 2560, -230}, // Quick Ascension price
+		{image.Rect(237, 401, 337, 420), 2560, -220},  // Timelapse label
+		{quickLabel, 2560, -230},
+	}
+	if compact {
+		rows = append(rows, shopTextLine{reward, 2240, -210})
+	}
+	return rows, text
+}
+
 func readRubyShop(ctx context.Context, screen image.Image) (rubyShopObservation, error) {
 	if err := ctx.Err(); err != nil {
 		return rubyShopObservation{}, err
@@ -93,28 +128,22 @@ func readRubyShop(ctx context.Context, screen image.Image) (rubyShopObservation,
 	if !ok {
 		return rubyShopObservation{}, fmt.Errorf("unrecognized Ruby Shop or Timelapse controls")
 	}
-	regions := []image.Rectangle{
-		image.Rect(692, 150, 785, 180),  // Ruby balance
-		image.Rect(848, 331, 1071, 354), // Quick Ascension reward
-		image.Rect(992, 388, 1038, 411), // Quick Ascension price
-		image.Rect(237, 401, 337, 420),  // Timelapse button
-		image.Rect(855, 400, 994, 420),  // Quick Ascension button
+	compact := screen.Bounds().Dx() < 1280
+	rows, chars := shopTextLines(out.Dialog == "timelapse", compact)
+	// Keep labels and prices paired in a single OCR process per frame.
+	width, rowHeight := screen.Bounds().Dx()/5, screen.Bounds().Dy()*46/720
+	if compact {
+		width, rowHeight = 2560/5, 2*46
 	}
-	chars := "0123456789. Hero Souls Timelapse Quick Ascension"
-	if out.Dialog == "timelapse" {
-		chars = "0123456789h"
-		regions = []image.Rectangle{image.Rect(661, 143, 751, 171)}
-		for i := range timelapse.Offers() {
-			y := 110 * i
-			regions = append(regions, image.Rect(517, 217+y, 625, 257+y), image.Rect(787, 227+y, 843, 252+y))
+	batch := image.NewGray(image.Rect(0, 0, width, rowHeight*len(rows)+gameTextPadding))
+	for i, row := range rows {
+		source, crop, threshold := screen, vision.Rect(screen, row.region), -230
+		if compact {
+			// Resize in color first to preserve narrow letter strokes.
+			source = scaleTextCrop(screen, crop, row.region.Size().Mul(row.compactWidth).Div(1280))
+			crop, threshold = source.Bounds(), row.compactThreshold
 		}
-	}
-	// One OCR process per frame. Keep the labels paired with their prices
-	// and reject the entire observation if a line disappears or shifts.
-	rowHeight := screen.Bounds().Dy() * 46 / 720
-	batch := image.NewGray(image.Rect(0, 0, screen.Bounds().Dx()/5, rowHeight*len(regions)+gameTextPadding))
-	for i, r := range regions {
-		mask, err := gameTextMask(screen, vision.Rect(screen, r), -230)
+		mask, err := gameTextMask(source, crop, threshold)
 		if err != nil {
 			return rubyShopObservation{}, err
 		}
@@ -128,7 +157,22 @@ func readRubyShop(ctx context.Context, screen image.Image) (rubyShopObservation,
 	// Tesseract inserts blank separators between text blocks at some scales.
 	// Keep the full label/price validation when it drops a nonblank line.
 	lines = slices.DeleteFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "" })
+	if compact && out.Dialog == "shop" {
+		lines, err = compactShopLines(lines)
+		if err != nil {
+			return rubyShopObservation{}, err
+		}
+	}
 	return parseRubyShop(out, lines)
+}
+
+// At small sizes a single misread exponent can still look like a valid reward.
+// Read the same line at two contrasts in one OCR batch.
+func compactShopLines(lines []string) ([]string, error) {
+	if len(lines) != 6 || lines[1] != lines[5] {
+		return nil, fmt.Errorf("unreadable or inconsistent Quick Ascension reward")
+	}
+	return lines[:5], nil
 }
 
 func parseRubyShop(out rubyShopObservation, lines []string) (rubyShopObservation, error) {

@@ -56,7 +56,14 @@ func readPoolCount(ctx context.Context, screen image.Image, threshold int) (auto
 	if err != nil || !found {
 		return autoClickerPool{}, err
 	}
-	raw, err := readGameText(ctx, screen, autoClickerCountRegion(screen), max(2, 4096/screen.Bounds().Dx()), 7, threshold, "0123456789/")
+	region := autoClickerCountRegion(screen)
+	scale := max(2, 4096/screen.Bounds().Dx())
+	if screen.Bounds().Dx() < 1280 {
+		// The small separator disappears when the mask is scaled after binarization.
+		screen = scaleTextCrop(screen, region, region.Size().Mul(scale))
+		region, scale, threshold = screen.Bounds(), 1, threshold+10
+	}
+	raw, err := readGameText(ctx, screen, region, scale, 7, threshold, "0123456789/")
 	if err != nil {
 		return autoClickerPool{}, err
 	}

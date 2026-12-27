@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,8 @@ import (
 
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 func TestTimelapseOfferNativeReplay(t *testing.T) {
@@ -105,6 +108,12 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	// Delay both workers through the layout change to exercise the real
 	// capture queues. The chooser must already have its own pending job.
 	load("offer-durations")
+	// Even a fresh action for the current step must never reach a priced row.
+	paid := vision.Rect(screen, image.Rect(675, 225, 840, 252))
+	attempt := gameAction{kind: inspectTimelapseOffer, frame: p.frame, offer: readTimelapsePrice, point: paid.Min.Add(paid.Size().Div(2))}
+	if acted, err := p.execute(t.Context(), attempt); acted || err != nil || len(clicks) != 2 {
+		t.Fatalf("paid duration dispatch: acted=%v, err=%v, clicks=%v", acted, err, clicks)
+	}
 	if len(tl.jobs) != 1 || len(tl.quickJobs) != 1 {
 		t.Fatal("optional Shop read was lost or delayed the duration request")
 	}
@@ -123,6 +132,85 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	load("offer-return")
 	if tl.check != nil || !gameScreenVisible(p.frame.context) || len(clicks) != 4 || p.export.requested || p.controls.isPaused() {
 		t.Fatal("shop visit did not return to ordinary play", clicks)
+	}
+}
+
+func TestCompactShopRequiresFreeEntry(t *testing.T) {
+	screen := image.NewRGBA(image.Rect(0, 0, 640, 360))
+	drawIcon := func(name string, r image.Rectangle) {
+		t.Helper()
+		icon, err := vision.Template("ui/" + name + ".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		xdraw.CatmullRom.Scale(screen, r, icon, icon.Bounds(), draw.Src, nil)
+	}
+	// The close control and marker are one physical pixel smaller than the
+	// reference bounds on some compact renderings.
+	drawIcon("menu-close", image.Rect(575, 17, 589, 30))
+	drawIcon("timelapse-chooser-entry", image.Rect(109, 191, 211, 210))
+	screen.SetRGBA(331, 77, color.RGBA{235, 105, 129, 255})
+	screen.SetRGBA(430, 197, color.RGBA{114, 212, 72, 255})
+	screen.SetRGBA(115, 204, color.RGBA{114, 212, 72, 255})
+	green := image.NewUniform(color.RGBA{114, 212, 72, 255})
+	marker := image.Rect(175, 194, 185, 202)
+	draw.Draw(screen, marker, green, image.Point{}, draw.Src)
+	drawIcon("timelapse-free-marker", image.Rect(175, 194, 184, 202))
+	ui, ok := rubyShopControls(screen)
+	if !ok || ui.Dialog != "shop" {
+		t.Fatalf("missed compact Shop: %+v", ui)
+	}
+	f := gameFrame{image: screen, context: gameContext{known: true, overlayClose: ui.Close}}
+	if point, ok := timelapseOfferPoint(f, openTimelapseChooser); !ok || point != image.Pt(160, 200) {
+		t.Fatalf("free chooser entry at %v, recognized=%t", point, ok)
+	}
+	for name, rect := range map[string]image.Rectangle{
+		"missing marker":  marker.Inset(-1),
+		"missing caption": image.Rect(119, 192, 172, 210),
+		"missing close":   image.Rect(575, 17, 589, 31),
+	} {
+		covered := compactCrop(screen, screen.Bounds())
+		draw.Draw(covered, rect, green, image.Point{}, draw.Src)
+		f.image = covered
+		if point, ok := timelapseOfferPoint(f, openTimelapseChooser); ok {
+			t.Errorf("%s allowed entry at %v", name, point)
+		}
+	}
+}
+
+func TestCompactTimelapseOffer(t *testing.T) {
+	dir := os.Getenv("CH_OFFER_SCREEN_DIR")
+	if dir == "" {
+		t.Skip("set CH_OFFER_SCREEN_DIR to replay local Timelapse shop captures")
+	}
+	requireAncientOCR(t)
+	for _, name := range []string{"offer-shop", "offer-durations"} {
+		raw := loadTestImage(t, filepath.Join(dir, name+".png"))
+		roi, err := findViewport(raw, raw.Bounds())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range []int{640, 960} {
+			frame := image.NewRGBA(image.Rect(0, 0, w, w*9/16))
+			xdraw.CatmullRom.Scale(frame, frame.Bounds(), raw, roi, draw.Src, nil)
+			ctx := viewportContext(frame)
+			ui, err := readRubyShop(t.Context(), frame)
+			if err != nil || ui.Rubies != 5679 || ui.Close != ctx.overlayClose || gameScreenVisible(ctx) {
+				t.Fatalf("%s width=%d: %+v, %v", name, w, ui, err)
+			}
+			_, entry := timelapseOfferPoint(gameFrame{context: ctx, image: frame}, openTimelapseChooser)
+			if name == "offer-shop" {
+				if !entry || ui.Dialog != "shop" || ui.QuickAscensionPrice != 500 || ui.QuickAscensionReward != "4.250e13" {
+					t.Fatalf("width=%d: free entry=%t, Shop=%+v", w, entry, ui)
+				}
+			} else if entry || ui.Dialog != "timelapse" || !maps.Equal(ui.TimelapsePrices, map[int]int{8: 100, 24: 200, 48: 300, 168: 500}) {
+				t.Fatalf("width=%d: free entry=%t, chooser=%+v", w, entry, ui)
+			}
+			draw.Draw(frame, vision.Rect(frame, image.Rect(658, 141, 790, 181)), image.Black, image.Point{}, draw.Src)
+			if ui, err := readRubyShop(t.Context(), frame); err == nil || ui.Dialog != "" {
+				t.Fatalf("%s width=%d: accepted hidden wallet", name, w)
+			}
+		}
 	}
 }
 

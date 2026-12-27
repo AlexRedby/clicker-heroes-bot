@@ -49,7 +49,11 @@ func timelapseOfferPoint(f gameFrame, step offerStep) (image.Point, bool) {
 		if !ok || ui.Dialog != "shop" || f.context.overlayClose != ui.Close {
 			return image.Point{}, false
 		}
-		marker, err := vision.MatchControl(f.image, image.Rect(351, 389, 371, 404), "ui/timelapse-free-marker.png")
+		star := image.Rect(351, 389, 371, 404)
+		marker, err := vision.MatchControl(f.image, star, "ui/timelapse-free-marker.png")
+		if err == nil && !marker && f.image.Bounds().Dx() <= 1280 {
+			marker, err = vision.MatchTrimmedControl(f.image, star, "ui/timelapse-free-marker.png", image.Pt(1, 0))
+		}
 		if err != nil || !marker {
 			return image.Point{}, false
 		}
@@ -58,6 +62,10 @@ func timelapseOfferPoint(f gameFrame, step offerStep) (image.Point, bool) {
 		return image.Point{}, false
 	}
 	found, err := vision.MatchControl(f.image, region, name)
+	if err == nil && !found && step == openTimelapseChooser && f.image.Bounds().Dx() < 960 {
+		// The free marker must match at full detail before smoothing the caption.
+		found, err = vision.MatchSmoothedControl(f.image, region, name)
+	}
 	rect := vision.Rect(f.image, region)
 	return rect.Min.Add(rect.Size().Div(2)), err == nil && found
 }

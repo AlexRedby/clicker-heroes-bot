@@ -58,6 +58,10 @@ func activeClosePoint(screen image.Image, x, y int) (image.Point, bool) {
 		return image.Point{}, false
 	}
 	found, err := vision.MatchControl(screen, region, "ui/menu-close.png")
+	if err == nil && !found && bounds.Dy() <= 14 {
+		// The compact X can be one pixel shorter than the scaled artwork.
+		found, err = vision.MatchTrimmedControl(screen, region, "ui/menu-close.png", image.Pt(0, 1))
+	}
 	return center, err == nil && found
 }
 

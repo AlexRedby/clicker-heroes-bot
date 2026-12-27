@@ -61,6 +61,19 @@ func TestRubyShopActiveClose(t *testing.T) {
 	}
 }
 
+func TestCompactShopRewardAgreement(t *testing.T) {
+	rows := []string{"4321", "4.250e13 Hero Souls", "500", "Timelapse", "Quick Ascension", "4.250e13 Hero Souls"}
+	got, err := compactShopLines(rows)
+	if err != nil || !reflect.DeepEqual(got, rows[:5]) {
+		t.Fatalf("matching readings: %v, %v", got, err)
+	}
+	for _, broken := range [][]string{rows[:5], append(rows, "500"), append(rows[:5:5], "9.250e14 Hero Souls")} {
+		if lines, err := compactShopLines(broken); err == nil || lines != nil {
+			t.Fatalf("accepted uncertain reward: %v", broken)
+		}
+	}
+}
+
 func TestRubyShopLabels(t *testing.T) {
 	for dialog, lines := range map[string][]string{
 		"shop":      {"4321", "1.245e12 Hero Souls", "500", "Timelapse", "Quick Ascension"},

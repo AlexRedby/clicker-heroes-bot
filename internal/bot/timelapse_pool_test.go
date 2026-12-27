@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
 	"maps"
@@ -17,6 +18,37 @@ import (
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 )
+
+func TestCompactAutoClickerPool(t *testing.T) {
+	requireAncientOCR(t)
+	for _, tc := range []struct {
+		file string
+		free int
+	}{
+		{"hero-startup-zero.png", 3},
+		{"hero-post-transcension-start.png", 2},
+	} {
+		for _, width := range []int{640, 960, 1024} {
+			im := exportFixture(t, tc.file, width)
+			want := autoClickerPool{known: true, available: tc.free, total: 3}
+			f := gameFrame{image: im, context: gameContext{known: true, heroes: true, bounds: im.Bounds()}}
+			if pool, err := readAutoClickerPool(t.Context(), f); err != nil || pool != want {
+				t.Errorf("%s width=%d HUD pool: %+v, %v", tc.file, width, pool, err)
+			}
+			// The duration chooser dims the hand and the counter behind it.
+			dim := compactCrop(im, im.Bounds())
+			shade := image.NewUniform(color.RGBA{A: 100})
+			draw.Draw(dim, dim.Bounds(), shade, image.Point{}, draw.Over)
+			if got := readTimelapsePool(t.Context(), dim); got != want {
+				t.Errorf("%s width=%d dimmed pool: %+v", tc.file, width, got)
+			}
+			draw.Draw(dim, autoClickerCountRegion(dim), image.Black, image.Point{}, draw.Src)
+			if got := readTimelapsePool(t.Context(), dim); got.known {
+				t.Errorf("%s width=%d accepted obscured count: %+v", tc.file, width, got)
+			}
+		}
+	}
+}
 
 func TestTimelapsePoolRejectsUnknown(t *testing.T) {
 	for _, screen := range []image.Image{nil, image.NewRGBA(image.Rect(0, 0, 1280, 720))} {
