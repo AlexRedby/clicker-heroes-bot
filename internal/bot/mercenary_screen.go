@@ -296,6 +296,11 @@ func mercenaryRecruitIcon(screen image.Image, row image.Point) bool {
 	return area > 0 && plume*100 >= 4*area && helmet*5 >= area
 }
 
+func mercenaryButtonRegion(b image.Rectangle, y int) image.Rectangle {
+	half := b.Dy() * 27 / 1000
+	return image.Rect(b.Min.X+b.Dx()*237/1000, y-half, b.Min.X+b.Dx()*371/1000, y+half)
+}
+
 func readMercenaryButtons(ctx context.Context, screen image.Image, region image.Rectangle, scale, psm int, formats ...string) (string, error) {
 	if scale >= 6 {
 		// At 640px, thresholding first destroys the small rounded glyph strokes.
@@ -405,7 +410,7 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 	}
 	screen := frame.image
 	b := screen.Bounds()
-	w, h := b.Dx(), b.Dy()
+	w := b.Dx()
 	if mercenaryRecoveryDialog(screen) {
 		var err error
 		out.recovery, err = readMercenaryRecoveryPrompt(ctx, screen)
@@ -443,14 +448,13 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 		rows = living // Dead-card timers never enter OCR or the running/dispatch plan.
 		// Pack buttons into one OCR request; TSV coordinates keep missing lines
 		// from shifting another button's label onto the wrong mercenary.
-		left, right := b.Min.X+w*237/1000, b.Min.X+w*371/1000
-		halfHeight := h * 27 / 1000
-		cropHeight := 2 * halfHeight
+		crop := mercenaryButtonRegion(b, 0)
+		cropHeight := crop.Dy()
 		scale := max(2, 4096/w)
-		buttons := image.NewRGBA(image.Rect(0, 0, right-left, (cropHeight+2)*len(rows)))
+		buttons := image.NewRGBA(image.Rect(0, 0, crop.Dx(), (cropHeight+2)*len(rows)))
 		for i, point := range rows {
 			region := image.Rect(0, i*(cropHeight+2), buttons.Bounds().Dx(), i*(cropHeight+2)+cropHeight)
-			draw.Draw(buttons, region, screen, image.Pt(left, point.Y-halfHeight), draw.Src)
+			draw.Draw(buttons, region, screen, crop.Min.Add(image.Pt(0, point.Y)), draw.Src)
 		}
 		labels := make([]string, len(rows))
 		if len(rows) > 0 {
@@ -480,7 +484,7 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 			button := classifyMercenaryButton(label)
 			if button == mercenaryButtonUnknown {
 				// Retry only this row's crop and require the same exact labels.
-				region := image.Rect(left, point.Y-halfHeight, right, point.Y+halfHeight)
+				region := mercenaryButtonRegion(b, point.Y)
 				raw, err := readMercenaryButtons(ctx, screen, region, scale, 7)
 				if err != nil {
 					return out, err

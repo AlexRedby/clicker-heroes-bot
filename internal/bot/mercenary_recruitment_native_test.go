@@ -100,6 +100,21 @@ func TestMercenaryRecruitmentLocalFrames(t *testing.T) {
 					t.Errorf("recruitment icon at %v = %t", row, got)
 				}
 			}
+			if tc.completed {
+				o.frame.id = 1
+				planner := mercenaryPlanner{}
+				planner.observe(o, o.frame.at)
+				a, ok := planner.action(o.frame.at)
+				if !ok || !a.mercenary.recruit || !mercenaryActionStable(a, o.frame) {
+					t.Fatal("valid recruitment Collect was rejected")
+				}
+				after := o.frame
+				after.id++
+				after.image = loadTestImage(t, filepath.Join(dir, "recruit-roster.png"))
+				if mercenaryActionStable(a, after) {
+					t.Fatal("stale recruitment Collect would click Start Quest")
+				}
+			}
 			assertRows(t, "collect", o.collect, tc.collect)
 			assertRows(t, "start", o.start, tc.start)
 			assertRows(t, "running", o.running, tc.running)

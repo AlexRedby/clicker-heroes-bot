@@ -278,6 +278,30 @@ func TestMercenaryCaptureSchedulesActionAndPreservesExpectedTabChange(t *testing
 	}
 }
 
+func TestMercenaryMissedTabReturnsControlToHeroes(t *testing.T) {
+	now := time.Now()
+	c := gameContext{known: true, heroes: true}
+	p := mercenaryPlanner{}
+	a := gameAction{kind: handleMercenary, frame: mercenaryPlannerFrame(1, now, c), mercenary: mercenaryCommand{step: openMercenaries}}
+	p.sent(a, now)
+	deadline := p.pending.until
+	p.captured(mercenaryPlannerFrame(2, deadline.Add(-time.Millisecond), c), deadline.Add(-time.Millisecond))
+	if p.pending == nil || !p.active || p.needsRead(c) {
+		t.Fatal("delayed tab click was abandoned or scheduled another analysis too early")
+	}
+	p.captured(mercenaryPlannerFrame(3, deadline, c), deadline)
+	if p.active || p.pending != nil || !p.needsRead(c) || !p.nextScan.After(deadline) {
+		t.Fatal("missed tab click blocked Heroes or retried immediately")
+	}
+	for i := range 2 {
+		at := p.nextScan.Add(time.Duration(i) * time.Second)
+		p.observe(mercenaryObservation{frame: mercenaryPlannerFrame(uint64(4+i), at, c), notify: true}, at)
+		if a, ok := p.action(at); ok != (i == 1) || ok && a.mercenary.step != openMercenaries {
+			t.Fatalf("unexpected retry on fresh notification %d: action=%v ok=%t", i, a.mercenary.step, ok)
+		}
+	}
+}
+
 func TestMercenaryNotificationNeedsFreshConsistentFrames(t *testing.T) {
 	now := time.Now()
 	o := mercenaryObservation{notify: true, frame: gameFrame{id: 1, at: now, context: gameContext{known: true, heroes: true}}}

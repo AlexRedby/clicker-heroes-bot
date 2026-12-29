@@ -236,9 +236,10 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 			fmt.Printf("mercenary action %d not confirmed; leaving quests for the next check\n", a.mercenary.step)
 			p.aborting = true
 			p.collectOnly = false
-			// A failed close/return must not cause a rapid retry loop.
-			if a.mercenary.step == closeMercenaryQuest || a.mercenary.step == returnToHeroes || a.mercenary.step == cancelMercenaryRecovery {
-				p.active = false
+			// A failed tab change or dialog close must not cause a rapid retry loop.
+			switch a.mercenary.step {
+			case openMercenaries, closeMercenaryQuest, returnToHeroes, cancelMercenaryRecovery:
+				p.active, p.returnHeroes = false, false
 				p.nextScan = now.Add(time.Minute)
 			}
 		} else {
@@ -313,6 +314,11 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 	if p.roster == nil && o.readable && o.frame.context.mercenaries && !o.frame.context.questDialog && !o.frame.context.mercenaryDialog {
 		p.vacancy = p.vacancy || o.vacancy
 		p.recruiting = p.recruiting || o.recruiting || o.recruitReward != (image.Point{})
+		// Collecting a recruit can reorder the whole roster. Keep the original
+		// observation for the final button check instead of replaying its rows.
+		if o.recruitReward != (image.Point{}) && !p.recruitClaimed {
+			return
+		}
 		roster := o
 		roster.collect = append([]image.Point(nil), o.collect...)
 		roster.start = append([]image.Point(nil), o.start...)
@@ -336,6 +342,9 @@ func (p *mercenaryPlanner) captured(frame gameFrame, now time.Time) {
 		o := *p.roster
 		o.frame = frame
 		p.observe(o, now)
+	} else if p.pending != nil && p.pending.action.mercenary.step == openMercenaries && c.heroes {
+		// A missed tab click leaves Heroes visible, with no roster OCR to time it out.
+		p.observe(mercenaryObservation{frame: frame}, now)
 	} else if p.pending != nil && (p.pending.action.mercenary.step == selectMercenaryQuest || p.pending.action.mercenary.step == confirmMercenaryQuest || p.pending.action.mercenary.step == closeMercenaryQuest || p.pending.action.mercenary.step == returnToHeroes) {
 		p.observe(mercenaryObservation{frame: frame, selected: -1}, now)
 	}
@@ -355,7 +364,7 @@ func (p *mercenaryPlanner) needsRead(c gameContext) bool {
 		return p.latest.frame.id == 0 || !p.latest.readable || !p.latest.frame.context.questDialog
 	}
 	if c.mercenaries {
-		return p.roster == nil
+		return p.roster == nil && (!p.latest.readable || p.latest.recruitReward == (image.Point{}))
 	}
 	return p.pending == nil
 }
@@ -599,6 +608,12 @@ func mercenaryActionStable(a gameAction, current gameFrame) bool {
 	if a.mercenary.step == openMercenaries {
 		// The tab stays fixed while its notification moves between captures.
 		return mercenaryNotification(current.image) || a.mercenary.inspect && mercenaryIdleTab(current.image)
+	}
+	if a.mercenary.step == claimMercenaryReward && a.mercenary.recruit {
+		if current.image == nil || !mercenaryRecruitIcon(current.image, a.point) {
+			return false
+		}
+		return mercenaryRegionStable(a.frame.image, current.image, mercenaryButtonRegion(current.context.bounds, a.point.Y), 170)
 	}
 	if a.mercenary.step == openMercenaryRecovery {
 		if current.image == nil || !mercenaryDead(current.image, a.target) || mercenaryDeadControl(current.image, a.target, a.mercenary.recovery) != a.point {

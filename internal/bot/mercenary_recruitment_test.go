@@ -38,8 +38,7 @@ func TestMercenaryRecruitmentFrames(t *testing.T) {
 			}
 		}
 
-		// Model the reward column with the actual icon from the offer. No
-		// captured roster yet shows this particular timer or completed reward.
+		// Replay the offer icon over timer and Collect buttons at each scale.
 		dialog := mercenaryScaled(t, "../../testdata/mercenary-recruitment.png", scale)
 		for _, i := range []int{0, 1} {
 			im := image.NewRGBA(screen.Bounds())
@@ -98,6 +97,48 @@ func TestMercenaryRecruitmentEligibility(t *testing.T) {
 			now = now.Add(time.Second)
 			p.captured(mercenaryPlannerFrame(uint64(4+i*3), now, c), now)
 		}
+	}
+}
+
+func TestMercenaryRecruitmentCollectRequiresCurrentButton(t *testing.T) {
+	// Combine the captured Collect button and recruitment icon. A timer can
+	// still have the same icon, and another Collect can have a different reward.
+	b := image.Rect(0, 0, 3408, 1917)
+	row := image.Pt(1022, 1695)
+	icons := loadTestImage(t, "../../testdata/mercenary-recruit-icons.png")
+	roster := loadTestImage(t, "../../testdata/mercenary-after-bury.png")
+	rows := mercenaryRows(roster)
+	render := func(icon, label int) image.Image {
+		screen := image.NewRGBA(b)
+		draw.Draw(screen, image.Rect(1308, 1628, 1448, 1762), icons, image.Pt(icon*140, 0), draw.Src)
+		draw.Draw(screen, image.Rect(-170, -40, 170, 40).Add(row), roster, rows[label].Sub(image.Pt(170, 40)), draw.Src)
+		return screen
+	}
+	now := time.Now()
+	initial := gameFrame{id: 1, at: now, image: render(1, 1), context: gameContext{known: true, mercenaries: true, bounds: b}}
+	for _, tc := range []struct {
+		name        string
+		icon, label int
+		want        bool
+	}{
+		{"unchanged", 1, 1, true},
+		{"different reward", 2, 1, false},
+		{"timer", 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{mercenaries: true})
+			p.mercenary.observe(mercenaryObservation{frame: initial, readable: true, top: true, recruitReward: row}, now)
+			p.frame = gameFrame{id: 2, at: now, image: render(tc.icon, tc.label), context: initial.context}
+			p.mercenary.captured(p.frame, now)
+			p.plan(now)
+			a, ok := p.nextAction(now)
+			if ok != tc.want || ok && (a.mercenary.step != claimMercenaryReward || !a.mercenary.recruit || a.point != row) {
+				t.Fatalf("recruitment Collect=%t, want %t", ok, tc.want)
+			}
+			if !ok && (!p.mercenary.needsRead(p.frame.context) || p.mercenary.recruitClaimed) {
+				t.Fatal("changed button retained the stale roster or consumed the reward")
+			}
+		})
 	}
 }
 
