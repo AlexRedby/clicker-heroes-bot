@@ -320,6 +320,45 @@ func TestSummonNonpendingF8RecoveryClearsOldSelection(t *testing.T) {
 	}
 }
 
+func TestSteamQuickCreditDuringSummon(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		pending, otherChange bool
+	}{
+		{"only selected", false, false}, {"other change", false, true}, {"submitted", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, offer := summonFixture()
+			s.State.Build = ancientcalc.SteamBuild
+			p := newSummon(t, s, true)
+			o := offerObservation(s, offer)
+			p.Observe(o)
+			reserveSummon(t, p, s.ExportedAt, ChooseAncientOffer)
+			if tc.pending {
+				o.Frame, o.Screen, o.ConfirmKnown, o.CancelKnown = 2, SummonConfirmationScreen, true, true
+				p.Observe(o)
+				reserveSummon(t, p, s.ExportedAt, ConfirmAncientSummon)
+			}
+			p.Interrupt()
+			after := quickCredit(s)
+			if tc.otherChange {
+				after.State.Ancients = []ancientcalc.Level{{ID: 19, Name: "Fragsworth", Level: "1"}}
+			}
+			err := p.Recover(t.Context(), after.ExportedAt, after)
+			if tc.pending || tc.otherChange {
+				if err == nil || !p.uncertain || (tc.pending && p.owner.summon == nil) {
+					t.Fatal("paid credit cleared unrelated changes or an unresolved debit")
+				}
+			} else if err != nil || p.Active() || p.owner.Stage() != AwaitFirstSouls || p.selected != (SummonOffer{}) {
+				t.Fatal("selection survived recovery", err, p.owner.Stage())
+			}
+			if p.Next(after.ExportedAt).Action != NoSummonAction {
+				t.Fatal("replayed the summon")
+			}
+		})
+	}
+}
+
 func TestControllerRecoveryCannotBypassInterruptedSummonOwnership(t *testing.T) {
 	for _, change := range []func(*Snapshot){
 		func(s *Snapshot) { s.State.HeroSouls = "99" },

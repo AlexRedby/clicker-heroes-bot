@@ -21,6 +21,7 @@ func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls
 	save := timelapseFixture(t)
 	save["readPatchNumber"], save["transcensionTimestamp"] = build, 10
 	save["numAscensionsThisTranscension"], save["timelapses"] = resets, 0
+	save["stats"] = map[string]any{"currentAscension": map[string]any{"id": 1, "transcensionId": 4, "startTime": 2000, "heroSoulsStart": "2.339e58"}, "currentTranscension": map[string]any{"id": 4}}
 	save["rubies"], save["currentZoneHeight"], save["numWorldResets"] = rubies, zone, resets
 	save["heroSouls"], save["transcendent"], save["ancientSoulsTotal"] = souls, true, 310
 	save["ancients"].(map[string]any)["ancients"].(map[string]any)["32"] = map[string]any{"level": 1, "spentHeroSouls": 1}

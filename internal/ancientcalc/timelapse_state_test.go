@@ -45,6 +45,21 @@ func TestReadTimelapseStateUsesAscensionCapitalAndHash(t *testing.T) {
 		t.Fatalf("unstable identity %+v %v", again, err)
 	}
 }
+func TestOfferRunMetadataDoesNotBlockTheWalletOrForecast(t *testing.T) {
+	for _, field := range []string{`"startTime":"unknown",`, `"transcensionId":{},`, `"id":true,`} {
+		data := tlSave(strings.Replace(tlStateJSON, `"heroSoulsStart":`, field+`"heroSoulsStart":`, 1))
+		if s, err := ReadRubyState(t.Context(), data); err != nil || s.Rubies != 3303 {
+			t.Error("wallet", field, err)
+		}
+		if s, err := ReadTimelapseState(t.Context(), data); err != nil || s.LogAscensionStartSouls <= 0 {
+			t.Error("forecast", field, err)
+		}
+		if s, err := ReadOfferState(t.Context(), data); err == nil && s.CurrentRunID != "" {
+			t.Fatal("accepted invalid run evidence")
+		}
+	}
+}
+
 func TestReadTimelapseStateRejectsMissingOrInvalidEvidence(t *testing.T) {
 	for _, bad := range []string{
 		strings.Replace(tlStateJSON, `"uniqueId":"sanitized-profile-1"`, `"uniqueId":""`, 1),

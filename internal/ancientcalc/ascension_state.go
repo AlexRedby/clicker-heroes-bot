@@ -116,7 +116,7 @@ func ReadAscensionState(ctx context.Context, exported []byte) (AscensionState, e
 	}
 	if save.Stats.CurrentAscension != nil {
 		id, err := prestigeInteger(save.Stats.CurrentAscension.ID, "current Ascension ID")
-		if err != nil || id != out.AscensionsThisTranscension {
+		if err != nil || !save.matchesRun(id, out.AscensionsThisTranscension) {
 			return AscensionState{}, errors.New("current Ascension metadata does not match counters")
 		}
 		cycle, err := prestigeInteger(save.Stats.CurrentAscension.Transcension, "current Ascension Transcension ID")

@@ -343,7 +343,7 @@ func prestigeHistory(ctx context.Context, save ancientSave, sacrificed *big.Rat,
 	if err != nil {
 		return h, err
 	}
-	if currentID != ascensions || currentCycle != transcensions || cycleID != transcensions {
+	if !save.matchesRun(currentID, ascensions) || currentCycle != transcensions || cycleID != transcensions {
 		return h, errors.New("Ascension history does not match prestige counters")
 	}
 	var ids []int
@@ -383,12 +383,9 @@ func prestigeHistory(ctx context.Context, save ancientSave, sacrificed *big.Rat,
 		h.LastCompleted = append(h.LastCompleted, AscensionSummary{id, zone, after, after - best})
 		best = after
 	}
-	h.Available, h.CompletedAscensions = len(ids) == currentID, len(ids)
-	for i, id := range ids {
-		if i != id {
-			h.Available = false
-		}
-	}
+	// The loop above verifies unique, nonnegative IDs below currentID.
+	h.CompletedAscensions = len(ids)
+	h.Available = len(ids) == currentID || save.continuousSteamHistory(ids, currentID)
 	if len(h.LastCompleted) > 3 {
 		h.LastCompleted = h.LastCompleted[len(h.LastCompleted)-3:]
 	}

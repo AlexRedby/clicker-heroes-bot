@@ -35,6 +35,8 @@ func TestAscensionFirstRunSaveEvidence(t *testing.T) {
 		out  exportResult
 		want bool
 	}{
+		{"quick purchase before the first reset", exportResult{ascension: &ancientcalc.AscensionState{SaveHash: "fresh", Transcendent: true, AscensionsThisTranscension: 1, CurrentAscensionID: new(0)}}, true},
+		{"quick purchase after the first reset", exportResult{ascension: &ancientcalc.AscensionState{SaveHash: "fresh", Transcendent: true, AscensionsThisTranscension: 2, CurrentAscensionID: new(1)}}, false},
 		{"snapshot", exportResult{transcension: &transcension.Snapshot{State: ancientcalc.TranscensionState{SaveHash: "fresh", Transcendent: true}}}, true},
 		{"preview", exportResult{prestige: &first}, true},
 		{"plan", exportResult{plan: &ancientPlan{Transcension: &first}}, true},

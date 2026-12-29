@@ -46,8 +46,20 @@ func qaExport(t *testing.T, paid bool, edit func(map[string]any)) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(data))
 }
 
+func completeQAExport(t *testing.T, paid bool, edit func(map[string]any)) []byte {
+	t.Helper()
+	return qaExport(t, paid, func(s map[string]any) {
+		s["transcendent"], s["timelapses"], s["numAscensionsThisTranscension"] = true, 0, s["numWorldResets"]
+		s["items"] = map[string]any{"equipmentSlots": 4, "items": map[string]any{}, "slots": map[string]any{}}
+		s["stats"] = map[string]any{"currentAscension": map[string]any{"id": 3, "transcensionId": 1, "startTime": 2000, "heroSoulsStart": "1000"}, "currentTranscension": map[string]any{"id": 1}}
+		if edit != nil {
+			edit(s)
+		}
+	})
+}
+
 func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
-	before, after := qaExport(t, false, nil), qaExport(t, true, nil)
+	before, after := completeQAExport(t, false, nil), completeQAExport(t, true, nil)
 	options := ancientcalc.BuildOptions{Reserve: "10%"}
 	got, err := PreviewAfterQuickAscension(nil, before, after, "7", options)
 	if err != nil || got.SaveHash != fmt.Sprintf("%x", sha256.Sum256(after)) || got.Plan.Ascensions != 4 ||
@@ -55,12 +67,15 @@ func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
 		t.Fatalf("unexpected post-QA preview: %+v, %v", got, err)
 	}
 	for name, edit := range map[string]func(map[string]any){
-		"profile":      func(s map[string]any) { s["uniqueId"] = "other" },
-		"build":        func(s map[string]any) { s["readPatchNumber"] = "other" },
-		"zone":         func(s map[string]any) { s["currentZoneHeight"] = 1 },
-		"counter":      func(s map[string]any) { s["numWorldResets"] = 5 },
-		"transcension": func(s map[string]any) { s["numberOfTranscensions"] = 2 },
-		"timestamp":    func(s map[string]any) { s["transcensionTimestamp"] = 11 },
+		"unverified equipment": func(s map[string]any) { delete(s, "items") },
+		"missing runs":         func(s map[string]any) { delete(s, "stats") },
+		"missing Timelapses":   func(s map[string]any) { delete(s, "timelapses") },
+		"profile":              func(s map[string]any) { s["uniqueId"] = "other" },
+		"build":                func(s map[string]any) { s["readPatchNumber"] = "other" },
+		"zone":                 func(s map[string]any) { s["currentZoneHeight"] = 1 },
+		"counter":              func(s map[string]any) { s["numWorldResets"] = 5 },
+		"transcension":         func(s map[string]any) { s["numberOfTranscensions"] = 2 },
+		"timestamp":            func(s map[string]any) { s["transcensionTimestamp"] = 11 },
 		"roster": func(s map[string]any) {
 			s["heroCollection"].(map[string]any)["heroes"].(map[string]any)["1"].(map[string]any)["level"] = 1
 		},
@@ -71,7 +86,7 @@ func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
 		"credit": func(s map[string]any) { s["heroSouls"] = "1007.25000000000000001" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := PreviewAfterQuickAscension(nil, before, qaExport(t, true, edit), "7", options)
+			got, err := PreviewAfterQuickAscension(nil, before, completeQAExport(t, true, edit), "7", options)
 			if err == nil || got.SaveHash != "" {
 				t.Fatal("inconsistent evidence produced a plan", got, err)
 			}

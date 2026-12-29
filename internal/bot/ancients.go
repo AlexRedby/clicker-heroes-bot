@@ -148,11 +148,11 @@ func writeAncientPlan(path string, plan ancientPlan) error {
 
 // A decimal UI value may be rounded or truncated at its last displayed digit.
 func ancientDisplayMatches(display, exact string) bool {
-	shown, err := ancientcalc.Value(display)
+	shown, err := ancientBudgetValue(display)
 	if err != nil {
 		return false
 	}
-	wanted, err := ancientcalc.Value(exact)
+	wanted, err := ancientBudgetValue(exact)
 	if err != nil {
 		return false
 	}
@@ -171,13 +171,12 @@ func ancientDisplayMatches(display, exact string) bool {
 	if i := strings.IndexByte(parts[0], '.'); i >= 0 {
 		decimals = len(parts[0]) - i - 1
 	}
-	unit, err := ancientcalc.Value(fmt.Sprintf("1e%d", exponent-decimals))
+	unit, err := ancientBudgetValue(fmt.Sprintf("1e%d", exponent-decimals))
 	if err != nil {
 		return false
 	}
-	diff := new(big.Float).SetPrec(256).Sub(wanted, shown)
-	lower := new(big.Float).SetPrec(256).Quo(unit, big.NewFloat(2))
-	lower.Neg(lower)
+	diff := new(big.Rat).Sub(wanted, shown)
+	lower := new(big.Rat).Quo(unit, big.NewRat(-2, 1))
 	// Rounding can raise the display by half a unit; truncation loses less than one.
 	return diff.Cmp(lower) >= 0 && diff.Cmp(unit) < 0
 }

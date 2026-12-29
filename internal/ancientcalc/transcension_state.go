@@ -190,7 +190,10 @@ func ReadTranscensionState(ctx context.Context, exported []byte) (TranscensionSt
 	}
 	hash := sha256.Sum256(exported)
 	out.SaveHash = hex.EncodeToString(hash[:])
-	if err := out.validate(ctx); err != nil {
+	if out.CurrentAscensionID != nil && !save.matchesRun(*out.CurrentAscensionID, out.AscensionsThisTranscension) {
+		return TranscensionState{}, errors.New("current Ascension metadata does not match counters")
+	}
+	if err := out.ValidateProgression(ctx); err != nil {
 		return TranscensionState{}, err
 	}
 	return out, nil
@@ -201,7 +204,25 @@ func validStateDigest(value string) bool {
 	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == value
 }
 
+// IncludesQuickAscension reports whether a paid credit left this run open.
+// The save reader checks the corresponding live history record.
+func (s TranscensionState) IncludesQuickAscension() bool {
+	return s.CurrentAscensionID != nil && *s.CurrentAscensionID < s.AscensionsThisTranscension
+}
+
 func (s TranscensionState) validate(ctx context.Context) error {
+	if s.IncludesQuickAscension() {
+		return errors.New("ordinary Ascension required after a Quick Ascension")
+	}
+	return s.ValidateProgression(ctx)
+}
+
+// ValidateProgression checks export facts while waiting for an ordinary
+// Ascension. Transactions additionally require matching live and counter IDs.
+func (s TranscensionState) ValidateProgression(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -220,9 +241,15 @@ func (s TranscensionState) validate(ctx context.Context) error {
 		actual   *int
 		expected int
 	}{
-		{s.CurrentTranscensionID, s.Transcensions}, {s.CurrentAscensionCycleID, s.Transcensions}, {s.CurrentAscensionID, s.AscensionsThisTranscension},
+		{s.CurrentTranscensionID, s.Transcensions}, {s.CurrentAscensionCycleID, s.Transcensions},
 	} {
 		if field.actual != nil && *field.actual != field.expected {
+			return errors.New("save cycle metadata does not match prestige counters")
+		}
+	}
+	if id := s.CurrentAscensionID; id != nil && *id != s.AscensionsThisTranscension {
+		if s.Build != SteamBuild || *id < 0 || *id > s.AscensionsThisTranscension ||
+			s.CurrentTranscensionID == nil || s.CurrentAscensionCycleID == nil {
 			return errors.New("save cycle metadata does not match prestige counters")
 		}
 	}

@@ -234,7 +234,7 @@ func (p *SummonPlanner) Begin(ctx context.Context, now time.Time, s Snapshot) er
 		return errors.New("fresh journal-backed AwaitAncients source required")
 	}
 	s = cloneSnapshot(p.owner.snapshot)
-	if err := validateSnapshot(ctx, s); err != nil {
+	if err := validateSnapshot(ctx, s, AwaitAncients); err != nil {
 		return err
 	}
 	if !fresh(now, s.ExportedAt, 30*time.Second) || !s.State.Transcendent || s.State.AscensionsThisTranscension <= 0 {
@@ -442,8 +442,10 @@ func (p *SummonPlanner) Recover(ctx context.Context, now time.Time, after Snapsh
 		return errors.New("no interrupted Ancient summon to recover")
 	}
 	if !paidSummon(p.pending.Action) {
-		if err := p.verifyUnchanged(ctx, now, after); err != nil {
-			return err
+		if !after.State.IncludesQuickAscension() {
+			if err := p.verifyUnchanged(ctx, now, after); err != nil {
+				return err
+			}
 		}
 	} else if p.owner.summon == nil || p.owner.summon.Pending != p.pending {
 		return errors.New("durable pending Ancient summon ownership lost")
@@ -458,7 +460,7 @@ func (p *SummonPlanner) Recover(ctx context.Context, now time.Time, after Snapsh
 }
 
 func (p *SummonPlanner) verifyUnchanged(ctx context.Context, now time.Time, after Snapshot) error {
-	if err := validateSnapshot(ctx, after); err != nil {
+	if err := validateSnapshot(ctx, after, AwaitAncients); err != nil {
 		return err
 	}
 	before, next := p.snapshot.State, after.State

@@ -1033,6 +1033,11 @@ func TestAncientDisplayPrecision(t *testing.T) {
 		{"1.25", "1.259", true},
 		{"184", "184", true},
 		{"184", "185", false},
+		{"1" + strings.Repeat("0", 100), "1" + strings.Repeat("0", 99) + "1", false},
+		{"1.000e100", "9.994" + strings.Repeat("9", 96) + "e99", false},
+		{"1.000e100", "9.995e99", true},
+		{"1.000e100", "1.000" + strings.Repeat("9", 96) + "e100", true},
+		{"1.000e100", "1.001e100", false},
 		{"ee", "184", false},
 		{"184", "invalid", false},
 	} {

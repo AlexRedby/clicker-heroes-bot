@@ -161,20 +161,64 @@ func TestCompareOfferOutcomeRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestQuickAscensionKeepsTheSameRun(t *testing.T) {
+	pair := func(paid bool, id, start, cycle int, partial bool) []byte {
+		return completeQAExport(t, paid, func(s map[string]any) {
+			s["readPatchNumber"] = SteamBuild
+			s["numWorldResets"], s["numAscensionsThisTranscension"] = 103, 1
+			if paid {
+				s["numWorldResets"], s["numAscensionsThisTranscension"] = 104, 2
+			}
+			active := map[string]any{"id": id, "transcensionId": cycle, "startTime": start}
+			if partial {
+				delete(active, "startTime")
+			}
+			s["stats"] = map[string]any{"currentAscension": active, "currentTranscension": map[string]any{"id": 1}}
+		})
+	}
+	before := pair(false, 1, 2000, 1, false)
+	for _, tc := range []struct {
+		name                  string
+		after                 []byte
+		incompatible, blocked bool
+	}{
+		{"same ordinary run", pair(true, 1, 2000, 1, false), false, false},
+		{"different ID", pair(true, 2, 2000, 1, false), true, false},
+		{"different start", pair(true, 1, 3000, 1, false), true, false},
+		{"different cycle", pair(true, 1, 2000, 2, false), true, false},
+		{"future ID", pair(true, 3, 2000, 1, false), true, false},
+		{"unknown start", pair(true, 1, 2000, 1, true), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := CompareOfferOutcome(t.Context(), before, tc.after, 0, QuickAscensionRubyCost)
+			if tc.incompatible {
+				if err == nil || got.Kind != "" {
+					t.Fatal("accepted a different ordinary run")
+				}
+				return
+			}
+			if err != nil || got.HeroSoulsDelta != "7" || (got.QuickPlanBlocker != "") != tc.blocked {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
 func TestQuickOfferPlanningEvidence(t *testing.T) {
 	pair := func(paid bool, slot int, counters string, credit string) []byte {
-		return qaExport(t, paid, func(s map[string]any) {
-			s["transcendent"] = true
-			if counters != "no Timelapse" {
-				s["timelapses"] = 0
-			}
-			if counters != "no Ascension" {
-				s["numAscensionsThisTranscension"] = s["numWorldResets"]
+		return completeQAExport(t, paid, func(s map[string]any) {
+			switch counters {
+			case "no Timelapse":
+				delete(s, "timelapses")
+			case "no Ascension":
+				delete(s, "numAscensionsThisTranscension")
 			}
 			if paid {
 				s["heroSouls"] = credit
 			}
-			if slot != 0 {
+			if slot == 0 {
+				delete(s, "items")
+			} else {
 				item := map[string]any{"uid": 7, "level": 16, "rarity": 4, "imageId": 5, "upgradeCount": 1,
 					"bonusType1": 25, "bonusType2": 0, "bonusType3": 0, "bonusType4": 0,
 					"bonus1Level": 6, "bonus2Level": 0, "bonus3Level": 0, "bonus4Level": 0}

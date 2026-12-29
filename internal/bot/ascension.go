@@ -159,16 +159,23 @@ func (p *ascensionPlanner) resetAttempt() {
 	}
 }
 
+func firstOrdinaryRun(id *int, count int) bool {
+	if id != nil {
+		return *id == 0
+	}
+	return count == 0
+}
+
 func (p *ascensionPlanner) observeSave(out exportResult) {
 	p.firstRun = false
 	if out.ascension != nil && out.ascensionErr == nil {
 		s := out.ascension
-		p.firstRun = s.SaveHash != "" && s.Transcendent && s.AscensionsThisTranscension == 0
+		p.firstRun = s.SaveHash != "" && s.Transcendent && firstOrdinaryRun(s.CurrentAscensionID, s.AscensionsThisTranscension)
 		return
 	}
 	if out.transcension != nil && out.transcensionErr == nil {
 		s := out.transcension.State
-		p.firstRun = s.SaveHash != "" && s.Transcendent && s.AscensionsThisTranscension == 0
+		p.firstRun = s.SaveHash != "" && s.Transcendent && firstOrdinaryRun(s.CurrentAscensionID, s.AscensionsThisTranscension)
 		return
 	}
 	preview := out.prestige

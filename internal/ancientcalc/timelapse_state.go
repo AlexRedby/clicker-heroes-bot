@@ -30,8 +30,10 @@ type TimelapseState struct {
 	// Extra counters are optional on older exports. Only pair comparisons
 	// use them, never ledger identity or spending authorization.
 	AscensionsThisTranscension *int64 `json:"-"`
-	Transcendent               *bool  `json:"-"`
-	Timelapses                 *int64 `json:"-"`
+	// Quick Ascension advances both counters without starting a new run.
+	CurrentRunID string `json:"-"`
+	Transcendent *bool  `json:"-"`
+	Timelapses   *int64 `json:"-"`
 	// A non-nil empty slice records a verified empty loadout. An unknown
 	// reward multiplier does not make the saved equipment unreadable.
 	EquippedRelics []Relic `json:"-"`
@@ -44,9 +46,43 @@ type timelapseSave struct {
 	CurrentZoneHeight, Rubies, Autoclickers json.Number
 	TotalHeroSoulsFromAscensions            json.RawMessage
 	Timelapses                              json.RawMessage
-	Stats                                   struct {
-		CurrentAscension struct{ HeroSoulsStart json.Number }
-	} `json:"stats"`
+	Stats                                   json.RawMessage `json:"stats"`
+}
+
+// Only the comparison needs run metadata. A damaged optional timestamp
+// must not prevent wallet reconciliation or an independent forecast.
+func (save timelapseSave) offerRun(cycle int64, count *int64) (string, error) {
+	var stats struct {
+		CurrentAscension    struct{ ID, TranscensionID, StartTime json.Number }
+		CurrentTranscension struct{ ID json.Number }
+	}
+	if len(save.Stats) == 0 {
+		return "", nil
+	}
+	if err := json.Unmarshal(save.Stats, &stats); err != nil {
+		return "", fmt.Errorf("invalid offer run metadata")
+	}
+	active := stats.CurrentAscension
+	for _, raw := range []json.Number{active.TranscensionID, stats.CurrentTranscension.ID} {
+		if raw == "" {
+			continue
+		}
+		if id, err := gildInteger(raw, "run Transcension"); err != nil || id != cycle {
+			return "", fmt.Errorf("offer Transcension context does not match the active run")
+		}
+	}
+	if active.ID == "" || active.StartTime == "" || active.TranscensionID == "" || stats.CurrentTranscension.ID == "" {
+		return "", nil
+	}
+	id, err := gildInteger(active.ID, "active Ascension ID")
+	if err != nil || count != nil && id > *count {
+		return "", fmt.Errorf("invalid active Ascension ID")
+	}
+	start, err := gildInteger(active.StartTime, "active Ascension start")
+	if err != nil || start == 0 {
+		return "", fmt.Errorf("invalid active Ascension start")
+	}
+	return fmt.Sprintf("%d/%d/%d", cycle, id, start), nil
 }
 
 type timelapseReadMode uint8
@@ -154,6 +190,10 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 			}
 			out.AscensionsThisTranscension = &n
 		}
+		out.CurrentRunID, err = save.offerRun(trans, out.AscensionsThisTranscension)
+		if err != nil {
+			return TimelapseState{}, err
+		}
 		// Record a raw delta without assuming the counter's units.
 		var count json.Number
 		if json.Unmarshal(save.Timelapses, &count) == nil {
@@ -162,7 +202,12 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 			}
 		}
 	}
-	out.LogAscensionStartSouls, err = LogTimelapseCapital(string(save.Stats.CurrentAscension.HeroSoulsStart))
+	var capital struct {
+		CurrentAscension struct{ HeroSoulsStart json.Number }
+	}
+	if err = json.Unmarshal(save.Stats, &capital); err == nil {
+		out.LogAscensionStartSouls, err = LogTimelapseCapital(string(capital.CurrentAscension.HeroSoulsStart))
+	}
 	if err != nil && mode == timelapseForecast {
 		return TimelapseState{}, fmt.Errorf("Ascension-start soul capital unavailable")
 	}

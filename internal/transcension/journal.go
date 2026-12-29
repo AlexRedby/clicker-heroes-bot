@@ -175,7 +175,7 @@ func validateJournalState(s journalState, profile string) error {
 		}
 		return nil
 	}
-	if err := validateSnapshot(context.Background(), s.Snapshot); err != nil {
+	if err := validateSnapshot(context.Background(), s.Snapshot, s.Stage); err != nil {
 		return err
 	}
 	if s.Snapshot.State.ProfileID != profile || s.Snapshot.ExportedAt.IsZero() {

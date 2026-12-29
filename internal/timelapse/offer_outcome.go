@@ -13,7 +13,7 @@ import (
 )
 
 // SteamBuild supports observations independently of the desktop forecast.
-const SteamBuild = "1.0e12-5684"
+const SteamBuild = ancientcalc.SteamBuild
 
 // OfferOutcome reports observations at the precision stored in two exports.
 type OfferOutcome struct {
@@ -133,6 +133,9 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 		return out, ctx.Err()
 	}
 
+	if prior.CurrentRunID != "" && current.CurrentRunID != "" && prior.CurrentRunID != current.CurrentRunID {
+		return empty, errors.New("Quick Ascension changed the current run")
+	}
 	if currentRun.Ascensions != priorRun.Ascensions+1 {
 		return empty, errors.New("Quick Ascension requires one additional world reset count")
 	}
@@ -162,6 +165,8 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 		out.QuickPlanBlocker = "Timelapse counter unavailable"
 	case prior.AscensionsThisTranscension == nil:
 		out.QuickPlanBlocker = "Ascension counter within the current Transcension unavailable"
+	case prior.CurrentRunID == "" || current.CurrentRunID == "":
+		out.QuickPlanBlocker = "current Ascension identity unavailable"
 	case prior.EquippedRelics == nil || current.EquippedRelics == nil:
 		out.QuickPlanBlocker = "cannot verify equipped relics"
 	}

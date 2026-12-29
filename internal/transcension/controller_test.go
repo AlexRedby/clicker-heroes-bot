@@ -345,6 +345,44 @@ func TestChangedModalAndStaleFeedCannotAuthorizeInput(t *testing.T) {
 	}
 }
 
+func TestRestorationWaitsForOrdinaryAscensionAfterQuickPurchase(t *testing.T) {
+	prior, _, native := preparation()
+	native.Build = ancientcalc.SteamBuild
+	prior.State.Build = native.Build
+	now := prior.ExportedAt
+	initial := resetSnapshot(prior, now.Add(time.Second))
+	c := newTestController(t, Policy{Enabled: true, SkillRate: 1}, native)
+	c.snapshot, c.stage, c.inputAt = cloneSnapshot(initial), AwaitFirstSouls, now
+	paid := cloneSnapshot(initial)
+	paid.State.Ascensions++
+	paid.State.AscensionsThisTranscension = 1
+	paid.State.HeroSouls = "700"
+	paid.State.SaveHash, paid.ExportedAt = strings.Repeat("d", 64), now.Add(2*time.Second)
+	if err := c.AcceptExport(t.Context(), paid.ExportedAt, paid); err != nil || c.Stage() != AwaitFirstSouls || c.HoldsGameplay() || !c.HoldsAncientAllocation() {
+		t.Fatal("paid credit must keep ordinary progression active", err, c.Stage())
+	}
+	c.Interrupt()
+	paid.ExportedAt = now.Add(3 * time.Second)
+	paid.Generation++
+	if err := c.Recover(t.Context(), paid.ExportedAt, paid); err != nil || c.Stage() != AwaitFirstSouls {
+		t.Fatal("resume treated a paid credit as a reset", err, c.Stage())
+	}
+	ordinary := cloneSnapshot(paid)
+	ordinary.State.Ascensions++
+	ordinary.State.AscensionsThisTranscension, *ordinary.State.CurrentAscensionID = 2, 2
+	ordinary.State.SaveHash, ordinary.ExportedAt = strings.Repeat("e", 64), now.Add(4*time.Second)
+	if err := c.AcceptExport(t.Context(), ordinary.ExportedAt, ordinary); err != nil || c.Stage() != AwaitFirstSouls {
+		t.Fatal("an unfunded reset reused the paid balance", err, c.Stage())
+	}
+	ordinary.State.Ascensions++
+	ordinary.State.AscensionsThisTranscension, *ordinary.State.CurrentAscensionID = 3, 3
+	ordinary.State.HeroSouls = "1000"
+	ordinary.State.SaveHash, ordinary.ExportedAt = strings.Repeat("f", 64), now.Add(5*time.Second)
+	if err := c.AcceptExport(t.Context(), ordinary.ExportedAt, ordinary); err != nil || c.Stage() != AwaitAncients {
+		t.Fatal("ordinary reset did not unlock restoration", err, c.Stage())
+	}
+}
+
 func TestRestorationCannotSkipFirstSoulsOrAcceptOlderExports(t *testing.T) {
 	_, before, now := beforeReset(t)
 	s := resetSnapshot(before, now.Add(time.Second))

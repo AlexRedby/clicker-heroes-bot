@@ -112,6 +112,79 @@ func TestJournalRestartReconcilesPendingResetAndFeed(t *testing.T) {
 	}
 }
 
+func TestRecoveryDropsOnlyUnsubmittedDecisionsAfterQuickAscension(t *testing.T) {
+	for _, stage := range []Stage{AwaitOutsiders, AwaitConfirmation, AwaitAncients, ReadyForAllocation} {
+		s, _, native := preparation()
+		s.State.Build, native.Build = ancientcalc.SteamBuild, ancientcalc.SteamBuild
+		s.State.Transcendent = true
+		c := newTestController(t, Policy{Enabled: true}, native)
+		c.snapshot, c.stage, c.inputAt = cloneSnapshot(s), stage, s.ExportedAt
+		if err := c.commit(); err != nil {
+			t.Fatal(err)
+		}
+		c = reopenController(t, c)
+		fresh := quickCredit(s)
+		if err := c.Recover(t.Context(), fresh.ExportedAt, fresh); err != nil {
+			t.Fatalf("stage %d: %v", stage, err)
+		}
+		want := Ordinary
+		if stage == AwaitAncients || stage == ReadyForAllocation {
+			want = AwaitFirstSouls
+		}
+		if c.Stage() != want || c.HoldsGameplay() || c.Next(fresh.ExportedAt).Action != NoAction {
+			t.Fatalf("stage %d retained an old decision: %d", stage, c.Stage())
+		}
+		if want == AwaitFirstSouls {
+			c = reopenController(t, c)
+			fresh.Generation++
+			fresh.ExportedAt = fresh.ExportedAt.Add(time.Second)
+			if err := c.Recover(t.Context(), fresh.ExportedAt, fresh); err != nil || c.Stage() != AwaitFirstSouls {
+				t.Fatal("restart retried a purchase", err, c.Stage())
+			}
+		}
+	}
+}
+
+func quickCredit(s Snapshot) Snapshot {
+	s = cloneSnapshot(s)
+	s.Generation++
+	s.ExportedAt = s.ExportedAt.Add(time.Second)
+	s.State.Ascensions++
+	s.State.AscensionsThisTranscension++
+	s.State.HeroSouls = "800"
+	s.State.SaveHash = strings.Repeat("d", 64)
+	return s
+}
+
+func TestQuickCreditCannotAuthorizeAnotherTransaction(t *testing.T) {
+	s, timing, native := preparation()
+	s.State.Build, s.Preview.Build, native.Build = ancientcalc.SteamBuild, ancientcalc.SteamBuild, ancientcalc.SteamBuild
+	fresh := quickCredit(s)
+	fresh.Preview.SaveHash, fresh.Preview.Ascensions = fresh.State.SaveHash, fresh.State.AscensionsThisTranscension
+	timing.At, timing.Generation, timing.SaveHash = fresh.ExportedAt, fresh.Generation, fresh.State.SaveHash
+	c := newTestController(t, Policy{Enabled: true}, native)
+	if c.Begin(t.Context(), fresh.ExportedAt, fresh, timing) == nil || c.Stage() != Ordinary {
+		t.Fatal("started a reset from an open Quick Ascension run")
+	}
+	if err := ancientcalc.VerifyOutsiderFeedReceipt(t.Context(), s.State, fresh.State, 1, 1); err == nil {
+		t.Fatal("treated a Quick Ascension as FEED")
+	}
+}
+
+func TestQuickCreditCannotConfirmReset(t *testing.T) {
+	s, _, native := preparation()
+	s.State.Build, native.Build = ancientcalc.SteamBuild, ancientcalc.SteamBuild
+	c := newTestController(t, Policy{Enabled: true}, native)
+	c.snapshot, c.stage, c.inputAt = cloneSnapshot(s), AwaitResetReceipt, s.ExportedAt
+	c.pending = Command{Action: ConfirmReset, SaveHash: s.State.SaveHash, Generation: s.Generation, Frame: 1}
+	c.reward = 20
+	c.Interrupt()
+	fresh := quickCredit(s)
+	if c.Recover(t.Context(), fresh.ExportedAt, fresh) == nil || c.Stage() != Uncertain || c.pending.Action != ConfirmReset {
+		t.Fatal("paid credit cleared a pending reset")
+	}
+}
+
 func TestNonpendingF8AndRestartRecoveryStages(t *testing.T) {
 	for _, phase := range []Stage{AwaitOutsiders, AwaitConfirmation, SpendOutsiders, RestoreHeroes, AwaitFirstSouls, AwaitAncients, ReadyForAllocation} {
 		for _, restart := range []bool{false, true} {

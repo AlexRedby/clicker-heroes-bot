@@ -38,6 +38,9 @@ func PreviewAfterQuickAscension(ctx context.Context, before, after []byte, exact
 	if observed.Build != QuickAscensionBuild {
 		return empty, errors.New("unsupported Quick Ascension build for replanning")
 	}
+	if observed.QuickPlanBlocker != "" {
+		return empty, errors.New(observed.QuickPlanBlocker)
+	}
 	credited, ok := new(big.Rat).SetString(observed.HeroSoulsDelta)
 	if !ok || credited.Cmp(reward) != 0 {
 		return empty, errors.New("Quick Ascension Hero Soul credit mismatch")

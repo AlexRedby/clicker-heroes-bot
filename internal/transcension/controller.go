@@ -170,11 +170,21 @@ func fresh(now, at time.Time, age time.Duration) bool {
 	return !at.IsZero() && !at.After(now) && now.Sub(at) <= age
 }
 
-func validateSnapshot(ctx context.Context, s Snapshot) error {
-	if _, err := ancientcalc.MissingActiveAncients(ctx, s.State, 0, false); err != nil {
+func validateSnapshot(ctx context.Context, s Snapshot, stage Stage) error {
+	if err := validateProgressionSnapshot(ctx, s); err != nil {
 		return err
 	}
+	if stage != AwaitFirstSouls && s.State.IncludesQuickAscension() {
+		return errors.New("ordinary Ascension required after a Quick Ascension")
+	}
+	return nil
+}
+
+func validateProgressionSnapshot(ctx context.Context, s Snapshot) error {
 	state := s.State
+	if err := state.ValidateProgression(ctx); err != nil {
+		return err
+	}
 	if s.Generation == 0 || state.ProfileID == "" || state.CurrentZone == nil || state.CurrentTranscensionID == nil || state.CurrentAscensionID == nil || state.CurrentAscensionCycleID == nil {
 		return errors.New("fresh profile/current-zone/cycle metadata required")
 	}
@@ -191,7 +201,7 @@ func (c *Controller) Begin(ctx context.Context, now time.Time, s Snapshot, timin
 	if !(c.policy.SkillRate >= 0 && c.policy.SkillRate <= 1) {
 		return errors.New("invalid Ancient skill rate")
 	}
-	if err := validateSnapshot(ctx, s); err != nil {
+	if err := validateSnapshot(ctx, s, c.stage); err != nil {
 		return err
 	}
 	if !fresh(now, s.ExportedAt, 30*time.Second) || !fresh(now, timing.At, 5*time.Second) || timing.Generation != s.Generation || timing.SaveHash != s.State.SaveHash {
@@ -438,7 +448,7 @@ func (c *Controller) Refresh(ctx context.Context, now time.Time, s Snapshot) err
 		return errors.New("no nonpending Outsider navigation to refresh")
 	}
 	fail := func(err error) error { c.stop(err.Error()); return err }
-	if err := validateSnapshot(ctx, s); err != nil {
+	if err := validateSnapshot(ctx, s, c.stage); err != nil {
 		return fail(err)
 	}
 	if s.Generation < c.snapshot.Generation || !fresh(now, s.ExportedAt, 30*time.Second) || !s.ExportedAt.After(c.snapshot.ExportedAt) || !s.ExportedAt.After(c.inputAt) {
@@ -470,7 +480,7 @@ func (c *Controller) AcceptExport(ctx context.Context, now time.Time, s Snapshot
 	if c.stage != AwaitResetReceipt && c.stage != AwaitFeedReceipt && c.stage != AwaitFirstSouls && c.stage != AwaitAncients {
 		return errors.New("no Transcension export is expected")
 	}
-	if err := validateSnapshot(ctx, s); err != nil {
+	if err := validateSnapshot(ctx, s, c.stage); err != nil {
 		return fail(err)
 	}
 	needsReceipt := c.stage == AwaitResetReceipt || c.stage == AwaitFeedReceipt || c.summon != nil
@@ -522,7 +532,15 @@ func (c *Controller) AcceptExport(ctx context.Context, now time.Time, s Snapshot
 			if c.earningSouls != "" {
 				baseline.SetString(c.earningSouls)
 			}
-			if wallet.Cmp(baseline) <= 0 || s.State.AscensionsThisTranscension <= c.earningAfter {
+			// A paid credit within the same run cannot unlock summons.
+			if s.State.IncludesQuickAscension() {
+				if wallet.Cmp(baseline) > 0 {
+					c.earningSouls = s.State.HeroSouls
+				}
+				c.earningAfter = s.State.AscensionsThisTranscension
+				break
+			}
+			if wallet.Cmp(baseline) <= 0 || *s.State.CurrentAscensionID <= c.earningAfter {
 				break
 			}
 		}
@@ -626,6 +644,31 @@ func (c *Controller) commit() error {
 	return nil
 }
 
+// A manual Quick Ascension can invalidate a displayed offer. Only a
+// credit in the same run with no pending payment may yield to gameplay.
+func (c *Controller) resumeEarning(s Snapshot) error {
+	before, after := c.snapshot.State, s.State
+	if c.pending != (Command{}) || c.summon != nil || c.summonPlanner != nil && c.summonPlanner.pending != (SummonCommand{}) {
+		return errors.New("pending input requires its own receipt")
+	}
+	if !sameCycle(before, after) || !slices.Equal(before.Outsiders, after.Outsiders) || !slices.Equal(before.Ancients, after.Ancients) {
+		return errors.New("profile, cycle or roster changed during Quick Ascension")
+	}
+	delta := after.Ascensions - before.Ascensions
+	if before.CurrentAscensionID == nil || *before.CurrentAscensionID != *after.CurrentAscensionID ||
+		after.HighestZone < before.HighestZone || before.SaveHash == after.SaveHash || delta <= 0 ||
+		delta != after.AscensionsThisTranscension-before.AscensionsThisTranscension {
+		return errors.New("unrelated changes during Quick Ascension")
+	}
+	old, err := exactSummonAmount(before.HeroSouls, false)
+	wallet, walletErr := exactSummonAmount(after.HeroSouls, false)
+	if err != nil || walletErr != nil || wallet.Cmp(old) <= 0 {
+		return errors.New("Quick Ascension credit is missing")
+	}
+	c.stage, c.earningAfter, c.earningSouls = AwaitFirstSouls, after.AscensionsThisTranscension, after.HeroSouls
+	return nil
+}
+
 // Recover handles both submitted inputs and interruptions between inputs. It
 // never replays a pending reset/FEED/summon, and clears old capture ownership.
 func (c *Controller) Recover(ctx context.Context, now time.Time, s Snapshot) error {
@@ -635,7 +678,7 @@ func (c *Controller) Recover(ctx context.Context, now time.Time, s Snapshot) err
 	if c.pending.Action == ConfirmReset || c.pending.Action == FeedOutsider || c.summon != nil {
 		return c.Reconcile(ctx, now, s)
 	}
-	if err := validateSnapshot(ctx, s); err != nil {
+	if err := validateProgressionSnapshot(ctx, s); err != nil {
 		return err
 	}
 	old := c.snapshot.State
@@ -647,24 +690,28 @@ func (c *Controller) Recover(ctx context.Context, now time.Time, s Snapshot) err
 	next.snapshot.Generation = s.Generation
 	next.stage = c.recoveryStage
 	persisted := false
-	switch next.stage {
-	case AwaitOutsiders, AwaitConfirmation:
+	switch {
+	case next.stage == AwaitOutsiders || next.stage == AwaitConfirmation:
 		// No reset was submitted. Abandon the old decision; root cancels an
 		// orphaned modal and performs a fresh live assessment before Begin.
 		if s.State.Transcensions != old.Transcensions {
 			return errors.New("unexpected manual reset during pre-reset recovery")
 		}
 		next.stage, next.pending, next.targets, next.reward = Ordinary, Command{}, nil, 0
-	case SpendOutsiders, RestoreHeroes:
-		if !unchangedOutsiderLedger(old, s.State) {
+	case s.State.IncludesQuickAscension() && (next.stage == AwaitAncients || next.stage == ReadyForAllocation):
+		if err := next.resumeEarning(s); err != nil {
+			return err
+		}
+	case next.stage == SpendOutsiders || next.stage == RestoreHeroes:
+		if s.State.IncludesQuickAscension() || !unchangedOutsiderLedger(old, s.State) {
 			return errors.New("unowned changes during Outsider restoration recovery")
 		}
-	case AwaitFirstSouls, AwaitAncients:
+	case next.stage == AwaitFirstSouls || next.stage == AwaitAncients:
 		if err := next.AcceptExport(ctx, now, s); err != nil {
 			return err
 		}
 		persisted = true
-	case ReadyForAllocation:
+	case next.stage == ReadyForAllocation:
 		if !sameCycle(old, s.State) || !slices.Equal(old.Outsiders, s.State.Outsiders) {
 			return errors.New("unowned changes before Ancient allocation recovery")
 		}
@@ -683,8 +730,9 @@ func (c *Controller) Recover(ctx context.Context, now time.Time, s Snapshot) err
 		}
 	}
 	*c = next
-	if !persisted && c.stage == ReadyForAllocation && c.summonPlanner != nil && c.summonPlanner.active {
+	if !persisted && c.summonPlanner != nil && c.summonPlanner.active {
 		c.summonPlanner.refresh(s, nil)
+		c.summonPlanner.active = c.stage == ReadyForAllocation
 	}
 	return nil
 }
