@@ -64,10 +64,113 @@ func optInPrestigeSave(t *testing.T, cycle, ascensions, wallet, total int, souls
 	return s
 }
 
+type admissionScreens struct {
+	top, dim, bright       outsiderObservation
+	obscured, confirmation transcensionObservation
+}
+
+// Read static images before the replay. OCR time is unrelated to the age of
+// the simulated capture, which is tested explicitly before FEED.
+func readAdmissionScreens(t *testing.T, after transcension.Snapshot) admissionScreens {
+	t.Helper()
+	frame := func(screen image.Image) gameFrame {
+		c, err := recognizedGame(screen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gameFrame{generation: 1, layout: 1, image: screen, context: c}
+	}
+	read := func(screen image.Image) outsiderObservation {
+		t.Helper()
+		ui, err := readOutsiderObservation(t.Context(), frame(screen))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ui
+	}
+	var f admissionScreens
+	// The two supplied roster captures have different rewards. Compose
+	// the native +79 header with the native top controls for this test.
+	top := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	draw.Draw(top, top.Bounds(), exportFixture(t, "outsiders-top.png", 1280), image.Point{}, draw.Src)
+	r := image.Rect(420, 180, 605, 245)
+	draw.Draw(top, r, exportFixture(t, "outsiders-bottom.png", 1280), r.Min, draw.Src)
+	f.top = read(top)
+	confirmation := exportFixture(t, "transcension-confirm.png", 1280)
+	obscured := image.NewRGBA(confirmation.Bounds())
+	draw.Draw(obscured, obscured.Bounds(), confirmation, image.Point{}, draw.Src)
+	draw.Draw(obscured, image.Rect(529, 585, 568, 620), image.NewUniform(color.Black), image.Point{}, draw.Src)
+	f.obscured, _ = readTranscensionObservation(t.Context(), frame(obscured))
+	var err error
+	f.confirmation, err = readTranscensionObservation(t.Context(), frame(confirmation))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Synthetic affordable caption/header variation tests the reader;
+	// the supplied real FEED screenshots all have a zero wallet.
+	funded := image.NewRGBA(top.Bounds())
+	draw.Draw(funded, funded.Bounds(), top, image.Point{}, draw.Src)
+	r = image.Rect(420, 180, 605, 198)
+	draw.Draw(funded, r, image.NewUniform(color.RGBA{86, 52, 12, 255}), image.Point{}, draw.Src)
+	d := font.Drawer{Dst: funded, Src: image.NewUniform(color.White), Face: basicfont.Face7x13, Dot: fixed.P(424, 194)}
+	d.DrawString("79 Ancient Souls")
+	plan, err := ancientcalc.PlanOutsiders(t.Context(), after.State.AncientSoulsTotal, after.State.AncientSouls, 0, after.State.Outsiders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target ancientcalc.OutsiderTarget
+	for _, row := range plan.Now.Additions {
+		if row.Target > row.Current {
+			target = row
+			break
+		}
+	}
+	// Put the current target in a complete native card. The value/name
+	// variation is synthetic, as is the affordable wallet above.
+	cardTop := outsiderCardTops(funded)[1]
+	cost, err := ancientcalc.OutsiderFeedCost(target.ID, target.Current, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []struct {
+		r     image.Rectangle
+		text  string
+		color color.Color
+	}{
+		{image.Rect(238, cardTop+10, 390, cardTop+36), target.Name, color.White},
+		{image.Rect(442, cardTop+12, 520, cardTop+45), fmt.Sprintf("Lvl %d", target.Current), color.RGBA{255, 220, 40, 255}},
+		{image.Rect(480, cardTop+94, 530, cardTop+117), fmt.Sprintf("x%d", cost), color.RGBA{255, 220, 160, 255}},
+	} {
+		draw.Draw(funded, label.r, image.NewUniform(color.Black), image.Point{}, draw.Src)
+		d := font.Drawer{Dst: funded, Src: image.NewUniform(label.color), Face: basicfont.Face7x13, Dot: fixed.P(label.r.Min.X+2, label.r.Max.Y-3)}
+		d.DrawString(label.text)
+	}
+	f.dim = read(compactCrop(funded, funded.Bounds()))
+	for _, top := range outsiderCardTops(funded) {
+		r := image.Rect(449, top+73, 513, top+94)
+		// Preserve native artwork and antialiasing while varying its
+		// brightness. Flattening only letter cores changes the shape.
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				red, green, blue := rgb(funded.At(x, y))
+				funded.Set(x, y, color.RGBA{uint8(min(255, red*2)), uint8(min(255, green*2)), uint8(min(255, blue*2)), 255})
+			}
+		}
+	}
+	f.bright = read(funded)
+	return f
+}
+
 func TestOptInTranscensionProductionAdmission(t *testing.T) {
 	requireAncientOCR(t)
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			var screens admissionScreens
+			var after transcension.Snapshot
+			if enabled {
+				after = optInPrestigeSave(t, 2, 0, 79, 112, "0", 0)
+				screens = readAdmissionScreens(t, after)
+			}
 			s := optInPrestigeSave(t, 1, 4, 0, 33, "3e22", 0)
 			dir := t.TempDir()
 			options, err := configureRun(pipelineOptions{transcension: enabled, progression: true, export: &saveExportOptions{dir: dir, planOutput: filepath.Join(dir, "plan.json"), skillRate: 1}, fishInterval: time.Second, gildInterval: time.Minute, ascensionStall: time.Minute, ascensionMinGain: 0.25})
@@ -78,15 +181,21 @@ func TestOptInTranscensionProductionAdmission(t *testing.T) {
 			p := newGamePipeline(&pauseControl{generation: 1}, heroInput{click: func(image.Point) error { clicks++; return nil }}, pipelineReaders{}, options)
 			defer p.prestige.close()
 			p.generation, p.layout, p.startup, p.startupCheck = 1, 1, noStartup, false
-			setFrame := func(screen image.Image) gameFrame {
-				c, err := recognizedGame(screen)
-				if err != nil {
-					t.Fatal(err)
-				}
-				p.frame = gameFrame{id: p.frame.id + 1, generation: 1, layout: 1, at: time.Now(), image: screen, context: c}
-				return p.frame
+			heroes := exportFixture(t, "hero-economy-x1.png", 1280)
+			c, err := recognizedGame(heroes)
+			if err != nil {
+				t.Fatal(err)
 			}
-			setFrame(exportFixture(t, "hero-economy-x1.png", 1280))
+			p.frame = gameFrame{id: 1, generation: 1, layout: 1, at: time.Now(), image: heroes, context: c}
+			observe := func(ui outsiderObservation, dialog transcensionObservation, age time.Duration) {
+				f := ui.frame
+				if f.image == nil {
+					f = dialog.frame
+				}
+				f.id, f.at = p.frame.id+1, time.Now().Add(-age)
+				p.frame, ui.frame, dialog.frame = f, f, f
+				p.prestigeFrame(f, ui, dialog)
+			}
 			p.ascension = ascensionPlanner{highestZone: 300, wallZone: 300, fullCombatFailed: true, lastObservation: time.Now()}
 			p.progression.wallFullCombat = true
 			if err := p.acceptPrestigeSave(context.Background(), exportResult{transcension: &s}, time.Now()); err != nil {
@@ -127,108 +236,30 @@ func TestOptInTranscensionProductionAdmission(t *testing.T) {
 			}
 			p.prestigeFrame(p.frame, outsiderObservation{}, transcensionObservation{})
 			submit(transcension.OpenOutsiders)
-			// The two supplied roster captures have different rewards. Compose
-			// the native +79 header with the native top controls for this test.
-			top := image.NewRGBA(image.Rect(0, 0, 1280, 720))
-			draw.Draw(top, top.Bounds(), exportFixture(t, "outsiders-top.png", 1280), image.Point{}, draw.Src)
-			r := image.Rect(420, 180, 605, 245)
-			draw.Draw(top, r, exportFixture(t, "outsiders-bottom.png", 1280), r.Min, draw.Src)
-			frame := setFrame(top)
-			ui, err := readOutsiderObservation(context.Background(), frame)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p.prestigeFrame(frame, ui, transcensionObservation{})
+			observe(screens.top, transcensionObservation{}, 0)
 			submit(transcension.OpenReset)
-			confirmation := exportFixture(t, "transcension-confirm.png", 1280)
-			obscured := image.NewRGBA(confirmation.Bounds())
-			draw.Draw(obscured, obscured.Bounds(), confirmation, image.Point{}, draw.Src)
-			draw.Draw(obscured, image.Rect(529, 585, 568, 620), image.NewUniform(color.Black), image.Point{}, draw.Src)
-			frame = setFrame(obscured)
-			unknown, _ := readTranscensionObservation(context.Background(), frame)
-			p.prestigeFrame(frame, outsiderObservation{}, unknown)
+			observe(outsiderObservation{}, screens.obscured, 0)
 			if p.prestige.controller.Next(time.Now()).Action != transcension.NoAction || clicks != 2 {
 				t.Fatal("unknown respec control authorized reset")
 			}
-			frame = setFrame(confirmation)
-			known, err := readTranscensionObservation(context.Background(), frame)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p.prestigeFrame(frame, outsiderObservation{}, known)
+			observe(outsiderObservation{}, screens.confirmation, 0)
 			submit(transcension.ConfirmReset)
 			if p.prestige.controller.Stage() != transcension.AwaitResetReceipt {
 				t.Fatal("reset input did not retain durable pending ownership")
 			}
-			after := optInPrestigeSave(t, 2, 0, 79, 112, "0", 0)
+			after.ExportedAt = time.Now()
 			if err := p.acceptPrestigeSave(context.Background(), exportResult{transcension: &after}, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			// Synthetic affordable caption/header variation tests the reader;
-			// the supplied real FEED screenshots all have a zero wallet.
-			funded := image.NewRGBA(top.Bounds())
-			draw.Draw(funded, funded.Bounds(), top, image.Point{}, draw.Src)
-			r = image.Rect(420, 180, 605, 198)
-			draw.Draw(funded, r, image.NewUniform(color.RGBA{86, 52, 12, 255}), image.Point{}, draw.Src)
-			d := font.Drawer{Dst: funded, Src: image.NewUniform(color.White), Face: basicfont.Face7x13, Dot: fixed.P(424, 194)}
-			d.DrawString("79 Ancient Souls")
-			plan, err := ancientcalc.PlanOutsiders(context.Background(), after.State.AncientSoulsTotal, after.State.AncientSouls, 0, after.State.Outsiders)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var target ancientcalc.OutsiderTarget
-			for _, row := range plan.Now.Additions {
-				if row.Target > row.Current {
-					target = row
-					break
-				}
-			}
-			// Put the current target in a complete native card. The value/name
-			// variation is synthetic, as is the affordable wallet above.
-			cardTop := outsiderCardTops(funded)[1]
-			cost, err := ancientcalc.OutsiderFeedCost(target.ID, target.Current, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, label := range []struct {
-				r     image.Rectangle
-				text  string
-				color color.Color
-			}{
-				{image.Rect(238, cardTop+10, 390, cardTop+36), target.Name, color.White},
-				{image.Rect(442, cardTop+12, 520, cardTop+45), fmt.Sprintf("Lvl %d", target.Current), color.RGBA{255, 220, 40, 255}},
-				{image.Rect(480, cardTop+94, 530, cardTop+117), fmt.Sprintf("x%d", cost), color.RGBA{255, 220, 160, 255}},
-			} {
-				draw.Draw(funded, label.r, image.NewUniform(color.Black), image.Point{}, draw.Src)
-				d := font.Drawer{Dst: funded, Src: image.NewUniform(label.color), Face: basicfont.Face7x13, Dot: fixed.P(label.r.Min.X+2, label.r.Max.Y-3)}
-				d.DrawString(label.text)
-			}
-			frame = setFrame(funded)
-			ui, err = readOutsiderObservation(context.Background(), frame)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p.prestigeFrame(frame, ui, transcensionObservation{})
+			observe(screens.dim, transcensionObservation{}, 0)
 			if cmd := p.prestige.controller.Next(time.Now()); cmd.Action != transcension.NoAction {
 				t.Fatal("affordable wallet authorized dim FEED", cmd)
 			}
-			for _, top := range outsiderCardTops(funded) {
-				r := image.Rect(449, top+73, 513, top+94)
-				// Preserve native artwork and antialiasing while varying its
-				// brightness. Flattening only letter cores changes the shape.
-				for y := r.Min.Y; y < r.Max.Y; y++ {
-					for x := r.Min.X; x < r.Max.X; x++ {
-						red, green, blue := rgb(funded.At(x, y))
-						funded.Set(x, y, color.RGBA{uint8(min(255, red*2)), uint8(min(255, green*2)), uint8(min(255, blue*2)), 255})
-					}
-				}
+			observe(screens.bright, transcensionObservation{}, 6*time.Second)
+			if cmd := p.prestige.controller.Next(time.Now()); cmd.Action != transcension.NoAction || clicks != 3 {
+				t.Fatal("stale FEED frame authorized input", cmd)
 			}
-			frame = setFrame(funded)
-			ui, err = readOutsiderObservation(context.Background(), frame)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p.prestigeFrame(frame, ui, transcensionObservation{})
+			observe(screens.bright, transcensionObservation{}, 0)
 			cmd := submit(transcension.FeedOutsider)
 			if cmd.Quantity != 1 || clicks != 4 || p.prestige.controller.Stage() != transcension.AwaitFeedReceipt {
 				t.Fatal("FEED not reserved exactly once", cmd, clicks)
