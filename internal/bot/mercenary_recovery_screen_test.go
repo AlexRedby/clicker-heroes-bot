@@ -19,7 +19,7 @@ func TestMercenaryRecoverySpecificNativeDialogs(t *testing.T) {
 			{"../../testdata/mercenary-paid-hire.png", mercenaryRecoverySkip}, {"../../testdata/mercenary-dead.png", mercenaryRecoverySkip},
 			{"../../testdata/mercenary-after-bury.png", mercenaryRecoverySkip}, {"../../testdata/mercenary-recruitment.png", mercenaryRecoverySkip}} {
 			im := mercenaryScaled(t, test.path, divisor)
-			if got := mercenaryRecoveryDialogMethod(im); got != test.want {
+			if got := mercenaryRecoveryControls(im).method; got != test.want {
 				t.Fatalf("%s scale 1/%d method=%d want=%d", test.path, divisor, got, test.want)
 			}
 		}
@@ -59,7 +59,7 @@ func TestMercenaryRecoveryConfirmationRejectsChangedPriceAndWallet(t *testing.T)
 	im := loadTestImage(t, "../../testdata/mercenary-revive.png")
 	c := gameContext{known: true, mercenaries: true, mercenaryDialog: true, bounds: im.Bounds()}
 	frame := gameFrame{image: im, context: c}
-	a := gameAction{frame: frame, mercenary: mercenaryCommand{step: confirmMercenaryRecovery, recovery: mercenaryRecoveryRubies}}
+	a := gameAction{frame: frame, point: mercenaryPoint(im.Bounds(), 406, 548), mercenary: mercenaryCommand{step: confirmMercenaryRecovery, recovery: mercenaryRecoveryRubies}}
 	if !mercenaryActionStable(a, frame) {
 		t.Fatal("unchanged native paid prompt rejected")
 	}
@@ -86,7 +86,10 @@ func TestMercenaryRecoveryRequiresTheExpectedPrompt(t *testing.T) {
 	b := paid.Bounds()
 	frame := gameFrame{image: paid, context: gameContext{known: true, mercenaries: true, mercenaryDialog: true, bounds: b}}
 	for _, step := range []mercenaryStep{confirmMercenaryRecovery, cancelMercenaryRecovery} {
-		a := gameAction{frame: frame, mercenary: mercenaryCommand{step: step, recovery: mercenaryRecoveryBury}}
+		a := gameAction{frame: frame, point: mercenaryPoint(b, 406, 548), mercenary: mercenaryCommand{step: step, recovery: mercenaryRecoveryBury}}
+		if step == cancelMercenaryRecovery {
+			a.point = mercenaryPoint(b, 594, 548)
+		}
 		if mercenaryActionStable(a, frame) {
 			t.Fatalf("step %d for burial passed on paid revival", step)
 		}
@@ -98,8 +101,67 @@ func TestMercenaryRecoveryRequiresTheExpectedPrompt(t *testing.T) {
 	message := image.Rectangle{Min: mercenaryPoint(b, 310, 406), Max: mercenaryPoint(b, 690, 470)}
 	draw.Draw(unknown, message, image.White, image.Point{}, draw.Src)
 	frame.image = unknown
+	if c, err := recognizedGame(unknown); err != nil || c.known {
+		t.Fatalf("changed dialog exposed a background control: %+v %v", c, err)
+	}
 	if _, ok, err := navigationControl(frame, navigationRecovery); err != nil || ok {
 		t.Fatalf("declined a changed dialog after interruption: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMercenaryRecoveryChecksEachButtonAtItsTarget(t *testing.T) {
+	for _, tc := range []struct {
+		file   string
+		method mercenaryRecoveryMethod
+	}{
+		{"mercenary-revive.png", mercenaryRecoveryRubies},
+		{"mercenary-bury.png", mercenaryRecoveryBury},
+	} {
+		for _, divisor := range []int{1, 2} {
+			frame := mercenaryScaled(t, "../../testdata/"+tc.file, divisor)
+			b := frame.Bounds()
+			yes, no := mercenaryPoint(b, 406, 548), mercenaryPoint(b, 594, 548)
+			ctx := gameContext{known: true, mercenaries: true, mercenaryDialog: true, bounds: b}
+			original := gameFrame{image: frame, context: ctx}
+			if p, ok, err := navigationControl(original, navigationRecovery); err != nil || !ok || p != no {
+				t.Fatalf("%s /%d: expected the native No button, got %v, %v", tc.file, divisor, p, err)
+			}
+			// Preserve the message and both captions. Only their locations change.
+			half := image.Pt(100/divisor, 50/divisor)
+			left, right := image.Rectangle{Min: yes.Sub(half), Max: yes.Add(half)}, image.Rectangle{Min: no.Sub(half), Max: no.Add(half)}
+			changed := image.NewRGBA(b)
+			draw.Draw(changed, b, frame, b.Min, draw.Src)
+			// Shift No without moving Yes. Both words are still on the same row.
+			draw.Draw(changed, right, image.White, image.Point{}, draw.Src)
+			draw.Draw(changed, right.Sub(image.Pt(100/divisor, 0)), frame, right.Min, draw.Src)
+			if _, ok, _ := navigationControl(gameFrame{image: changed, context: ctx}, navigationRecovery); ok {
+				t.Errorf("%s /%d: navigation accepted a displaced No button", tc.file, divisor)
+			}
+			draw.Draw(changed, b, frame, b.Min, draw.Src)
+			draw.Draw(changed, left, frame, right.Min, draw.Src)
+			draw.Draw(changed, right, frame, left.Min, draw.Src)
+			swapped := gameFrame{image: changed, context: ctx}
+			if _, ok, _ := navigationControl(swapped, navigationRecovery); ok {
+				t.Errorf("%s /%d: navigation accepted a swapped Yes and No", tc.file, divisor)
+			}
+			if c, err := recognizedGame(changed); err != nil || c.known {
+				t.Errorf("%s /%d: swapped buttons yielded an actionable screen: %+v %v", tc.file, divisor, c, err)
+			}
+			for _, step := range []mercenaryStep{confirmMercenaryRecovery, cancelMercenaryRecovery} {
+				a := gameAction{frame: original, point: yes, mercenary: mercenaryCommand{step: step, recovery: tc.method}}
+				wrong := no
+				if step == cancelMercenaryRecovery {
+					a.point, wrong = no, yes
+				}
+				if !mercenaryActionStable(a, original) || mercenaryActionStable(a, swapped) {
+					t.Errorf("%s /%d: step %d did not require the original button", tc.file, divisor, step)
+				}
+				a.point = wrong
+				if mercenaryActionStable(a, original) {
+					t.Errorf("%s /%d: step %d accepted the opposite button", tc.file, divisor, step)
+				}
+			}
+		}
 	}
 }
 

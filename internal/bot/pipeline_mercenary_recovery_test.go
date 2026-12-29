@@ -68,6 +68,42 @@ func TestPipelineMercenaryRecoveryOrphanDuringStartup(t *testing.T) {
 	}
 }
 
+func TestMercenaryRecoveryDoesNotReplayAfterFocusLoss(t *testing.T) {
+	for _, method := range []mercenaryRecoveryMethod{mercenaryRecoveryRubies, mercenaryRecoveryBury} {
+		clicks := 0
+		p := newGamePipeline(&pauseControl{}, heroInput{
+			click: func(image.Point) error { clicks++; return nil },
+			move:  func(image.Point) error { return errInputContext },
+		}, pipelineReaders{}, pipelineOptions{windowed: true, mercenaries: true})
+		now := time.Now()
+		_, dialog := recoveryPlannerContexts()
+		budget := mercenaryRecoveryBudget{Known: true, Cost: 10, Rubies: 100}
+		level := 2
+		if method == mercenaryRecoveryBury {
+			level = 20
+		}
+		m := &p.mercenary
+		m.active = true
+		m.recoveryMethod = method
+		m.recoveryRow = &mercenaryDeadCard{traits: mercenaryRecoveryTraits{Known: true, Level: level}}
+		m.observe(recoveryPromptObservation(1, now, dialog, method, budget), now)
+		a, ok := m.action(now)
+		if !ok || a.mercenary.step != confirmMercenaryRecovery {
+			t.Fatalf("missing confirmation: %+v", a.mercenary)
+		}
+		p.layout, p.frame = a.frame.layout, a.frame
+		a.frame.generation = p.controls.snapshot()
+		acted, err := p.execute(t.Context(), a)
+		p.acknowledgeInput(t.Context(), actionResult{action: a, acted: acted, err: err}, now)
+		now = now.Add(time.Second)
+		m.observe(recoveryPromptObservation(2, now, dialog, method, budget), now)
+		next, again := m.action(now)
+		if clicks != 1 || !m.recoverySubmitted || again && next.mercenary.step == confirmMercenaryRecovery {
+			t.Errorf("method %d: spent confirmation remained available after click: acted=%t err=%v clicks=%d again=%t", method, acted, err, clicks, again)
+		}
+	}
+}
+
 func mercenaryRecoveryJobs() []chan analysisJob {
 	jobs := make([]chan analysisJob, analysisCount)
 	for i := range jobs {

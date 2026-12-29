@@ -34,7 +34,7 @@ func relicModalCream(screen image.Image) bool {
 // own heading and button positions. It is not an Ascension reward dialog.
 func relicSalvageDialog(screen image.Image) bool {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 ||
-		!relicCream(screen, image.Pt(395, 245), image.Pt(885, 245), image.Pt(395, 465), image.Pt(885, 465)) {
+		!creamPanel(screen, image.Pt(395, 245), image.Pt(885, 245), image.Pt(395, 465), image.Pt(885, 465)) {
 		return false
 	}
 	found, err := vision.MatchControl(screen, image.Rect(401, 291, 870, 314), "relics/salvage-title.png")

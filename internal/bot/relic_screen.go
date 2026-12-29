@@ -39,17 +39,6 @@ func relicTabPoint(screen image.Image) image.Point {
 	return vision.Rect(screen, image.Rect(353, 145, 354, 146)).Min
 }
 
-func relicCream(screen image.Image, points ...image.Point) bool {
-	for _, point := range points {
-		r := vision.Rect(screen, image.Rect(point.X, point.Y, point.X+1, point.Y+1)).Min
-		red, green, blue := rgb(screen.At(r.X, r.Y))
-		if red < 240 || green < 215 || blue < 160 {
-			return false
-		}
-	}
-	return true
-}
-
 func relicDarkFraction(screen image.Image, logical image.Rectangle) float64 {
 	r := vision.Rect(screen, logical).Intersect(screen.Bounds())
 	if r.Empty() {
@@ -99,7 +88,7 @@ func relicPanelPresent(screen image.Image) bool {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return false
 	}
-	if !relicCream(screen, image.Pt(105, 385), image.Pt(520, 385), image.Pt(105, 690), image.Pt(520, 690)) {
+	if !creamPanel(screen, image.Pt(105, 385), image.Pt(520, 385), image.Pt(105, 690), image.Pt(520, 690)) {
 		return false
 	}
 	const title = "relics/junk-title.png"

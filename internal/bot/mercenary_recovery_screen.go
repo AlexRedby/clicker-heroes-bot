@@ -26,28 +26,32 @@ func (m mercenaryRecoveryMethod) canDecline() bool {
 	return m == mercenaryRecoveryRubies || m == mercenaryRecoveryBury
 }
 
-func mercenaryRecoveryDialog(screen image.Image) bool {
-	return mercenaryRecoveryDialogMethod(screen) != mercenaryRecoverySkip
-}
-
-func mercenaryRecoveryDialogMethod(screen image.Image) mercenaryRecoveryMethod {
-	if screen == nil {
-		return mercenaryRecoverySkip
+// Keep each caption inside a narrow area around its click point. A match
+// anywhere on the same row cannot tell us which choice the point will submit.
+func mercenaryRecoveryControls(screen image.Image) mercenaryRecoveryPrompt {
+	if !choiceDialog(screen) {
+		return mercenaryRecoveryPrompt{}
 	}
 	b := screen.Bounds()
-	buttons := image.Rectangle{Min: mercenaryPoint(b, 325, 503), Max: mercenaryPoint(b, 674, 593)}
-	if !mercenaryTemplate(screen, buttons, "mercenaries/recovery-yes.png", image.Pt(104, 56)) ||
-		!mercenaryTemplate(screen, buttons, "mercenaries/recovery-no.png", image.Pt(88, 56)) {
-		return mercenaryRecoverySkip
+	p := mercenaryRecoveryPrompt{yes: mercenaryPoint(b, 406, 548), no: mercenaryPoint(b, 594, 548)}
+	button := func(at image.Point) image.Rectangle {
+		half := image.Pt(b.Dx()*26/1000, b.Dy()*27/1000)
+		return image.Rectangle{Min: at.Sub(half), Max: at.Add(half)}
+	}
+	if !mercenaryTemplate(screen, button(p.yes), "mercenaries/recovery-yes.png", image.Pt(104, 56)) ||
+		!mercenaryTemplate(screen, button(p.no), "mercenaries/recovery-no.png", image.Pt(88, 56)) {
+		return mercenaryRecoveryPrompt{}
 	}
 	prompt := image.Rectangle{Min: mercenaryPoint(b, 315, 411), Max: mercenaryPoint(b, 685, 464)}
-	if mercenaryTemplate(screen, prompt, "mercenaries/bury-prompt.png", image.Pt(792, 60)) {
-		return mercenaryRecoveryBury
+	switch {
+	case mercenaryTemplate(screen, prompt, "mercenaries/bury-prompt.png", image.Pt(792, 60)):
+		p.method = mercenaryRecoveryBury
+	case mercenaryTemplate(screen, prompt, "mercenaries/revive-prompt.png", image.Pt(676, 60)):
+		p.method = mercenaryRecoveryRubies
+	default:
+		return mercenaryRecoveryPrompt{}
 	}
-	if mercenaryTemplate(screen, prompt, "mercenaries/revive-prompt.png", image.Pt(676, 60)) {
-		return mercenaryRecoveryRubies
-	}
-	return mercenaryRecoverySkip
+	return p
 }
 
 var mercenaryDemigodLevel = regexp.MustCompile(`^demigod\s*\+\s*([0-9]{1,4})$`)
@@ -143,38 +147,37 @@ var mercenaryRevivePrice = regexp.MustCompile(`^Spend ([0-9]{1,15}) Rubies on Re
 var mercenaryRubyWallet = regexp.MustCompile(`^([0-9]{1,15}) Rubies$`)
 
 func readMercenaryRecoveryPrompt(ctx context.Context, screen image.Image) (*mercenaryRecoveryPrompt, error) {
-	method := mercenaryRecoveryDialogMethod(screen)
-	if method == mercenaryRecoverySkip {
-		return nil, fmt.Errorf("unrecognized mercenary recovery dialog")
+	prompt := mercenaryRecoveryControls(screen)
+	if prompt.method == mercenaryRecoverySkip {
+		return nil, nil
+	}
+	if prompt.method == mercenaryRecoveryBury {
+		return &prompt, nil
 	}
 	b := screen.Bounds()
-	prompt := &mercenaryRecoveryPrompt{method: method, yes: mercenaryPoint(b, 406, 548), no: mercenaryPoint(b, 594, 548)}
-	if method == mercenaryRecoveryBury {
-		return prompt, nil
-	}
 	region := image.Rectangle{Min: mercenaryPoint(b, 318, 416), Max: mercenaryPoint(b, 683, 460)}
 	raw, err := readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, -170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789? ")
 	if err != nil {
-		return prompt, err
+		return &prompt, err
 	}
 	match := mercenaryRevivePrice.FindStringSubmatch(strings.Join(strings.Fields(raw), " "))
 	if match == nil {
-		return prompt, fmt.Errorf("unreadable native revive price %q", raw)
+		return &prompt, fmt.Errorf("unreadable native revive price %q", raw)
 	}
 	prompt.budget.Cost, err = strconv.ParseInt(match[1], 10, 64)
 	if err != nil || prompt.budget.Cost <= 0 {
-		return prompt, fmt.Errorf("invalid native revive price %q", raw)
+		return &prompt, fmt.Errorf("invalid native revive price %q", raw)
 	}
 	region = image.Rectangle{Min: mercenaryPoint(b, 39, 303), Max: mercenaryPoint(b, 145, 334)}
 	raw, err = readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, -80, "0123456789Rubies ")
 	if err != nil {
-		return prompt, err
+		return &prompt, err
 	}
 	match = mercenaryRubyWallet.FindStringSubmatch(strings.Join(strings.Fields(raw), " "))
 	if match == nil {
-		return prompt, fmt.Errorf("unreadable native ruby balance %q", raw)
+		return &prompt, fmt.Errorf("unreadable native ruby balance %q", raw)
 	}
 	prompt.budget.Rubies, err = strconv.ParseInt(match[1], 10, 64)
 	prompt.budget.Known = err == nil
-	return prompt, err
+	return &prompt, err
 }

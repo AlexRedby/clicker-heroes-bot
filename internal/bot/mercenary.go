@@ -624,7 +624,15 @@ func mercenaryActionStable(a gameAction, current gameFrame) bool {
 		return mercenaryRegionStable(a.frame.image, current.image, region, 170)
 	}
 	if a.mercenary.step == confirmMercenaryRecovery || a.mercenary.step == cancelMercenaryRecovery {
-		if !a.mercenary.recovery.canDecline() || mercenaryRecoveryDialogMethod(current.image) != a.mercenary.recovery {
+		prompt := mercenaryRecoveryControls(current.image)
+		if !prompt.method.canDecline() || prompt.method != a.mercenary.recovery {
+			return false
+		}
+		target := prompt.no
+		if a.mercenary.step == confirmMercenaryRecovery {
+			target = prompt.yes
+		}
+		if a.point != target {
 			return false
 		}
 		b := current.context.bounds

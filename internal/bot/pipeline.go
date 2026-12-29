@@ -340,7 +340,7 @@ func readGameContext(screen image.Image, requireHUD bool) (gameContext, error) {
 		c.known, c.ascension = ascension, ascension
 		return c, err
 	}
-	if mercenaryRecoveryDialog(screen) {
+	if mercenaryRecoveryControls(screen).method != mercenaryRecoverySkip {
 		c.known, c.mercenaries, c.mercenaryDialog = true, true, true
 		return c, nil
 	}
@@ -355,7 +355,7 @@ func readGameContext(screen image.Image, requireHUD bool) (gameContext, error) {
 		c.known = modal != unknownGiftModal
 		return c, err
 	}
-	if dimmedHUD(screen) {
+	if choiceDialog(screen) || dimmedHUD(screen) {
 		return c, nil
 	}
 	known, _, err := progressionMode(screen)
@@ -2206,6 +2206,10 @@ func (p *gamePipeline) execute(ctx context.Context, a gameAction) (bool, error) 
 				return input.move(parkPoint(a.frame.context.bounds))
 			}
 		case handleMercenary:
+			if a.mercenary.step == confirmMercenaryRecovery {
+				// A lost focus during pointer parking must never replay Yes.
+				return input.click(a.point)
+			}
 			if err := input.click(a.point); err != nil {
 				return err
 			}

@@ -36,25 +36,14 @@ const (
 	rubyTimelapseCost = 100 // The offer observed on Steam. The dialog omits the duration.
 )
 
-func rubyDialogRGB(screen image.Image, point image.Point) (int, int, int) {
-	pixel := vision.Rect(screen, image.Rectangle{Min: point, Max: point.Add(image.Pt(1, 1))}).Min
-	return rgb(screen.At(pixel.X, pixel.Y))
-}
-
-func rubyDialogButton(screen image.Image, x, y int) bool {
-	r, g, b := rubyDialogRGB(screen, image.Pt(x, y))
-	// The enabled button remains bright green or yellow when hovered.
-	return g >= 180 && b < 165 && (g-r > 45 || r > 225)
-}
-
 // The short Spend/You have prompt is shared by offers. Recognize it as
 // Timelapse only while the dimmed duration chooser is still behind it.
 func rubyDialogDimmedChooser(screen image.Image) bool {
-	r, g, b := rubyDialogRGB(screen, image.Pt(632, 145))
+	r, g, b := dialogRGB(screen, image.Pt(632, 145))
 	if r < 130 || r > 175 || r-g < 65 || b < 65 || b > 100 {
 		return false
 	}
-	r, g, b = rubyDialogRGB(screen, image.Pt(939, 63))
+	r, g, b = dialogRGB(screen, image.Pt(939, 63))
 	if r < 130 || r > 175 || r-g < 55 || g-b < 8 {
 		return false
 	}
@@ -66,10 +55,10 @@ func rubyDialogLayout(screen image.Image) *rubyDialogSpec {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return nil
 	}
-	if !relicCream(screen, image.Pt(405, 250), image.Pt(875, 250), image.Pt(405, 466), image.Pt(875, 466)) {
+	if !creamPanel(screen, image.Pt(405, 250), image.Pt(875, 250), image.Pt(405, 466), image.Pt(875, 466)) {
 		return nil
 	}
-	button := func(x, y int) bool { return rubyDialogButton(screen, x, y) }
+	button := func(x, y int) bool { return dialogButtonLit(screen, x, y) }
 	if rubyDialogDimmedChooser(screen) {
 		switch {
 		case button(440, 405) && button(840, 405) && !button(640, 450):

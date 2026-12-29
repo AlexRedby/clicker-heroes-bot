@@ -162,8 +162,9 @@ func navigationControl(f gameFrame, step navigationStep) (image.Point, bool, err
 			return mercenaryPoint(c.bounds, 811, 53), true, nil
 		}
 	case navigationRecovery:
-		if c.mercenaryDialog && mercenaryRecoveryDialogMethod(f.image).canDecline() {
-			return mercenaryPoint(c.bounds, 594, 548), true, nil
+		if c.mercenaryDialog {
+			prompt := mercenaryRecoveryControls(f.image)
+			return prompt.no, prompt.method.canDecline(), nil
 		}
 	case navigationGildChest:
 		if c.modal == gildChestModal {

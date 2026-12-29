@@ -411,11 +411,9 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 	screen := frame.image
 	b := screen.Bounds()
 	w := b.Dx()
-	if mercenaryRecoveryDialog(screen) {
-		var err error
-		out.recovery, err = readMercenaryRecoveryPrompt(ctx, screen)
+	if prompt, err := readMercenaryRecoveryPrompt(ctx, screen); prompt != nil {
 		// A verified No button remains safe even if price/balance OCR fails.
-		out.readable = out.recovery != nil
+		out.recovery, out.readable = prompt, true
 		if err != nil {
 			fmt.Printf("mercenary recovery unreadable; cancelling: %v\n", err)
 		}
