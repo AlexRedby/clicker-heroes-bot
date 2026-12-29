@@ -23,10 +23,25 @@ import (
 var gameNumber = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)(?:[eE]([0-9]+))?$`)
 var levelNumber = regexp.MustCompile(`(?i)^[li]v[li]\s*([0-9]+)$`)
 var tesseractExecutable = "tesseract"
-var ocrTimeout = 3 * time.Second
 var errUnreadableGameNumber = errors.New("unreadable game number")
 
 const gameTextPadding = 10
+const defaultOCRTimeout = 3 * time.Second
+
+type ocrBudgetKey struct{}
+
+// The budget travels with this run. Start the execution deadline only
+// after a worker acquires a Tesseract slot.
+func withOCRBudget(ctx context.Context, budget time.Duration) context.Context {
+	return context.WithValue(ctx, ocrBudgetKey{}, budget)
+}
+
+func ocrBudget(ctx context.Context) time.Duration {
+	if budget, ok := ctx.Value(ocrBudgetKey{}).(time.Duration); ok {
+		return budget
+	}
+	return defaultOCRTimeout
+}
 
 func parseGameNumber(raw string) (float64, bool) {
 	match := gameNumber.FindStringSubmatch(strings.TrimSpace(raw))
@@ -86,7 +101,7 @@ func runTesseract(ctx context.Context, encoded []byte, args ...string) (string, 
 		wait.Record(time.Since(waitStart))
 	}
 	executionStart := time.Now()
-	ctx, cancel := context.WithTimeoutCause(ctx, ocrTimeout, errOCRBudget)
+	ctx, cancel := context.WithTimeoutCause(ctx, ocrBudget(ctx), errOCRBudget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, tesseractExecutable, append([]string{"stdin", "stdout"}, args...)...)
 	// Keep crop OCR from creating competing OpenMP thread pools alongside SIFT.
@@ -409,7 +424,7 @@ func checkHeroOCR(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("tesseract not found: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, ocrTimeout)
+	ctx, cancel := context.WithTimeout(ctx, ocrBudget(ctx))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--list-langs")
 	var stderr cappedBuffer

@@ -33,27 +33,26 @@ type ancientPlan struct {
 	savePath string
 }
 
-func calculateAncients(ctx context.Context, savePath, reserve string, skillRate float64, beyond8k bool) (ancientPlan, error) {
-	var plan ancientPlan
+func validateAncientSettings(reserve string, skillRate float64) error {
 	if _, err := ancientcalc.Value(strings.TrimSuffix(reserve, "%")); err != nil {
-		return plan, fmt.Errorf("soul reserve: %w", err)
+		return fmt.Errorf("soul reserve: %w", err)
 	}
 	if !(skillRate >= 0 && skillRate <= 1) {
-		return plan, errors.New("-ancient-skill-rate must be between 0 and 1")
+		return errors.New("-ancient-skill-rate must be between 0 and 1")
 	}
-	file, err := os.Open(savePath)
-	if err != nil {
-		return plan, fmt.Errorf("read exported save: %w", err)
+	return nil
+}
+
+func calculateAncients(ctx context.Context, savePath, reserve string, skillRate float64, beyond8k bool) (ancientPlan, error) {
+	var plan ancientPlan
+	if err := validateAncientSettings(reserve, skillRate); err != nil {
+		return plan, err
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return plan, fmt.Errorf("read exported save: %w", err)
+	invalid := errors.New("exported save must be a nonempty regular file no larger than 4 MiB")
+	save, err := readBoundedInput(savePath, ancientcalc.MaxSaveInput, invalid)
+	if err == invalid {
+		return plan, err
 	}
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > ancientcalc.MaxSaveInput {
-		return plan, errors.New("exported save must be a nonempty regular file no larger than 4 MiB")
-	}
-	save, err := io.ReadAll(io.LimitReader(file, ancientcalc.MaxSaveInput+1))
 	if err != nil {
 		return plan, fmt.Errorf("read exported save: %w", err)
 	}
@@ -106,7 +105,7 @@ func calculateAncientPlan(ctx context.Context, save *ancientcalc.DecodedSave, sa
 	return plan, err
 }
 
-func writeAncientPlan(path string, plan ancientPlan) error {
+func writeAncientPlan(path string, plan ancientPlan, stdout io.Writer) error {
 	if plan.savePath != "" {
 		output, err := filepath.Abs(path)
 		if err != nil {
@@ -129,26 +128,26 @@ func writeAncientPlan(path string, plan ancientPlan) error {
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		return err
 	}
-	fmt.Printf("Ancient plan: %d purchases, %s Hero Souls spent, %s remaining\n", len(plan.Rows), plan.Spent, plan.Remaining)
+	fmt.Fprintf(stdout, "Ancient plan: %d purchases, %s Hero Souls spent, %s remaining\n", len(plan.Rows), plan.Spent, plan.Remaining)
 	for _, a := range plan.Rows {
-		fmt.Printf("%s: %s -> %s (+%s), cost %s Hero Souls\n", a.Name, a.Current, a.Target, a.Quantity, a.Cost)
+		fmt.Fprintf(stdout, "%s: %s -> %s (+%s), cost %s Hero Souls\n", a.Name, a.Current, a.Target, a.Quantity, a.Cost)
 	}
 	if plan.Gilds != nil {
 		g := plan.Gilds
-		fmt.Printf("Gild redistribution preview: %d gilds to %s, cost %s Hero Souls\n", g.MoveGilds, g.Target.Name, g.Cost)
+		fmt.Fprintf(stdout, "Gild redistribution preview: %d gilds to %s, cost %s Hero Souls\n", g.MoveGilds, g.Target.Name, g.Cost)
 		if len(g.Reasons) > 0 {
-			fmt.Println("Gild redistribution blocked:", strings.Join(g.Reasons, "; "))
+			fmt.Fprintln(stdout, "Gild redistribution blocked:", strings.Join(g.Reasons, "; "))
 		}
 	} else if plan.GildError != "" {
-		fmt.Println("Gild redistribution preview unavailable:", plan.GildError)
+		fmt.Fprintln(stdout, "Gild redistribution preview unavailable:", plan.GildError)
 	}
 	if plan.Transcension != nil {
 		p := plan.Transcension
-		fmt.Printf("Transcension preview: recommendation=%s, Ancient Souls=%d; informational only\n", p.Recommendation, p.AncientSouls)
+		fmt.Fprintf(stdout, "Transcension preview: recommendation=%s, Ancient Souls=%d; informational only\n", p.Recommendation, p.AncientSouls)
 	} else if plan.TranscensionError != "" {
-		fmt.Println("Transcension preview unavailable:", plan.TranscensionError)
+		fmt.Fprintln(stdout, "Transcension preview unavailable:", plan.TranscensionError)
 	}
-	fmt.Println("saved", path)
+	fmt.Fprintln(stdout, "saved", path)
 	return nil
 }
 

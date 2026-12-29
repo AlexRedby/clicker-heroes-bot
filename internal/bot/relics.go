@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"clicker-heroes-bot/internal/ancientcalc"
@@ -16,19 +15,7 @@ func previewRelics(ctx context.Context, savePath string, output io.Writer) error
 	if savePath == "" {
 		return errors.New("relics-plan requires -save")
 	}
-	file, err := os.Open(savePath)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() > ancientcalc.MaxSaveInput {
-		return errors.New("save must be a regular file of at most 4 MiB")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, ancientcalc.MaxSaveInput+1))
+	data, err := readBoundedInput(savePath, ancientcalc.MaxSaveInput, errors.New("save must be a regular file of at most 4 MiB"))
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"time"
 
 	"clicker-heroes-bot/internal/transcension"
@@ -134,7 +135,7 @@ func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bo
 	}
 	p.options.ascensionCapital = math.Inf(-1)
 	if result.plan != nil {
-		if err := writeAncientPlan(p.options.export.planOutput, *result.plan); err != nil {
+		if err := writeAncientPlan(p.options.export.planOutput, *result.plan, os.Stdout); err != nil {
 			p.export.suspend()
 			p.controls.pauseLocked("save export plan output failed: "+err.Error(), false)
 			return false, nil

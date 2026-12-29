@@ -259,8 +259,8 @@ func TestOCRProcessBudget(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture is Unix only")
 	}
-	original, originalTimeout := tesseractExecutable, ocrTimeout
-	t.Cleanup(func() { tesseractExecutable, ocrTimeout = original, originalTimeout })
+	original := tesseractExecutable
+	t.Cleanup(func() { tesseractExecutable = original })
 	t.Setenv("OMP_THREAD_LIMIT", "999")
 	t.Setenv("CH_OCR_TEST_ENV", "preserved")
 	fake := filepath.Join(t.TempDir(), "tesseract")
@@ -283,9 +283,9 @@ func TestOCRProcessBudget(t *testing.T) {
 		t.Fatalf("slow valid OCR: %q %v", out, err)
 	}
 	write("exec sleep 10\n")
-	ocrTimeout = 30 * time.Millisecond
+	budget := withOCRBudget(t.Context(), 30*time.Millisecond)
 	start := time.Now()
-	_, err = runTesseract(context.Background(), nil)
+	_, err = runTesseract(budget, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
 		t.Fatalf("execution budget not honored: %v", err)
 	}
@@ -318,14 +318,14 @@ func TestHeroGoldWithBrightScenery(t *testing.T) {
 
 func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
 	screen := loadTestImage(t, "../../testdata/hero-tsuchi-x1.png")
-	original, originalTimeout := tesseractExecutable, ocrTimeout
-	t.Cleanup(func() { tesseractExecutable, ocrTimeout = original, originalTimeout })
+	original := tesseractExecutable
+	t.Cleanup(func() { tesseractExecutable = original })
 	// Expire the execution budget after acquiring the slot. Count attempts
 	// at the caller, even if the child never gets scheduled.
 	tesseractExecutable = filepath.Join(t.TempDir(), "unused-tesseract")
-	ocrTimeout = 0
+	ctx := withOCRBudget(t.Context(), 0)
 	var wait, execution timingSamples
-	_, err := readHeroGold(withTimingCollector(t.Context(), &wait, &execution), screen)
+	_, err := readHeroGold(withTimingCollector(ctx, &wait, &execution), screen)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}

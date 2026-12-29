@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"clicker-heroes-bot/internal/achievementgoal"
 	"clicker-heroes-bot/internal/ancientcalc"
@@ -49,20 +48,7 @@ func previewAchievements(ctx context.Context, savePath, goalPath, output string,
 }
 
 func readAchievementGoals(path string) (achievementgoal.State, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return achievementgoal.State{}, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return achievementgoal.State{}, err
-	}
-	const limit = 32 * 1024
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > limit {
-		return achievementgoal.State{}, errors.New("achievement state must be a nonempty regular file no larger than 32 KiB")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	data, err := readBoundedInput(path, 32<<10, errors.New("achievement state must be a nonempty regular file no larger than 32 KiB"))
 	if err != nil {
 		return achievementgoal.State{}, err
 	}

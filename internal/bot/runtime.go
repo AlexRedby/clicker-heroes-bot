@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"os"
-	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +16,7 @@ import (
 	hook "github.com/robotn/gohook"
 )
 
-func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
+func runBot(parent context.Context, options pipelineOptions, duration time.Duration, stats bool) error {
 	if duration < 0 {
 		return errors.New("-duration must be non-negative")
 	}
@@ -29,12 +27,12 @@ func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
 	}
 	defer sift.Close()
 
-	interrupt, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	ctx := interrupt
-	cancel := stop
+	var ctx context.Context
+	var cancel context.CancelFunc
 	if duration > 0 {
-		ctx, cancel = context.WithTimeout(interrupt, duration)
+		ctx, cancel = context.WithTimeout(parent, duration)
+	} else {
+		ctx, cancel = context.WithCancel(parent)
 	}
 	if options.heroes || options.progression || options.mercenaries || options.ancientPlan != nil || options.export != nil {
 		if err := checkHeroOCR(ctx); err != nil {

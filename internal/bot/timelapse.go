@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/timelapse"
@@ -153,15 +152,11 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			return err
 		}
 		if in.playerLog != "" {
-			log, err := os.Open(in.playerLog)
+			log, err := openRegularInput(in.playerLog, 0, errors.New("-timelapse-log requires a regular file"))
 			if err != nil {
 				return err
 			}
 			defer log.Close()
-			info, err := log.Stat()
-			if err != nil || !info.Mode().IsRegular() {
-				return errors.New("-timelapse-log requires a regular file")
-			}
 			if err := preview.Outcome.MatchSteamLog(ctx, log, *result.ZonesBeaten, result.Clickers); err != nil {
 				return fmt.Errorf("Timelapse log: %w", err)
 			}
