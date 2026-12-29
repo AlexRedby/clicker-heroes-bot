@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const clickerRecheckInterval = 5 * time.Minute
+
 func (p *gamePipeline) resetClickers() {
 	p.clickers = autoClickerPlanner{footerAttempted: !p.options.heroes, diagnostics: p.diagnostics}
 }
@@ -79,17 +81,25 @@ func (p *gamePipeline) scheduleClickerRead(now time.Time, jobs []chan analysisJo
 }
 
 func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
-	if !p.options.autoClickers || out.frame.generation != p.generation || out.frame.layout != p.layout || !bootstrapHeroes(p.frame.context) || out.frame.id <= p.state[autoClickerAnalysis].frame.id {
+	if !p.options.autoClickers || out.frame.generation != p.generation || !bootstrapHeroes(p.frame.context) {
+		return
+	}
+	// A count from before placement has settled cannot start the five-minute timer.
+	if !p.observationCurrent(out) || p.clickers.pending != nil && out.frame.at.Before(p.clickers.afterAt) {
+		p.metrics.dropped++
 		return
 	}
 	if out.err != nil {
-		p.checkTimelapsePool(out, now)
 		fmt.Printf("Auto Clicker pool unreadable: %v; retrying later\n", out.err)
-		return
+		// An OCR failure still counts toward the deadline for a submitted placement.
+		out.clickerPool = autoClickerPool{}
 	}
-	if !now.Before(p.nextClickerRecovery) && out.clickerPool.known {
+	if !out.clickerPool.known {
+		delete(p.queue, placeOwnedClicker)
+	}
+	if p.clickers.pending == nil && !now.Before(p.nextClickerRecovery) && out.clickerPool.known {
 		p.clickers.recover(out.frame, out.clickerPool)
-		p.nextClickerRecovery = now.Add(5 * time.Minute)
+		p.nextClickerRecovery = now.Add(clickerRecheckInterval)
 		if out.clickerPool.available > 0 && out.clickerPool.total > 1 && p.startup == noStartup && !p.startupCheck {
 			p.clickerFooterUntil = now.Add(10 * time.Second)
 			p.nextUpgrades = time.Time{}
@@ -107,6 +117,7 @@ func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
 	}
 	if pending != nil && p.clickers.pending == nil {
 		p.nextClickerRead = time.Time{}
+		p.nextClickerRecovery = now.Add(clickerRecheckInterval)
 		if pending.target == autoClickerUpgrades && p.startup == startupUpgrades {
 			if !hadUpgrades && p.clickers.upgrades {
 				p.finishStartupUpgradePass(now)
@@ -125,7 +136,7 @@ func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
 	p.observeFooterClicker(out)
 	p.state[autoClickerAnalysis] = out
 	p.checkTimelapsePool(out, now)
-	if out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked && p.clickers.pending == nil) {
-		p.nextClickerRead = now.Add(5 * time.Minute)
+	if p.clickers.pending == nil && out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked) {
+		p.nextClickerRead = now.Add(clickerRecheckInterval)
 	}
 }

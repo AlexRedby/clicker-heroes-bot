@@ -219,6 +219,71 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 	}
 }
 
+func TestAutoClickerPlacementWaitsForFreshPool(t *testing.T) {
+	now := time.Now()
+	screen := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	frame := gameFrame{id: 10, at: now, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{autoClickers: true})
+	p.frame, p.clickerJobFrame = frame, frame.id
+	cmd := autoClickerCommand{frame: frame, pool: autoClickerPool{known: true, available: 1, total: 1}, target: autoClickerMonster, point: image.Pt(960, 360)}
+	p.clickers.sent(cmd, now)
+	p.actionCompleted(actionResult{action: gameAction{kind: placeOwnedClicker, frame: frame, point: cmd.point, clicker: cmd}, acted: true}, now)
+
+	observe := func() {
+		t.Helper()
+		out := observation{kind: autoClickerAnalysis, frame: p.frame, clickerPool: autoClickerPool{known: true, total: 1}}
+		if err := p.accept(t.Context(), out, p.frame.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe()
+	if p.clickerJobFrame != 0 || p.state[autoClickerAnalysis].frame.id != 0 || p.clickers.lastPoolFrame.id != 0 || !p.nextClickerRead.IsZero() {
+		t.Errorf("pre-placement result affected the pool or the next check: frame=%d, next=%v", p.clickers.lastPoolFrame.id, p.nextClickerRead)
+	}
+	p.frame.id++
+	p.frame.at = p.clickers.afterAt.Add(-time.Millisecond)
+	observe()
+	if p.clickers.pending == nil || p.nextClickerRead.After(p.frame.at.Add(time.Second)) {
+		t.Errorf("an unsettled frame delayed placement confirmation: pending=%v, next=%v", p.clickers.pending != nil, p.nextClickerRead)
+	}
+	p.frame.id++
+	p.frame.at = now.Add(time.Second)
+	observe()
+	if p.clickers.pending != nil || p.nextClickerRead != p.frame.at.Add(5*time.Minute) {
+		t.Fatal("fresh empty pool did not confirm the last placement and resume periodic checks")
+	}
+}
+
+func TestAutoClickerReadErrorExpiresPlacement(t *testing.T) {
+	now := time.Now()
+	screen := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{autoClickers: true})
+	p.frame = gameFrame{id: 1, at: now, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
+	pool := autoClickerPool{known: true, available: 1, total: 1}
+	p.clickers.sent(autoClickerCommand{frame: p.frame, pool: pool, target: autoClickerMonster}, now)
+	read := func(at time.Time, err error) {
+		t.Helper()
+		p.frame.id++
+		p.frame.at = at
+		if e := p.accept(t.Context(), observation{kind: autoClickerAnalysis, frame: p.frame, clickerPool: pool, err: err}, at); e != nil {
+			t.Fatal(e)
+		}
+	}
+	read(now.Add(time.Second), context.DeadlineExceeded)
+	if p.clickers.pending == nil || p.clickers.lastPool.known {
+		t.Fatal("an OCR error must not confirm or authorize a placement")
+	}
+	read(p.clickers.deadline.Add(time.Second), context.DeadlineExceeded)
+	if p.clickers.pending != nil || !p.clickers.blocked {
+		t.Fatal("unreadable pool left a submitted placement pending past the deadline")
+	}
+	read(now.Add(8*time.Second), nil)
+	p.planAutoClickers(p.frame.at)
+	if _, ok := p.queue[placeOwnedClicker]; ok {
+		t.Fatal("a late reading replayed an uncertain placement before periodic recovery")
+	}
+}
+
 func TestAutoClickerPeriodicPoolRecovery(t *testing.T) {
 	now := time.Now()
 	s := loadTestImage(t, "../../testdata/hero-startup-zero.png")
