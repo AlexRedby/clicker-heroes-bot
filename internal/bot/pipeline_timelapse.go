@@ -152,10 +152,10 @@ func (p *gamePipeline) timelapseReset() {
 	}
 }
 
-func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame, now time.Time) {
+func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame, now time.Time) bool {
 	t := p.options.timelapse
 	if t == nil {
-		return
+		return false
 	}
 	s := result.forecast
 	resetZone := t.resetZone
@@ -163,11 +163,11 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	if s == nil || result.at.IsZero() || result.at.After(now) || now.Sub(result.at) > 30*time.Second ||
 		source.id == 0 || source.generation != p.generation || source.layout != p.layout ||
 		source.context != p.frame.context || p.options.export == nil || source.context.window == "" || source.context.window == "!outside-game" {
-		return
+		return false
 	}
 	if s.err != nil {
 		fmt.Println("Timelapse wallet unavailable:", s.err)
-		return
+		return false
 	}
 	c := &timelapseCheck{source: source, wallet: s.wallet, exportedAt: result.at, deadline: result.at.Add(30 * time.Second)}
 	c.source.image = nil
@@ -178,7 +178,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		}
 	}
 	if len(s.data) == 0 || t.jobs == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
-		return
+		return false
 	}
 	c.saveHash = s.saveHash
 	if result.ascension != nil {
@@ -190,7 +190,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	}
 	if c.saveHash == "" {
 		fmt.Println("Timelapse: no verified source for this export")
-		return
+		return false
 	}
 	t.nextOfferZone = 0
 	if t.nextOfferExport.IsZero() {
@@ -203,6 +203,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		data: s.data, rate: p.metrics.returnRate.zonesPerHour(),
 		build: ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: t.preparationReserve(s.wallet, o.reserve), SkillRate: o.skillRate, Beyond8k: o.beyond8k},
 	}})
+	return true
 }
 
 func (p *gamePipeline) expireTimelapseCheck(now time.Time) {

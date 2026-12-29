@@ -107,6 +107,7 @@ type exportJob struct {
 	generation                           uint64
 }
 type exportResult struct {
+	file                *exportFile
 	forecast            *timelapseSource
 	ascension           *ancientcalc.AscensionState
 	ascensionErr        error
@@ -352,13 +353,14 @@ func (e *saveExporter) sent(a gameAction, now time.Time) {
 func readExport(job exportJob) (exportResult, error) {
 	var last error
 	for {
-		data, path, err := readFreshExport(job.ctx, job.options.dir, job.before)
+		file, err := readFreshExport(job.ctx, job.options.dir, job.before)
 		if err != nil {
 			if last != nil {
 				return exportResult{}, fmt.Errorf("fresh export could not be decoded: %v (%w)", last, err)
 			}
 			return exportResult{}, fmt.Errorf("waiting for new or changed clickerHeroSave*.txt in %q: %w", job.options.dir, err)
 		}
+		data := file.data
 		result := exportResult{at: time.Now()}
 		if job.achievements {
 			value, err := ancientcalc.ReadAchievementState(job.ctx, data)
@@ -371,10 +373,10 @@ func readExport(job exportJob) (exportResult, error) {
 			}
 		}
 		if job.goalsOnly && !job.progression {
-			return finishExport(job, path, data, result)
+			return finishExport(job, file, result)
 		}
 		if job.offerOnly {
-			return finishExport(job, path, data, result)
+			return finishExport(job, file, result)
 		}
 		facts, err := ancientcalc.ReadAscensionState(job.ctx, data)
 		result.ascensionErr = err
@@ -411,7 +413,7 @@ func readExport(job exportJob) (exportResult, error) {
 			allocate = err == nil && len(missing) == 0
 		}
 		if !job.relicsOnly && !job.goalsOnly && !job.gildsOnly && allocate {
-			value, err := calculateAncientData(job.ctx, data, path, job.options.reserve, job.options.skillRate, job.options.beyond8k)
+			value, err := calculateAncientData(job.ctx, data, file.path, job.options.reserve, job.options.skillRate, job.options.beyond8k)
 			if err != nil {
 				if !job.initialSetup && !prestige {
 					last = err
@@ -457,15 +459,16 @@ func readExport(job exportJob) (exportResult, error) {
 			}
 			result.relicErr = err
 		}
-		return finishExport(job, path, data, result)
+		return finishExport(job, file, result)
 	}
 }
 
-func finishExport(job exportJob, path string, data []byte, result exportResult) (exportResult, error) {
+func finishExport(job exportJob, file *exportFile, result exportResult) (exportResult, error) {
 	if err := job.ctx.Err(); err != nil {
 		return exportResult{}, err
 	}
 	if job.timelapse {
+		data := file.data
 		wallet, err := ancientcalc.ReadRubyState(job.ctx, data)
 		src := &timelapseSource{wallet: wallet, err: err}
 		if job.offerOnly && err == nil {
@@ -478,10 +481,11 @@ func finishExport(job exportJob, path string, data []byte, result exportResult) 
 		}
 		result.forecast = src
 	}
-	if removed, err := removeGeneratedExport(job.ctx, path, job.before, data); err != nil {
-		fmt.Printf("save export: cleanup failed for %q: %v\n", path, err)
-	} else if removed {
-		fmt.Println("save export: removed generated export:", path)
+	if err := job.ctx.Err(); err != nil {
+		return exportResult{}, err
+	}
+	if _, existed := job.before[file.path]; job.before != nil && !existed && file.path != "" {
+		result.file = file
 	}
 	return result, nil
 }

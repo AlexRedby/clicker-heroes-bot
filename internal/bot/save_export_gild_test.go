@@ -26,7 +26,5 @@ func TestGildExportReadsCurrentDistributionWithoutAncientAllocation(t *testing.T
 	if result.gilds.MoveGilds != 2 || result.gilds.SaveHash != fmt.Sprintf("%x", sha256.Sum256(data)) {
 		t.Fatal("distribution was not bound to this export", result.gilds)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("generated export was retained", err)
-	}
+	assertPendingExport(t, result, path)
 }

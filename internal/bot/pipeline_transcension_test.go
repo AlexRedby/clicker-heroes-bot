@@ -266,7 +266,7 @@ func TestPrestigeQueueModalAndRecoveredReset(t *testing.T) {
 	p.relic = relicPlanner{active: true, step: relicAcquire}
 	preview := ancientcalc.RelicPreview{Snapshot: relicEquipmentFixture()}
 	observation := observation{kind: exportAnalysis, frame: p.frame, export: exportResult{transcension: &fresh, relics: &preview}}
-	if err := p.applyObservation(context.Background(), observation, fresh.ExportedAt); err != nil {
+	if _, err := p.applyExport(context.Background(), observation, fresh.ExportedAt); err != nil {
 		t.Fatal(err)
 	}
 	if p.relic.step != relicOpenTab || p.export.requested {

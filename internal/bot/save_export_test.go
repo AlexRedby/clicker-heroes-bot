@@ -167,6 +167,122 @@ func TestSaveMenuRecognitionAndExclusiveExport(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func assertPendingExport(t *testing.T, result exportResult, path string) {
+	t.Helper()
+	if result.file == nil || result.file.path != path {
+		t.Fatal("missing generated export for the coordinator")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("worker removed export before acceptance", err)
+	}
+}
+
+func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
+	for _, scenario := range []string{"accepted", "paused", "resumed", "replaced job", "changed layout", "other window", "changed file"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "clickerHeroSave.txt")
+			data := initialSetupSave(t, false, nil)
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			opts := &saveExportOptions{dir: dir, reserve: "0", skillRate: 1}
+			f := testPipelineFrame()
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: opts})
+			p.frame, p.layout = f, f.layout
+			p.export = saveExporter{requested: true, active: true, step: exportReadFile, window: f.context.window, jobFrame: f.id, initialSetup: true}
+			job := exportJob{ctx: ctx, options: *opts, before: exportSnapshot{}, initialSetup: true}
+			out := p.analyze(ctx, exportAnalysis, analysisJob{frame: f, export: &job})
+			if out.err != nil || out.export.startupPlan == nil {
+				t.Fatal("decode failed", out.err)
+			}
+			switch scenario {
+			case "paused":
+				p.controls.toggle()
+			case "resumed":
+				p.controls.toggle()
+				p.controls.toggle()
+			case "replaced job":
+				p.export.jobFrame++
+			case "changed layout":
+				p.layout++
+			case "other window":
+				p.frame.context.window = "other game"
+			case "changed file":
+				data = []byte("replacement")
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.accept(ctx, out, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if scenario != "accepted" && scenario != "changed file" && p.startupExported {
+				t.Fatal("discarded receipt started hero setup")
+			}
+			got, err := os.ReadFile(path)
+			if scenario == "accepted" {
+				if !errors.Is(err, os.ErrNotExist) || p.export.requested || !p.startupExported || p.save.result.file != nil {
+					t.Fatal("accepted file was not cleaned up", err)
+				}
+			} else if err != nil || string(got) != string(data) {
+				t.Fatal("discarded or replaced export must survive", err)
+			}
+		})
+	}
+}
+
+func TestExportRejectedReceiptPreservesFile(t *testing.T) {
+	for _, kind := range []string{"offer", "gilds", "achievements", "relics", "plan output"} {
+		t.Run(kind, func(t *testing.T) {
+			f := testPipelineFrame()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "clickerHeroSave.txt")
+			data := []byte("synthetic receipt")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: dir, planOutput: dir}})
+			p.frame, p.layout = f, f.layout
+			p.export = saveExporter{requested: true, active: true, step: exportReadFile, window: f.context.window, jobFrame: f.id}
+			result := exportResult{at: f.at, file: &exportFile{path: path, data: data, info: info}}
+			switch kind {
+			case "offer":
+				p.options.timelapse = &timelapseRun{jobs: make(chan analysisJob, 1)}
+				p.export.offerOnly = true
+				result.forecast = &timelapseSource{err: errors.New("unavailable wallet")}
+			case "gilds":
+				p.options.progression = true
+				p.export.gildsOnly = true
+				result.gilds = &ancientcalc.GildPlan{}
+			case "achievements":
+				p.options.achievements = &achievementSession{}
+				p.export.goalsOnly = true
+				result.achievementErr = errors.New("missing progress")
+			case "relics":
+				p.export.relicsOnly = true
+				p.relic = relicPlanner{active: true, step: relicVerifyEquip, original: relicEquipmentFixture()}
+				result.relics = &ancientcalc.RelicPreview{}
+			case "plan output":
+				result.plan = &ancientPlan{}
+			}
+			if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: result}, f.at); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); err != nil || p.save.result.file != nil {
+				t.Fatal("rejected export was removed or retained in memory", err)
+			}
+		})
+	}
+}
+
 func TestExportF8CancelsInputAndFileRead(t *testing.T) {
 	controls := &pauseControl{}
 	p := newGamePipeline(controls, heroInput{click: func(image.Point) error { t.Fatal("stale Save click"); return nil }}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
@@ -273,9 +389,7 @@ func TestReadOnlyRelicExportWaitsForCompleteSaveAndSkipsAncients(t *testing.T) {
 	if err != nil || result.plan != nil || result.relics == nil || result.relicErr != nil || result.relics.Readiness != "unknown" || result.relics.Snapshot.Ascensions != 3 {
 		t.Fatalf("read-only result: %+v %v", result, err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("owned relic-only export was not removed", err)
-	}
+	assertPendingExport(t, result, path)
 }
 
 func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {

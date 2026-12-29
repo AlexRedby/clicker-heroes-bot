@@ -13,14 +13,14 @@ func (p *gamePipeline) reportGildMove(message string) {
 	}
 }
 
-func (p *gamePipeline) acceptGildSave(out exportResult, source gameFrame, now time.Time) {
+func (p *gamePipeline) acceptGildSave(out exportResult, source gameFrame, now time.Time) bool {
 	if !p.options.progression || out.gilds == nil {
 		if p.options.progression {
 			p.gildMove.active, p.gildMoving = false, false
 			p.gildRefreshDue = time.Time{}
 			p.reportGildMove(fmt.Sprintf("fresh distribution unavailable; continuing ordinary play: %v", out.gildErr))
 		}
-		return
+		return false
 	}
 	if !out.at.IsZero() {
 		source.at = out.at
@@ -30,7 +30,7 @@ func (p *gamePipeline) acceptGildSave(out exportResult, source gameFrame, now ti
 		p.gildMove.active, p.gildMoving = false, false
 		p.gildRefreshDue = time.Time{}
 		p.reportGildMove(err.Error() + "; continuing ordinary play")
-		return
+		return false
 	}
 	p.gildMoving = false
 	p.gildRefreshDue = time.Time{}
@@ -40,6 +40,7 @@ func (p *gamePipeline) acceptGildSave(out exportResult, source gameFrame, now ti
 	} else if p.gildMove.reason != "" {
 		p.reportGildMove(p.gildMove.reason)
 	}
+	return true
 }
 
 func (p *gamePipeline) planGildRedistribution(now time.Time) bool {

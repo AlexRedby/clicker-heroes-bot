@@ -109,9 +109,7 @@ func TestAchievementOnlyExportSkipsAncientAndRelicPlanning(t *testing.T) {
 		result.ascension != nil || result.gilds != nil || result.ascensionErr != nil || result.gildErr != nil || result.relicErr != nil {
 		t.Fatalf("goal export touched unrelated plans: %+v %v", result, err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("owned generated export was not cleaned up")
-	}
+	assertPendingExport(t, result, path)
 }
 
 func TestAchievementPriorityRevokedOnResetAndWindowChange(t *testing.T) {

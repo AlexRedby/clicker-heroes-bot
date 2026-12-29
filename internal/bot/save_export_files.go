@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -19,11 +19,16 @@ type exportFileStamp struct {
 	modified time.Time
 }
 
+func (s exportFileStamp) matches(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && s.size == info.Size() && s.modified.Equal(info.ModTime())
+}
+
 type exportSnapshot map[string]exportFileStamp
 
 var (
-	errExportTooLarge = errors.New("exported save exceeds 4 MiB")
-	errExportUnstable = errors.New("exported save is still changing")
+	errExportAmbiguous = errors.New("multiple exports changed after Save")
+	errExportTooLarge  = errors.New("exported save exceeds 4 MiB")
+	errExportUnstable  = errors.New("exported save is still changing")
 )
 
 func snapshotExports(dir string) (exportSnapshot, error) {
@@ -52,84 +57,78 @@ func snapshotExports(dir string) (exportSnapshot, error) {
 	return out, nil
 }
 
-func readFreshExport(ctx context.Context, dir string, before exportSnapshot) ([]byte, string, error) {
-	seen := make(exportSnapshot)
-	stable := make(map[string]int)
+type exportFile struct {
+	path string
+	info os.FileInfo
+	data []byte
+}
+
+// A Save has a single result. With competing writers, start a new acquisition
+// instead of choosing a file by timestamp and possibly deleting the wrong one.
+func (current exportSnapshot) changed(before exportSnapshot) (string, error) {
+	var path string
+	for name, stamp := range current {
+		if old, ok := before[name]; ok && old == stamp {
+			continue
+		}
+		if path != "" {
+			return "", errExportAmbiguous
+		}
+		path = name
+	}
+	return path, nil
+}
+
+func readFreshExport(ctx context.Context, dir string, before exportSnapshot) (*exportFile, error) {
+	var previous string
+	var stamp exportFileStamp
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		current, err := snapshotExports(dir)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
-		for path := range stable {
-			if _, ok := current[path]; !ok {
-				delete(stable, path)
-				delete(seen, path)
-			}
+		path, err := current.changed(before)
+		if err != nil {
+			return nil, err
 		}
-		candidates := make([]string, 0, len(current))
-		for path, stamp := range current {
-			if old, ok := before[path]; ok && old == stamp {
-				continue
+		if path != "" && path == previous && current[path] == stamp && stamp.size > 0 {
+			file, err := readStableExport(path, stamp)
+			if !errors.Is(err, errExportUnstable) {
+				return file, err
 			}
-			if old, ok := seen[path]; ok && old == stamp {
-				stable[path]++
-			} else {
-				seen[path] = stamp
-				stable[path] = 1
-			}
-			if stable[path] >= 2 && stamp.size > 0 {
-				candidates = append(candidates, path)
-			}
+			path = "" // Start a new stability window after a concurrent write.
 		}
-		sort.Slice(candidates, func(i, j int) bool {
-			a, b := current[candidates[i]], current[candidates[j]]
-			if a.modified.Equal(b.modified) {
-				return candidates[i] > candidates[j]
-			}
-			return a.modified.After(b.modified)
-		})
-		for _, path := range candidates {
-			data, err := readStableExport(path, current[path])
-			if err == nil {
-				return data, path, nil
-			}
-			if errors.Is(err, errExportTooLarge) {
-				return nil, "", err
-			}
-			// A file that changed while being read gets another stability window.
-			stable[path] = 0
-			break
-		}
-		wait := time.NewTimer(200 * time.Millisecond)
+		previous, stamp = path, current[path]
 		select {
 		case <-ctx.Done():
-			if !wait.Stop() {
-				<-wait.C
-			}
-			return nil, "", ctx.Err()
-		case <-wait.C:
+			return nil, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
 }
 
-func readStableExport(path string, expected exportFileStamp) ([]byte, error) {
+func readStableExport(path string, expected exportFileStamp) (*exportFile, error) {
 	info, err := os.Lstat(path)
+	if err != nil || !expected.matches(info) {
+		return nil, errExportUnstable
+	}
+	if info.Size() > ancientcalc.MaxSaveInput {
+		return nil, errExportTooLarge
+	}
+	handle, err := os.Open(path)
 	if err != nil {
 		return nil, errExportUnstable
 	}
-	initial := exportFileStamp{size: info.Size(), modified: info.ModTime()}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || initial != expected {
+	opened, statErr := handle.Stat()
+	if statErr != nil || !expected.matches(opened) || !os.SameFile(info, opened) {
+		handle.Close()
 		return nil, errExportUnstable
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, errExportUnstable
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, ancientcalc.MaxSaveInput+1))
-	closeErr := file.Close()
+	data, readErr := io.ReadAll(io.LimitReader(handle, ancientcalc.MaxSaveInput+1))
+	closeErr := handle.Close()
 	if readErr != nil || closeErr != nil {
 		return nil, errExportUnstable
 	}
@@ -137,40 +136,25 @@ func readStableExport(path string, expected exportFileStamp) ([]byte, error) {
 		return nil, errExportTooLarge
 	}
 	final, err := os.Lstat(path)
-	if err != nil {
+	if err != nil || !expected.matches(final) || !os.SameFile(opened, final) || final.Size() != int64(len(data)) {
 		return nil, errExportUnstable
 	}
-	last := exportFileStamp{size: final.Size(), modified: final.ModTime()}
-	if !final.Mode().IsRegular() || final.Mode()&os.ModeSymlink != 0 || last != expected || final.Size() != int64(len(data)) {
-		return nil, errExportUnstable
-	}
-	return data, nil
+	return &exportFile{path: path, info: opened, data: data}, nil
 }
 
-// Cleanup applies only to a new file from an owned Save acquisition.
-func removeGeneratedExport(ctx context.Context, path string, before exportSnapshot, consumed []byte) (bool, error) {
-	if before == nil {
-		return false, nil
+// Recheck the file that supplied the accepted bytes, including replacement
+// with an identical copy between decoding and acceptance.
+func (file *exportFile) cleanup(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
 	}
-	if _, existed := before[path]; existed {
-		return false, nil
+	current, err := readStableExport(file.path, exportFileStamp{size: file.info.Size(), modified: file.info.ModTime()})
+	if err != nil || !os.SameFile(file.info, current.info) || !bytes.Equal(file.data, current.data) || ctx.Err() != nil {
+		return
 	}
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if err := os.Remove(file.path); err != nil {
+		fmt.Printf("save export: cleanup failed for %q: %v\n", file.path, err)
+	} else {
+		fmt.Println("save export: removed generated export:", file.path)
 	}
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, nil
-	}
-	current, err := readStableExport(path, exportFileStamp{size: info.Size(), modified: info.ModTime()})
-	if err != nil || !bytes.Equal(current, consumed) || ctx.Err() != nil {
-		return false, nil
-	}
-	if err := os.Remove(path); err != nil {
-		return false, err
-	}
-	return true, nil
 }

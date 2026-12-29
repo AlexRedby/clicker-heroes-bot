@@ -79,17 +79,22 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	now := time.Now()
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 	// Use a normal initial export without a ready Active allocation.
-	r, err := finishExport(exportJob{ctx: ctx, timelapse: true, before: exportSnapshot{}}, path, data, exportResult{at: now, ascension: &ancientcalc.AscensionState{SaveHash: hash, CapitalKnown: true}})
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := finishExport(exportJob{ctx: ctx, timelapse: true, before: exportSnapshot{}}, &exportFile{path: path, info: info, data: data}, exportResult{at: now, ascension: &ancientcalc.AscensionState{SaveHash: hash, CapitalKnown: true}})
 	if err != nil || r.forecast == nil || r.forecast.err != nil {
 		t.Fatal(err, r.forecast)
+	}
+	assertPendingExport(t, r, path)
+	if err := p.accept(ctx, observation{kind: exportAnalysis, frame: f, export: r}, now); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("owned export not cleaned", err)
 	}
-	if err := p.accept(ctx, observation{kind: exportAnalysis, frame: f, export: r}, now); err != nil {
-		t.Fatal(err)
-	}
-	if opt.check == nil || len(opt.jobs) != 1 || p.save.result.forecast != nil || p.export.requested {
+	if opt.check == nil || len(opt.jobs) != 1 || p.save.result.forecast != nil || p.save.result.file != nil || p.export.requested {
 		t.Fatal("forecast did not use only the shared export")
 	}
 	job := <-opt.jobs
@@ -297,7 +302,7 @@ func TestTimelapseExportOptInAndReceiptIsolation(t *testing.T) {
 	raw := []byte(base64.StdEncoding.EncodeToString([]byte(`{"uniqueId":"synthetic","readPatchNumber":"1.0e12-6144","currentZoneHeight":1,"highestFinishedZonePersist":110,"numWorldResets":1,"numberOfTranscensions":2,"rubies":10,"autoclickers":0}`)))
 	for _, j := range []exportJob{{}, {timelapse: true, prestigeOnly: true}, {timelapse: true, goalsOnly: true}, {timelapse: true, relicsOnly: true}} {
 		j.ctx = context.Background()
-		r, err := finishExport(j, "", raw, exportResult{})
+		r, err := finishExport(j, &exportFile{data: raw}, exportResult{})
 		if err != nil {
 			t.Fatal(err)
 		}

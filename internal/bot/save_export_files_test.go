@@ -32,9 +32,9 @@ func TestReadFreshExportIgnoresStaleAndFindsNew(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	got, path, err := readFreshExport(ctx, dir, before)
-	if err != nil || path != newPath || string(got) != string(want) {
-		t.Fatalf("got path=%q data=%q err=%v", path, got, err)
+	got, err := readFreshExport(ctx, dir, before)
+	if err != nil || got.path != newPath || string(got.data) != string(want) {
+		t.Fatalf("unexpected export: %+v, %v", got, err)
 	}
 }
 
@@ -56,9 +56,9 @@ func TestReadFreshExportChangedAndFiltersNames(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	got, gotPath, err := readFreshExport(ctx, dir, before)
-	if err != nil || gotPath != path || string(got) != "changed" {
-		t.Fatalf("got path=%q data=%q err=%v", gotPath, got, err)
+	got, err := readFreshExport(ctx, dir, before)
+	if err != nil || got.path != path || string(got.data) != "changed" {
+		t.Fatalf("unexpected export: %+v, %v", got, err)
 	}
 }
 
@@ -70,12 +70,12 @@ func TestReadFreshExportRejectsOversizeAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, _, err := readFreshExport(ctx, dir, nil); !errors.Is(err, errExportTooLarge) {
+	if _, err := readFreshExport(ctx, dir, nil); !errors.Is(err, errExportTooLarge) {
 		t.Fatalf("oversize error = %v", err)
 	}
 	cancelled, stop := context.WithCancel(context.Background())
 	stop()
-	if _, _, err := readFreshExport(cancelled, dir, nil); !errors.Is(err, context.Canceled) {
+	if _, err := readFreshExport(cancelled, dir, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel error = %v", err)
 	}
 }
@@ -91,18 +91,43 @@ func TestReadFreshExportDoesNotReuseUnchangedFile(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if data, path, err := readFreshExport(ctx, dir, before); !errors.Is(err, context.DeadlineExceeded) || data != nil || path != "" {
-		t.Fatalf("reused stale export: %q %v", path, err)
+	if file, err := readFreshExport(ctx, dir, before); !errors.Is(err, context.DeadlineExceeded) || file != nil {
+		t.Fatalf("reused stale export: %+v %v", file, err)
+	}
+}
+
+func TestReadFreshExportRejectsConcurrentWriters(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"clickerHeroSave-manual.txt", "clickerHeroSave-new.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if file, err := readFreshExport(ctx, dir, exportSnapshot{}); !errors.Is(err, errExportAmbiguous) || file != nil {
+		t.Fatal("competing exports were not rejected", err)
+	}
+	if snapshot, err := snapshotExports(dir); err != nil || len(snapshot) != 2 {
+		t.Fatal("competing exports changed", err)
 	}
 }
 
 func TestGeneratedExportCleanupPreservesUnownedOrChangedFiles(t *testing.T) {
-	for _, name := range []string{"generated", "pre-existing", "missing-snapshot", "changed", "symlink", "cancelled"} {
+	for _, name := range []string{"generated", "pre-existing", "missing-snapshot", "changed", "identical replacement", "rewritten", "symlink", "cancelled"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "clickerHeroSave-new.txt")
 			consumed := []byte("consumed synthetic export")
 			if err := os.WriteFile(path, consumed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := snapshotExports(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := readStableExport(path, snapshot[path])
+			if err != nil {
 				t.Fatal(err)
 			}
 			before := make(exportSnapshot)
@@ -117,6 +142,24 @@ func TestGeneratedExportCleanupPreservesUnownedOrChangedFiles(t *testing.T) {
 				if err := os.WriteFile(path, []byte("a newer user export"), 0600); err != nil {
 					t.Fatal(err)
 				}
+			case "rewritten":
+				replacement := []byte(strings.Repeat("x", len(consumed)))
+				if err := os.WriteFile(path, replacement, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, file.info.ModTime(), file.info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+			case "identical replacement":
+				if err := os.Rename(path, filepath.Join(dir, "old.txt")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, consumed, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, file.info.ModTime(), file.info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
 			case "symlink":
 				target := filepath.Join(dir, "manual-save.txt")
 				if err := os.Rename(path, target); err != nil {
@@ -128,10 +171,14 @@ func TestGeneratedExportCleanupPreservesUnownedOrChangedFiles(t *testing.T) {
 			case "cancelled":
 				cancel()
 			}
-			removed, err := removeGeneratedExport(ctx, path, before, consumed)
-			if err != nil || removed != (name == "generated") {
-				t.Fatalf("removed=%t err=%v", removed, err)
+			result, err := finishExport(exportJob{ctx: context.Background(), before: before}, file, exportResult{})
+			if err != nil {
+				t.Fatal(err)
 			}
+			if result.file != nil {
+				result.file.cleanup(ctx)
+			}
+			removed := name == "generated"
 			_, statErr := os.Lstat(path)
 			if removed && !errors.Is(statErr, os.ErrNotExist) || !removed && statErr != nil {
 				t.Fatalf("unexpected file state: %v", statErr)

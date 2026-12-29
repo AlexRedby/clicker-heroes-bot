@@ -100,7 +100,7 @@ func TestSaveRewardFailureBackoffDoesNotBlockGameplay(t *testing.T) {
 			out.ascension = &ancientcalc.AscensionState{PendingHeroSouls: "100", CapitalKnown: false}
 			out.ascensionErr = nil
 		}
-		if err := p.applyObservation(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: out}, now); err != nil {
+		if _, err := p.applyExport(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: out}, now); err != nil {
 			t.Fatal(err)
 		}
 		if !p.ascension.nextRead.After(now) || !p.save.rewardDirty || p.export.requested {

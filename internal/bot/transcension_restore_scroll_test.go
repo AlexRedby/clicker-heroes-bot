@@ -101,7 +101,7 @@ func TestRestoredTranscensionScrollsNativeOutsiders(t *testing.T) {
 			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: p.frame.id, window: c.window}
 			fresh := after
 			fresh.ExportedAt = now
-			if err := p.applyObservation(ctx, observation{kind: exportAnalysis, frame: p.frame, export: exportResult{transcension: &fresh, ancientErr: errors.New("ancient calculator: Fragsworth must be owned")}}, now); err != nil {
+			if _, err := p.applyExport(ctx, observation{kind: exportAnalysis, frame: p.frame, export: exportResult{transcension: &fresh, ancientErr: errors.New("ancient calculator: Fragsworth must be owned")}}, now); err != nil {
 				t.Fatal(err)
 			}
 			if p.prestige.stage() != transcension.SpendOutsiders || p.startup != startupHeroes || p.controls.isPaused() {

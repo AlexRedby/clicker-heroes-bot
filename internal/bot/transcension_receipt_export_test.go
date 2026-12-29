@@ -156,11 +156,12 @@ func TestPendingTranscensionFeedExportPrecedesStartup(t *testing.T) {
 			if result.err != nil || result.export.transcension == nil {
 				t.Fatal("receipt read", result.err)
 			}
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("generated receipt was not removed", err)
-			}
+			assertPendingExport(t, result.export, path)
 			if err := p.accept(ctx, result, time.Now()); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("generated receipt was not removed", err)
 			}
 			ctl = p.prestige.controller
 			if ctl == nil {

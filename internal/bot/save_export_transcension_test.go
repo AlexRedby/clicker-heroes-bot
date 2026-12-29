@@ -86,9 +86,7 @@ func TestPrestigeExportDeliversResetWithoutAncientAllocation(t *testing.T) {
 			if s.Generation != 7 || s.ExportedAt.Before(started) || s.State.SaveHash != hex.EncodeToString(hash[:]) || len(s.State.Ancients) != 0 || result.prestige == nil || result.prestige.SaveHash != s.State.SaveHash || result.relics == nil || result.relicErr != nil {
 				t.Fatal("receipt/preview did not share the fresh export", result)
 			}
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("generated export retained", err)
-			}
+			assertPendingExport(t, result, path)
 		})
 	}
 }
@@ -128,9 +126,7 @@ func TestPrestigeExportWaitsForCompleteSnapshot(t *testing.T) {
 	if err != nil || result.transcensionErr != nil || result.transcension == nil || result.plan != nil {
 		t.Fatalf("partial snapshot: %+v %v", result, err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("completed generated export retained", err)
-	}
+	assertPendingExport(t, result, path)
 }
 
 func TestPrestigeExportRejectsUnsupportedStateWithoutDeletingIt(t *testing.T) {

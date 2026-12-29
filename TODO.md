@@ -10,7 +10,8 @@
 
 ## Mercenaries
 
-- Capture the extra-life chooser on a dead recruit with remaining lives. Verify the free confirmation and the subsequent roster before enabling the action. The decline path leads to paid revival.
+- On the next Mercenaries visit, collect the completed recruitment quest if available. Check the recruit for extra lives and use ordinary quests if eligible. Leave a pending quest running and continue other work.
+- When a recruit with extra lives dies, capture the chooser and verify the free confirmation and updated roster before enabling the action. Declining leads to paid revival.
 
 ## Budgeted Timelapse and Quick Ascension
 
