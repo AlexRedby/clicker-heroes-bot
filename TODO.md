@@ -1,5 +1,11 @@
 # TODO
 
+## Next live run on macOS
+
+- Run a guarded eight-minute session with timing stats. Extend only the test harness deadline so the normal five-minute Auto Clicker check can run. Stop input on focus loss. Allow hero purchases with gold, free quests and earned rewards. Block resets, ruby and soul spending, mercenary recovery and relic changes.
+- Start with a fresh export. Handle pending mercenary updates, return to Heroes and check that leveling resumes without another full sweep. If the bot loses a boss fight, check what changed in damage or active skills before the next attempt.
+- After the periodic check, verify the Auto Clickers on the monster and Buy Available Upgrades. Confirm that leveling continues without duplicate placements. Compare the final zone, hero level and balances with the starting state. Keep logs and relevant frames locally.
+
 ## Performance
 
 - Use the Windows `-stats` summary from a slow run to separate real capture, OCR execution and wait, fish and purchase response, and queue latency. Include resolution and any non-default fish interval or OCR timeout. Address the dominant measured delay.
