@@ -58,8 +58,10 @@ jobs:
             }
           }
           exit $status
-      - name: Vet capture
-        run: go vet ./internal/windowcapture
+      - name: Test ruby ledger recovery after process termination
+        run: go test -count=1 -v -timeout=2m ./internal/rubybudget
+      - name: Vet capture and ruby ledger
+        run: go vet ./internal/windowcapture ./internal/rubybudget
 
   bot:
     name: Build and test the bot
@@ -130,6 +132,11 @@ jobs:
         run: >-
           go test -count=1 -v -tags customenv
           -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
+          ./internal/bot
+      - name: Test missed mercenary clicks and stale rewards
+        run: >-
+          go test -count=1 -tags customenv
+          -run '^(TestMercenaryMissedTabReturnsControlToHeroes|TestMercenaryRecruitmentCollectRequiresCurrentButton)$'
           ./internal/bot
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision
