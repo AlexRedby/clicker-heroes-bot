@@ -9,6 +9,12 @@ import (
 	"testing"
 )
 
+func heroScrollbarAtBottom(screen image.Image) bool {
+	o := heroObservation{frame: gameFrame{image: screen}}
+	_, err := o.readScrollbar()
+	return err == nil && o.bottom
+}
+
 func TestHeroLevelButton(t *testing.T) {
 	screen := loadTestImage(t, "../../testdata/no-fish-game-screen.jpg")
 	if heroQuantityBarPresent(screen) {
@@ -108,6 +114,22 @@ func loadTestImage(t testing.TB, path string) image.Image {
 		t.Fatal(err)
 	}
 	return screen
+}
+
+func TestHeroLevelExcludesNameAboveHireRow(t *testing.T) {
+	// The white outline of a gilded hero name can extend into the row.
+	for _, tc := range []struct {
+		path string
+		y    int
+	}{
+		{"../../testdata/hero-startup-bottom-hire.png", 1337},
+		{"../../testdata/hero-startup-gilded-unhired.png", 736},
+	} {
+		screen := loadTestImage(t, tc.path)
+		if heroRowHasLevel(screen, tc.y) || !heroRowUnowned(screen, tc.y) {
+			t.Errorf("%s: HIRE row at %d was treated as owned", tc.path, tc.y)
+		}
+	}
 }
 
 func TestHeroPurchaseGuards(t *testing.T) {

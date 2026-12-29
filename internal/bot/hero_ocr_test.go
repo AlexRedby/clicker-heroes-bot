@@ -300,6 +300,21 @@ func TestOCRProcessBudget(t *testing.T) {
 	}
 }
 
+func TestHeroGoldWithBrightScenery(t *testing.T) {
+	requireAncientOCR(t)
+	source := loadTestImage(t, "../../testdata/hero-economy-x1.png")
+	b := source.Bounds()
+	screen := image.NewRGBA(b)
+	draw.Draw(screen, b, source, b.Min, draw.Src)
+	// Bright scenery intrudes from the right edge of the translucent gold panel.
+	right := b.Dx() * 34 / 100
+	draw.Draw(screen, image.Rect(right-b.Dx()/95, 0, right, b.Dy()/8), image.White, image.Point{}, draw.Src)
+	gold, err := readHeroGold(t.Context(), screen)
+	if err != nil || math.Abs(gold-(449+math.Log10(1.651))) > 0.001 {
+		t.Fatalf("gold with bright scenery = %v, error = %v", gold, err)
+	}
+}
+
 func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
 	screen := loadTestImage(t, "../../testdata/hero-tsuchi-x1.png")
 	original, originalTimeout := tesseractExecutable, ocrTimeout

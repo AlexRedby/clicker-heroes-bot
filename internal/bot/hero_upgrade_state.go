@@ -48,5 +48,6 @@ func heroHasLockedUpgrade(screen image.Image, button image.Point) (bool, error) 
 	}
 	defer scene.Close()
 	score, err := vision.ControlScore(scene, reference, size)
-	return score >= 0.90, err
+	// The native Retina Clickstorm tile scores 0.883 after masking dim artwork.
+	return score >= 0.87, err
 }

@@ -737,7 +737,7 @@ func (p *ancientPlanner) action(frame gameFrame, now time.Time) (gameAction, boo
 	if fine {
 		var found bool
 		var err error
-		point, found, err = ancientScrollArrow(frame.image, direction)
+		point, found, err = listScrollArrow(frame.image, direction)
 		if err != nil || !found {
 			if p.seekReads >= 6 {
 				p.fail("Ancient fine-scroll control unreadable: " + p.seekStatus())
@@ -802,7 +802,7 @@ func ancientActionStable(a gameAction, current gameFrame) bool {
 		if !a.ancient.fine {
 			return a.point == vision.Rect(current.image, image.Rect(350, 510, 351, 511)).Min
 		}
-		point, found, err := ancientScrollArrow(current.image, a.ancient.direction)
+		point, found, err := listScrollArrow(current.image, a.ancient.direction)
 		return found && err == nil && point == a.point
 	}
 	if a.ancient.step != openAncientQuantity {

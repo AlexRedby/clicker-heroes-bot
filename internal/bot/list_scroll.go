@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/transcension"
+	"clicker-heroes-bot/internal/vision"
 )
 
 // Modes describe list navigation, without adding feature-specific input paths.
@@ -77,6 +78,20 @@ func scrollList(ctx context.Context, input heroInput, s listScrollCommand) error
 		return err
 	}
 	return input.move(s.park)
+}
+
+func listScrollArrow(screen image.Image, direction int) (image.Point, bool, error) {
+	r, name := image.Rect(576, 276, 596, 294), "ancients/scroll-up.png"
+	if direction > 0 {
+		r, name = image.Rect(576, 699, 596, 717), "ancients/scroll-down.png"
+	}
+	found, err := vision.MatchControl(screen, r, name)
+	box := vision.Rect(screen, r)
+	if err == nil && !found && direction > 0 && box.Dy() <= 12 {
+		// Rounding the compact lower arrow can include the surrounding rail.
+		found, err = vision.MatchTrimmedControl(screen, r, name, image.Pt(0, 1))
+	}
+	return box.Min.Add(box.Size().Div(2)), found, err
 }
 
 func listScrollbarThumb(screen image.Image, top int) (image.Point, int, bool) {

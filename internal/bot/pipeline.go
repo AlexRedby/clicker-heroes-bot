@@ -1760,7 +1760,7 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 			delete(p.queue, kind)
 			continue
 		}
-		if p.startup != noStartup && kind != handleRelic && !(kind == handleMercenary && p.frame.context.mercenaryDialog || kind == handleAscension && p.frame.context.relicJunk) && kind != handleExport && kind != collectFish && kind != enableProgression && kind != buyHero && kind != buyHeroUpgrades && kind != scrollHeroes && kind != selectQuantity && kind != visitHeroes && kind != placeOwnedClicker && kind != clickMonster {
+		if p.startup != noStartup && kind != handleRelic && !(kind == handleMercenary && p.frame.context.mercenaryDialog || kind == handleAscension && p.frame.context.relicJunk) && kind != handleExport && kind != collectFish && kind != enableProgression && kind != buyHero && kind != buyHeroUpgrades && kind != scrollHeroes && kind != selectQuantity && kind != parkPointer && kind != visitHeroes && kind != placeOwnedClicker && kind != clickMonster {
 			delete(p.queue, kind)
 			continue
 		}
@@ -1876,7 +1876,7 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 				continue
 			}
 		}
-		if kind == buyHero || kind == scrollHeroes || kind == selectQuantity {
+		if kind == buyHero || kind == scrollHeroes || kind == selectQuantity || kind == parkPointer {
 			if !p.frame.context.heroes {
 				delete(p.queue, kind)
 				continue

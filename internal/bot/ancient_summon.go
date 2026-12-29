@@ -27,8 +27,8 @@ func nativeAncientSummonObservation(frame gameFrame) transcension.SummonObservat
 		out.Screen, out.Known = transcension.SummonGameScreen, true
 	} else if c.ancients && ancientTabSelected(frame.image) {
 		out.Screen, out.Known = transcension.SummonAncientsScreen, true
-		_, out.UpKnown, _ = ancientScrollArrow(frame.image, -1)
-		_, out.DownKnown, _ = ancientScrollArrow(frame.image, 1)
+		_, out.UpKnown, _ = listScrollArrow(frame.image, -1)
+		_, out.DownKnown, _ = listScrollArrow(frame.image, 1)
 		_, out.AllKnown = ancientSummonAllPoint(frame.image)
 	}
 	return out
@@ -69,7 +69,7 @@ func nativeAncientSummonAction(cmd transcension.SummonCommand, frame gameFrame) 
 			return gameAction{}, false
 		}
 		a.ancient.step, a.ancient.direction, a.ancient.fine = scrollAncients, -1, true
-		a.point, _, _ = ancientScrollArrow(frame.image, -1)
+		a.point, _, _ = listScrollArrow(frame.image, -1)
 	default:
 		return gameAction{}, false
 	}

@@ -78,7 +78,7 @@ func TestAncientNavigationControlsAndClipping(t *testing.T) {
 				screen := image.NewRGBA(image.Rect(0, 0, width, width*9/16))
 				xdraw.CatmullRom.Scale(screen, screen.Bounds(), original, original.Bounds(), draw.Src, nil)
 				for _, direction := range []int{-1, 1} {
-					point, found, err := ancientScrollArrow(screen, direction)
+					point, found, err := listScrollArrow(screen, direction)
 					if !found || err != nil || point.X != width*586/1280 {
 						t.Fatal("native arrow", direction, point, found, err)
 					}
@@ -139,7 +139,7 @@ func TestAncientNavigationControlsAndClipping(t *testing.T) {
 	}
 	covered := image.NewRGBA(image.Rect(0, 0, 1280, 720))
 	for _, direction := range []int{-1, 1} {
-		if _, found, err := ancientScrollArrow(covered, direction); found || err != nil {
+		if _, found, err := listScrollArrow(covered, direction); found || err != nil {
 			t.Fatal("covered arrow accepted", direction, err)
 		}
 	}
@@ -159,7 +159,7 @@ func TestAncientCompactNavigation(t *testing.T) {
 				t.Errorf("unexpected titles: %+v", out.anchors)
 			}
 			for _, direction := range []int{-1, 1} {
-				pt, ok, err := ancientScrollArrow(screen, direction)
+				pt, ok, err := listScrollArrow(screen, direction)
 				y := 285
 				if direction > 0 {
 					y = 708
@@ -584,7 +584,7 @@ func TestAncientNavigationDispatchAndF8(t *testing.T) {
 		frame := gameFrame{image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}}
 		point := vision.Rect(screen, image.Rect(350, 510, 351, 511)).Min
 		if fine {
-			point, _, _ = ancientScrollArrow(screen, 1)
+			point, _, _ = listScrollArrow(screen, 1)
 		}
 		a := gameAction{kind: handleAncient, frame: frame, point: point, ancient: ancientCommand{step: scrollAncients, direction: 1, fine: fine}}
 		p := newGamePipeline(&controls, heroInput{

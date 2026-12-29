@@ -117,7 +117,9 @@ func heroQuantityBarPresent(screen image.Image) bool {
 func heroRowHasLevel(screen image.Image, y int) bool {
 	b := screen.Bounds()
 	w, h := b.Dx(), b.Dy()
-	region := image.Rect(b.Min.X+w*26/100, y-h*3/100, b.Min.X+w*36/100, y+h*3/100).Intersect(b)
+	// Limit the sample to the level line. The white outline of a long name
+	// can otherwise make an unowned gilded row look like it has a level.
+	region := image.Rect(b.Min.X+w*26/100, y-h*2/100, b.Min.X+w*36/100, y+h*2/100).Intersect(b)
 	white, total := 0, 0
 	for row := region.Min.Y; row < region.Max.Y; row += max(1, h/600) {
 		for x := region.Min.X; x < region.Max.X; x += max(1, w/600) {
@@ -200,13 +202,28 @@ func heroQuantitySelected(screen image.Image, xPercent int) bool {
 	return r > 180 && g > 90 && g < 190 && blue < 100 && r-g > 50
 }
 
-func heroScrollbarAtBottom(screen image.Image) bool {
+func (o *heroObservation) readScrollbar() (int, error) {
+	screen := o.frame.image
 	thumb, height, found := heroScrollbarThumb(screen)
-	if !found {
-		return false
+	o.thumb, o.thumbFound = thumb, found
+	if found {
+		b := screen.Bounds()
+		o.bottom = absDiff(thumb.Y+height/2, b.Min.Y+b.Dy()*965/1000) <= max(3, b.Dy()/100)
+		return height, nil
 	}
-	b := screen.Bounds()
-	return absDiff(thumb.Y+height/2, b.Min.Y+b.Dy()*965/1000) <= max(3, b.Dy()/100)
+	// A tooltip can hide the thumb and wash out the hovered button. A real
+	// short list has neither arrow, even when its upgrade footer is visible.
+	for _, direction := range []int{-1, 1} {
+		_, visible, err := listScrollArrow(screen, direction)
+		if err != nil {
+			return 0, err
+		}
+		if visible {
+			o.thumbCovered = true
+			break
+		}
+	}
+	return 0, nil
 }
 
 // Footer controls need the actual end, beyond the ordinary hero-row tolerance.

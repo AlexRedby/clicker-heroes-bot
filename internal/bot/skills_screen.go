@@ -32,7 +32,9 @@ func skillCooldownVisible(screen image.Image, center image.Point) bool {
 			if min(r, g, blue) > 170 && max(r, g, blue)-min(r, g, blue) < 100 {
 				white++
 			}
-			if r > 140 && g < 100 && blue < 100 && r > g*3/2 {
+			// The timer outline is dark red on Steam. Its low green and blue
+			// channels distinguish it from the light accents on ready icons.
+			if r > 120 && g < 65 && blue < 65 {
 				red++
 				redRun++
 				maxRedRun = max(maxRedRun, redRun)

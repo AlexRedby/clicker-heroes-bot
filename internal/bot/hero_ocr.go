@@ -268,12 +268,13 @@ func readHeroGold(ctx context.Context, screen image.Image) (float64, error) {
 		// Preserve faint digits in large captures; smaller text needs the stricter mask.
 		threshold = 174
 	}
-	value, err := readGameNumber(ctx, screen, region, max(1, 2048/w), 7, threshold)
+	// Exclude bright scenery connected to the translucent panel's crop edges.
+	value, err := readGameNumber(ctx, screen, region, max(1, 2048/w), 7, -threshold)
 	if !errors.Is(err, errUnreadableGameNumber) || ctx.Err() != nil {
 		return value, err
 	}
 	// A faint leading digit can disappear in the mask; retry only an unreadable result.
-	return readGameNumber(ctx, screen, region, max(1, 2048/w), 7, 170)
+	return readGameNumber(ctx, screen, region, max(1, 2048/w), 7, -170)
 }
 
 func readHeroPrice(ctx context.Context, screen image.Image, button image.Point) (float64, error) {

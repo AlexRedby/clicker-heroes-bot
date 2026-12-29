@@ -253,6 +253,85 @@ func startupTranslatedCard(t *testing.T, path string, sourceY, targetY int, dark
 	return out
 }
 
+func TestHeroTooltipHidesScrollbar(t *testing.T) {
+	f := startupFrame(t, "../../testdata/hero-economy-x1.png")
+	clear := f.image
+	target, found := findHeroLevelButton(clear)
+	if !found || !heroScrollbarAtBottom(clear) {
+		t.Fatal("expected an affordable hero at the bottom")
+	}
+	// The hover highlight hides the lower blue button. The tooltip hides the
+	// thumb and down arrow, but the up arrow and upgrade footer remain visible.
+	covered := image.NewRGBA(clear.Bounds())
+	draw.Draw(covered, covered.Bounds(), clear, clear.Bounds().Min, draw.Src)
+	bands := findHeroButtonBands(clear, true)
+	draw.Draw(covered, bands[len(bands)-1], image.White, image.Point{}, draw.Src)
+	draw.Draw(covered, image.Rect(1140, 620, 1210, 1440), image.Black, image.Point{}, draw.Src)
+	f.image = covered
+	for _, startup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("startup=%t", startup), func(t *testing.T) {
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{heroes: noStartupOCR(t)}, pipelineOptions{heroes: true})
+			p.startupCheck = false
+			if startup {
+				p.beginStartup()
+			}
+			p.frame = f
+			read := func() (gameAction, bool) {
+				t.Helper()
+				now := p.frame.at
+				out := p.analyze(t.Context(), heroAnalysis, analysisJob{frame: p.frame, startup: p.startup, sweep: p.hero.sweep})
+				if out.err != nil {
+					t.Fatal(out.err)
+				}
+				if err := p.accept(t.Context(), out, now); err != nil {
+					t.Fatal(err)
+				}
+				p.plan(now)
+				return p.nextAction(now)
+			}
+			a, ok := read()
+			if !ok || a.kind != parkPointer || a.point != parkPoint(f.context.bounds) || p.hero.sweep.bottom {
+				t.Fatalf("covered list: action=%d dispatch=%t sweep=%+v", a.kind, ok, p.hero.sweep)
+			}
+			p.actionCompleted(actionResult{action: a, acted: true}, f.at)
+			p.frame.id++
+			p.frame.at = f.at.Add(time.Second)
+			p.frame.image = clear
+			p.awaitingFrame = false
+			p.readers.heroes = heroReaders{
+				gold:  func(context.Context, image.Image) (float64, error) { return 20, nil },
+				price: func(context.Context, image.Image, image.Point) (float64, error) { return 60, nil },
+				level: func(context.Context, image.Image, image.Point) (int, error) { return 5, nil },
+			}
+			a, ok = read()
+			if !ok || a.kind != buyHero || a.point != target {
+				t.Fatalf("clear list: action=%d dispatched=%t target=%v want %v", a.kind, ok, a.point, target)
+			}
+		})
+	}
+}
+
+func TestHeroShortListChangesBeforePurchase(t *testing.T) {
+	f := startupFrame(t, "../../testdata/hero-post-transcension-start.png")
+	out, err := readHeroObservation(t.Context(), f, noStartupOCR(t), nil)
+	if err != nil || !out.found || out.thumbFound || !heroViewportStable(out, f) {
+		t.Fatalf("expected a short list with one purchase, err=%v", err)
+	}
+	// A list update can expose an arrow before the pointer leaves the row.
+	changed := compactCrop(f.image, f.image.Bounds())
+	arrow := image.Rect(1140, 550, 1200, 600)
+	draw.Draw(changed, arrow, loadTestImage(t, "../../testdata/hero-economy-x1.png"), arrow.Min, draw.Src)
+	f.id++
+	f.image = changed
+	if heroViewportStable(out, f) {
+		t.Error("unchanged footer authorized a purchase after the list grew")
+	}
+	out.startup = true
+	if startupHeroStable(out, f) {
+		t.Error("unchanged name authorized a startup purchase after the list grew")
+	}
+}
+
 func TestStartupShortListWithoutScrollbarCanBuy(t *testing.T) {
 	f := startupFrame(t, "../../testdata/hero-startup-zero.png")
 	s := image.NewRGBA(f.image.Bounds())
@@ -299,6 +378,20 @@ func TestStartupFullyVisibleObscuredCaptionStillBlocks(t *testing.T) {
 	_, err := readStartupHeroObservation(context.Background(), f, noStartupOCR(t), nil, startupSweep{bottom: true, boosted: true})
 	if err == nil || !strings.Contains(err.Error(), "caption is obscured") {
 		t.Fatalf("fully visible obstruction should not be treated as an edge: %v", err)
+	}
+}
+
+func TestStartupChecksCidAfterTreebeastOnRetina(t *testing.T) {
+	top := startupFrame(t, "../../testdata/hero-startup-cid-locked.png")
+	screen := heroButtonResized(top.image, 3408).(*image.RGBA)
+	// The native dimmed Clickstorm tile has a different border from an upscaled one.
+	tile := loadTestImage(t, "../../testdata/hero-cid-clickstorm-retina.png")
+	draw.Draw(screen, tile.Bounds().Add(image.Pt(511, 872)), tile, tile.Bounds().Min, draw.Src)
+	top.image, top.context.bounds = screen, screen.Bounds()
+	sweep := startupSweep{bottom: true, boosted: true, y: 1122, attempts: 1}
+	out, err := readStartupHeroObservation(t.Context(), top, noStartupOCR(t), nil, sweep)
+	if err != nil || !out.found || !out.owned || out.startupComplete || absDiff(out.button.Y, 872) > 3 {
+		t.Fatalf("expected MAX on Cid before completing setup: %+v, %v", out, err)
 	}
 }
 

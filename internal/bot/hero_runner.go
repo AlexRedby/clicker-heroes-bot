@@ -18,14 +18,14 @@ type heroReaders struct {
 	level func(context.Context, image.Image, image.Point) (int, error)
 }
 type heroObservation struct {
-	frame                                        gameFrame
-	button, thumb, footer                        image.Point
-	thumbFound, bottom, x1, found, owned, stable bool
-	startup, passiveReady, startupComplete       bool
-	sweep                                        startupSweep
-	startupScroll                                image.Point
-	level                                        int
-	gold, nextPrice                              float64
+	frame                                                      gameFrame
+	button, thumb, footer                                      image.Point
+	thumbFound, thumbCovered, bottom, x1, found, owned, stable bool
+	startup, passiveReady, startupComplete                     bool
+	sweep                                                      startupSweep
+	startupScroll                                              image.Point
+	level                                                      int
+	gold, nextPrice                                            float64
 }
 type heroAttempt struct {
 	action   gameAction
@@ -98,8 +98,9 @@ func readHeroObservation(ctx context.Context, frame gameFrame, read heroReaders,
 	if !frame.context.heroes || !heroQuantityBarPresent(frame.image) {
 		return out, nil
 	}
-	out.thumb, _, out.thumbFound = heroScrollbarThumb(frame.image)
-	out.bottom = out.thumbFound && heroScrollbarAtBottom(frame.image)
+	if _, err := out.readScrollbar(); err != nil || out.thumbCovered && before == nil {
+		return out, err
+	}
 	out.x1 = heroQuantitySelected(frame.image, 122)
 	if before != nil {
 		out.button, out.found, out.owned = before.button, true, true
@@ -159,12 +160,20 @@ func readHeroObservation(ctx context.Context, frame gameFrame, read heroReaders,
 	return out, errors.Join(goldErr, priceErr, levelErr)
 }
 
-// A recognized footer proves a short list has no viewport to scroll.
 func heroViewportStable(before heroObservation, current gameFrame) bool {
-	_, _, thumbFound := heroScrollbarThumb(current.image)
-	return heroListStable(before.frame.image, current.image) ||
-		!before.thumbFound && !thumbFound && before.bottom && before.footer != (image.Point{}) &&
-			heroUpgradeButtonStable(before.frame.image, current.image, before.footer)
+	if before.thumbFound {
+		return heroListStable(before.frame.image, current.image)
+	}
+	// A short list can grow between planning a purchase and sending it.
+	next := heroObservation{frame: current}
+	if _, err := next.readScrollbar(); err != nil || next.thumbFound || next.thumbCovered {
+		return false
+	}
+	if before.startup {
+		return heroRowNameMatches(before.frame.image, current.image, before.button, before.button)
+	}
+	return before.bottom && before.footer != (image.Point{}) &&
+		heroUpgradeButtonStable(before.frame.image, current.image, before.footer)
 }
 
 func (p *heroRunner) observe(out heroObservation, fish observation, now time.Time) {
@@ -172,6 +181,9 @@ func (p *heroRunner) observe(out heroObservation, fish observation, now time.Tim
 		return
 	}
 	p.lastReadError = ""
+	if out.thumbFound {
+		p.parked = false
+	}
 	if out.startup && (p.pending == nil || p.pending.action.kind != scrollHeroes) {
 		p.sweep = out.sweep
 	}
@@ -292,6 +304,8 @@ func (p *heroRunner) action(now time.Time) (gameAction, bool) {
 		a.kind = selectQuantity
 	case o.startup && o.startupScroll != (image.Point{}):
 		a.kind, a.point, a.target = scrollHeroes, o.thumb, o.startupScroll
+	case o.startup && o.thumbCovered && !p.parked:
+		a.kind, a.point = parkPointer, parkPoint(o.frame.context.bounds)
 	case o.startup && (o.startupComplete || !o.found):
 		p.nextScan = now.Add(time.Second)
 		p.latest = heroObservation{}

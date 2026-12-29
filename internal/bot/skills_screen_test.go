@@ -34,6 +34,20 @@ func TestReadSkillStatesRealFixtures(t *testing.T) {
 	}
 }
 
+func TestReadSkillStatesDarkCooldown(t *testing.T) {
+	// Native Steam frame with 46:33 remaining. The bright sword above the
+	// dark red timer also matches the ready Reload icon.
+	screen := image.NewRGBA(image.Rect(0, 0, 3408, 1917))
+	icon := loadTestImage(t, "../../testdata/skill-reload-cooldown.png")
+	center := skillButton(screen, 8)
+	topLeft := center.Sub(icon.Bounds().Size().Div(2))
+	draw.Draw(screen, icon.Bounds().Add(topLeft), icon, icon.Bounds().Min, draw.Src)
+	states, err := readSkillStates(t.Context(), screen)
+	if err != nil || !states[8].Known || states[8].Ready {
+		t.Fatalf("Reload during cooldown = %+v, error = %v", states[8], err)
+	}
+}
+
 func TestReadSkillStatesRejectsUnknownIcons(t *testing.T) {
 	original := loadTestImage(t, "../../testdata/hero-tsuchi-x1.png")
 	for _, scenario := range []string{"blank", "covered", "wrong icon"} {

@@ -32,9 +32,10 @@ func readStartupHeroObservation(ctx context.Context, frame gameFrame, _ heroRead
 	// The color-band detector bridges small gaps; its last colored pixel can
 	// stop just short of the viewport even when the button is clipped.
 	edgeGap := max(3, b.Dy()/150)
-	var height int
-	out.thumb, height, out.thumbFound = heroScrollbarThumb(frame.image)
-	out.bottom = out.thumbFound && heroScrollbarAtBottom(frame.image)
+	height, err := out.readScrollbar()
+	if err != nil || out.thumbCovered {
+		return out, err
+	}
 	type row struct {
 		button    image.Point
 		band      image.Rectangle
@@ -175,7 +176,7 @@ func readStartupHeroObservation(ctx context.Context, frame gameFrame, _ heroRead
 func startupHeroStable(before heroObservation, current gameFrame) bool {
 	return before.startup && before.found && bootstrapHeroes(current.context) &&
 		heroQuantityBarPresent(current.image) &&
-		(heroListStable(before.frame.image, current.image) || !before.thumbFound && heroRowNameMatches(before.frame.image, current.image, before.button, before.button)) &&
+		heroViewportStable(before, current) &&
 		heroRowYellow(current.image, before.button.Y)
 }
 
