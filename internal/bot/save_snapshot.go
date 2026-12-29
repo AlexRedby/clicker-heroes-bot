@@ -35,6 +35,11 @@ func (s *saveSnapshot) relicsCurrent() bool {
 }
 
 func (p *gamePipeline) acceptProgressionSnapshot(result exportResult, now time.Time) {
+	if old := p.save.result.ascension; old != nil && result.plan == nil && p.ancient.plan != nil && !p.ancient.started {
+		if result.ascension == nil || result.ascensionErr != nil || !old.SameAncientBudget(*result.ascension) {
+			p.invalidatePendingAncients()
+		}
+	}
 	p.save.accept(result, p.ascension.wallZone, p.ascension.highestZone)
 	p.ascension.observeSave(result)
 	if result.ascensionErr != nil || result.ascension == nil || !result.ascension.CapitalKnown {

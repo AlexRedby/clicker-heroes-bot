@@ -509,6 +509,7 @@ func (p *gamePipeline) reset(generation uint64) {
 			p.input.resetCapture(generation)
 			p.awaitingFrame = true
 		}
+		p.invalidatePendingAncients()
 		p.presents = clickmasCollector{}
 		p.interruptTimelapse()
 		p.prestige.interrupt()
@@ -892,14 +893,18 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			}
 			// Save owns the temporary Explorer focus handoff. Keep the historical
 			// boss wall, but discard current reward/combat observations as usual.
-			exportFocus := p.export.active && (c.bounds == old.bounds && c.geometry == old.geometry || p.options.windowed && (c.window == "!outside-game" || old.window == "!outside-game")) &&
-				(p.export.step == exportRestoreGame || p.export.step == exportCloseMenu) &&
+			exportFocus := p.export.ownsFocusHandoff() && (c.bounds == old.bounds && c.geometry == old.geometry || p.options.windowed && (c.window == "!outside-game" || old.window == "!outside-game")) &&
 				(old.window == p.export.window || old.window == "!outside-game") &&
 				(c.window == p.export.window || c.window == "!outside-game")
 			if geometryChanged {
 				p.skill.reset()
 			}
 			if c.window != old.window && !exportFocus {
+				if p.export.before != nil {
+					p.export.step = exportOpenMenu
+					p.export.suspend()
+				}
+				p.invalidatePendingAncients()
 				p.invalidateAchievementGoals()
 			}
 			if geometryChanged && !exportFocus {
@@ -1309,7 +1314,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 		}
 		p.ancient = ancientPlanner{plan: out.export.plan}
 		p.export.interrupt()
-		p.export.requested = false
+		p.export = saveExporter{}
 		p.queue = make(map[actionKind]gameAction)
 		p.state = [analysisCount]observation{}
 		if initial {
@@ -2706,12 +2711,39 @@ func (p *gamePipeline) ascensionReady(now time.Time) bool {
 	return true
 }
 
+// The wallet may have changed through manual purchases or Quick Ascension.
+// Only an unstarted batch can be replanned. Started batches use interrupt().
+func (p *gamePipeline) invalidatePendingAncients() {
+	a := &p.ancient
+	if p.frame.id == 0 || a.plan == nil || len(a.plan.Rows) == 0 || a.started || a.finished || a.blocked {
+		return
+	}
+	delete(p.queue, handleAncient)
+	p.ancient = ancientPlanner{refresh: p.options.export != nil}
+	p.save.rewardDirty = true
+	if !p.ancient.refresh {
+		fmt.Println("Ancient plan discarded after interruption, restart with a fresh -ancients-save")
+		return
+	}
+	fmt.Println("Ancient plan expired, refreshing before purchases")
+}
+
 func (p *gamePipeline) planAncients(now time.Time) bool {
 	if p.prestige.holdAncients() {
 		return false
 	}
 	if p.frame.context.ancientDialog && !p.ancient.active {
 		return true
+	}
+	if p.ancient.refresh {
+		// Defer until hero setup and any other export have handed back the UI.
+		c := p.frame.context
+		if !c.known || !c.heroes && !c.ancients || p.mercenary.active || p.relic.active || p.ascension.active {
+			return false
+		}
+		p.ancient.refresh = false
+		p.export = saveExporter{requested: true, allocationRefresh: true, reason: "updated Hero Souls allocation"}
+		return p.planExport(now)
 	}
 	if p.ancient.plan == nil || p.ancient.finished {
 		return false

@@ -37,6 +37,32 @@ func TestSaveSnapshotConsumersAndNotification(t *testing.T) {
 	}
 }
 
+func TestAncientHandoffSeesUpdatedReadOnlySave(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		f := testPipelineFrame()
+		f.context.heroes = true
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
+		p.frame, p.layout = f, f.layout
+		p.ancient.plan = &ancientPlan{Plan: ancientcalc.Plan{Souls: "100", Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}}
+		initial := ancientcalc.AscensionState{Build: ancientcalc.SteamBuild, Ascensions: 101, AscensionsThisTranscension: 2, HeroSouls: "100", CapitalKnown: true}
+		p.save.accept(exportResult{ascension: &initial}, 0, 0)
+		next := initial
+		next.HighestZone++
+		if changed {
+			next.Ascensions++
+			next.AscensionsThisTranscension++
+		}
+		p.export = saveExporter{requested: true, active: true, goalsOnly: true, step: exportReadFile, window: f.context.window, jobFrame: f.id}
+		p.options.progression = true
+		if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: exportResult{ascension: &next}}, f.at); err != nil {
+			t.Fatal(err)
+		}
+		if (p.ancient.plan == nil) != changed || p.ancient.refresh != changed || p.export.requested {
+			t.Fatal("read-only export did not preserve the current budget or revoke a stale one", changed)
+		}
+	}
+}
+
 func TestSaveSnapshotPausePreservesFactsAndActionsInvalidate(t *testing.T) {
 	now := time.Now()
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})

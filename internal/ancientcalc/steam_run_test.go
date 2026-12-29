@@ -57,6 +57,46 @@ func TestSteamQuickAscensionKeepsOrdinaryRunFacts(t *testing.T) {
 	}
 }
 
+func TestSteamQuickAncientBudgetContinuity(t *testing.T) {
+	read := func(change func(map[string]any)) AscensionState {
+		t.Helper()
+		s, err := ReadAscensionState(t.Context(), steamRunFixture(t, false, func(raw map[string]any) {
+			raw["heroSouls"] = "42500289255561"
+			if change != nil {
+				change(raw)
+			}
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	initial := read(nil)
+	for _, tc := range []struct {
+		name   string
+		change func(map[string]any)
+		same   bool
+	}{
+		{"free progress", func(s map[string]any) {
+			s["currentZoneHeight"], s["primalSouls"], s["heroSouls"] = 50, "1e80", "4.2500289255561e13"
+		}, true},
+		{"new credit with unchanged wallet", func(s map[string]any) { s["numWorldResets"], s["numAscensionsThisTranscension"] = 105, 3 }, false},
+		{"different wallet", func(s map[string]any) { s["heroSouls"] = "42500289255560" }, false},
+		{"different profile", func(s map[string]any) { s["uniqueId"] = "other-profile" }, false},
+		{"different live record", func(s map[string]any) {
+			live := s["stats"].(map[string]any)["currentAscension"].(map[string]any)
+			live["startTime"], live["endTime"] = 3000, 3000
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := read(tc.change)
+			if initial.SameAncientBudget(next) != tc.same {
+				t.Fatal("incorrect allocation continuity")
+			}
+		})
+	}
+}
+
 func TestSteamQuickAscensionRequiresMatchingRun(t *testing.T) {
 	for _, change := range []string{"wrong cycle", "missing run", "different start", "newer record", "future ID", "unverified build"} {
 		t.Run(change, func(t *testing.T) {

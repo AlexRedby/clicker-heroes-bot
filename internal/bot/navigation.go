@@ -223,7 +223,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 	needed := true
 	switch {
 	case !c.known:
-		if p.export.active && (p.export.step == exportRestoreGame || p.export.step == exportCloseMenu) {
+		if p.export.ownsFocusHandoff() {
 			return false
 		}
 		if c.window != "!outside-game" || n.window == "" || p.input.focus == nil {

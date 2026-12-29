@@ -134,6 +134,7 @@ func (p *gamePipeline) reportRelics(preview *ancientcalc.RelicPreview, err error
 }
 
 type saveExporter struct {
+	allocationRefresh          bool
 	offerOnly                  bool
 	reason                     string
 	requested, active, waiting bool
@@ -146,9 +147,15 @@ type saveExporter struct {
 	window                     string
 	status                     string
 	before                     exportSnapshot
+	saveGeneration             uint64
 	lastFrame, jobFrame        uint64
 	deadline, nextAction       time.Time
 	cancel                     context.CancelFunc
+}
+
+// An acknowledged Save still owns its menu while suspended across F8.
+func (e *saveExporter) ownsFocusHandoff() bool {
+	return (e.active || e.requested && e.before != nil) && (e.step == exportRestoreGame || e.step == exportCloseMenu)
 }
 
 func (e *saveExporter) interrupt() {
@@ -180,6 +187,7 @@ func (p *gamePipeline) rememberCompletedSave(done actionResult) {
 	if done.acted && done.err == nil && a.kind == handleExport && a.export.step == exportSave &&
 		a.export.before != nil && p.export.requested && p.export.window == a.export.window {
 		p.export.before, p.export.step = a.export.before, exportCloseMenu
+		p.export.saveGeneration = a.frame.generation
 	}
 }
 func (p *gamePipeline) exportFailed(err error) {
@@ -187,6 +195,12 @@ func (p *gamePipeline) exportFailed(err error) {
 	reason := fmt.Sprintf("save export failed at %s: %v", p.export.step, err)
 	if p.export.status != "" {
 		reason += " (" + p.export.status + ")"
+	}
+	if p.export.allocationRefresh {
+		p.export.interrupt()
+		p.export = saveExporter{}
+		fmt.Println(reason + ", continuing without Ancient purchases")
+		return
 	}
 	if p.export.offerOnly {
 		p.export.interrupt()
@@ -229,6 +243,10 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		if e.before != nil && e.step == exportCloseMenu {
 			e.active = true
 		} else if !p.frame.context.known || (!p.frame.context.heroes && !p.frame.context.ancients && !p.frame.context.outsiders && !p.frame.context.saveMenu) {
+			if e.allocationRefresh {
+				p.exportFailed(fmt.Errorf("game tab changed"))
+				return false
+			}
 			return true
 		}
 		if !e.active && (p.frame.context.window == "" || p.frame.context.window == "!outside-game") {
@@ -274,7 +292,15 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		if c.window != e.window {
 			e.step, e.waiting = exportRestoreGame, false
 		}
-		if !c.saveMenu && c.known && (c.heroes || c.ancients || c.outsiders) {
+		if c.window == e.window && !c.saveMenu && c.known && (c.heroes || c.ancients || c.outsiders) {
+			// A manual export during F8 would also look new against the old directory
+			// snapshot. Close our menu, but leave all such files untouched.
+			if e.before != nil && e.saveGeneration != p.generation {
+				e.step = exportOpenMenu
+				e.suspend()
+				fmt.Println("save export: interrupted Save left untouched, requesting a fresh snapshot")
+				return true
+			}
 			e.step, e.waiting = exportReadFile, false
 			e.deadline = now.Add(30 * time.Second)
 		}
@@ -317,7 +343,7 @@ func (e *saveExporter) sent(a gameAction, now time.Time) {
 	switch a.export.step {
 	case exportSave:
 		e.deadline = now.Add(20 * time.Second)
-		e.before = a.export.before
+		e.before, e.saveGeneration = a.export.before, a.frame.generation
 		e.step, e.waiting = exportRestoreGame, false
 	case exportRestoreGame:
 		e.step, e.waiting = exportCloseMenu, false

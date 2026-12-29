@@ -9,6 +9,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,6 +57,15 @@ func initialSetupSave(t *testing.T, ownedAncients bool, roster json.RawMessage) 
 }
 
 func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
+	testInitialExport(t, false)
+}
+
+func TestAncientHandoffResumesAfterExplorer(t *testing.T) {
+	testInitialExport(t, true)
+}
+
+func testInitialExport(t *testing.T, pauseAfterSave bool) {
+	t.Helper()
 	ctx := context.Background()
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
 	heroes, menu := screen, exportFixture(t, "save-menu.png", screen.Bounds().Dx())
@@ -67,6 +77,7 @@ func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
 	data := initialSetupSave(t, true, nil)
 	window := "game"
 	var steps []exportStep
+	interrupted := false
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
 		context: recognizedGame, window: func() string { return window }, heroes: noStartupOCR(t),
 	}, pipelineOptions{heroes: true, export: &saveExportOptions{dir: dir, reserve: "1%", skillRate: 1, planOutput: filepath.Join(dir, "plan.json")}, fishInterval: time.Second})
@@ -94,7 +105,7 @@ func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
 		jobs[i] = make(chan analysisJob, 1)
 	}
 	now := time.Now()
-	for i := 0; i < 12 && !p.startupExported; i++ {
+	for i := 0; i < 24 && !p.startupExported; i++ {
 		now = now.Add(time.Second)
 		p.nextCapture = time.Time{}
 		if err := p.capture(ctx, now, jobs); err != nil {
@@ -115,6 +126,19 @@ func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
 				t.Fatal("initial export input", err, acted)
 			}
 			p.actionCompleted(actionResult{action: a, acted: true}, now)
+			if pauseAfterSave && !interrupted && a.export.step == exportSave {
+				interrupted = true
+				p.controls.toggle()
+				p.reset(p.controls.snapshot())
+				if err := os.Rename(filepath.Join(dir, "clickerHeroSave-new.txt"), filepath.Join(dir, "clickerHeroSave-paused.txt")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "clickerHeroSave-manual.txt"), initialSetupSave(t, false, nil), 0600); err != nil {
+					t.Fatal(err)
+				}
+				p.controls.toggle()
+				p.reset(p.controls.snapshot())
+			}
 		}
 		select {
 		case job := <-jobs[exportAnalysis]:
@@ -135,22 +159,182 @@ func TestInitialFreshExportPrecedesReadySetupAndIsReused(t *testing.T) {
 	if !p.startupExported || !p.startupSkillsReady || p.startup != startupUpgrades || plan == nil || p.controls.isPaused() {
 		t.Fatal("fresh ready snapshot was not installed", p.startup)
 	}
-	if len(steps) != 3 || steps[0] != exportOpenMenu || steps[1] != exportSave || steps[2] != exportCloseMenu {
-		t.Fatal("export repeated", steps)
+	want := []exportStep{exportOpenMenu, exportSave, exportCloseMenu}
+	if pauseAfterSave {
+		want = append(want, want...)
+		for _, file := range []string{"clickerHeroSave-paused.txt", "clickerHeroSave-manual.txt"} {
+			if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+				t.Fatal("touched a file from before resuming", err)
+			}
+		}
 	}
-	p.controls.toggle()
-	p.controls.toggle()
-	p.reset(p.controls.snapshot())
+	if !slices.Equal(steps, want) {
+		t.Fatal("unexpected Save sequence", steps)
+	}
 	p.plan(now.Add(time.Second))
 	p.plan(now.Add(2 * time.Second))
 	if p.startup != noStartup || p.export.requested || p.export.active || p.ancient.plan != plan || !p.startupExported {
-		t.Fatal("ready setup or F8 requested a second export")
+		t.Fatal("ready setup requested an extra export")
 	}
 	if _, err := os.Stat(old); err != nil {
 		t.Fatal("initial export removed old save", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "clickerHeroSave-new.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("generated save not cleaned", err)
+	}
+}
+
+func TestAncientHandoffRefreshFailure(t *testing.T) {
+	for _, step := range []exportStep{exportOpenMenu, exportReadFile} {
+		f := testPipelineFrame()
+		f.context.mercenaries = true
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{monster: true, monsterPoint: image.Pt(75, 50), export: &saveExportOptions{dir: t.TempDir()}})
+		p.frame, p.layout, p.export.requested = f, f.layout, false
+		p.ancient.refresh = true
+		if p.planAncients(f.at) || p.export.requested || !p.ancient.refresh {
+			t.Fatal("took control of an unrelated tab")
+		}
+		p.frame.context.mercenaries, p.frame.context.heroes = false, true
+		if !p.planAncients(f.at) || !p.export.requested {
+			t.Fatal("missing refresh attempt")
+		}
+		p.export.step = step
+		p.exportFailed(errors.New("simulated failed refresh"))
+		p.frame.at = f.at.Add(time.Minute)
+		p.plan(p.frame.at)
+		if a, ok := p.nextAction(p.frame.at); p.export.requested || p.ancient.plan != nil || p.controls.isPaused() || !ok || a.kind != clickMonster {
+			t.Fatal("failed refresh stalled gameplay", step, p.export.requested, a.kind, ok)
+		}
+	}
+}
+
+func TestAncientHandoffPause(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		phase                  startupPhase
+		manual, started, empty bool
+	}{
+		{name: "during setup", phase: startupProgression},
+		{name: "after setup"},
+		{name: "explicit file", manual: true},
+		{name: "already started", started: true},
+		{name: "empty plan", empty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := &ancientPlan{}
+			if !tc.empty {
+				plan.Rows = []ancientcalc.Purchase{{Name: "Juggernaut"}}
+			}
+			opts := pipelineOptions{ancientPlan: plan, heroes: tc.phase != noStartup}
+			if !tc.manual {
+				opts.export = &saveExportOptions{dir: t.TempDir()}
+			}
+			p := newGamePipeline(&pauseControl{paused: true}, heroInput{}, pipelineReaders{}, opts)
+			p.controls.toggle()
+			p.reset(p.controls.snapshot())
+			if p.ancient.plan != plan {
+				t.Fatal("first F8 discarded the supplied plan")
+			}
+			p.export.requested = false
+			p.frame = testPipelineFrame()
+			p.frame.context.heroes = true
+			p.startup, p.startupCheck, p.startupExported, p.startupPassive = tc.phase, false, true, true
+			p.reset(p.generation)
+			p.ancient.active, p.ancient.started = tc.started, tc.started
+			if p.ancient.plan != plan {
+				t.Fatal("a layout change should not revoke the plan")
+			}
+			p.controls.toggle()
+			p.controls.toggle()
+			p.reset(p.controls.snapshot())
+			p.frame.generation, p.frame.layout = p.generation, p.layout
+			if tc.phase != noStartup {
+				if p.export.requested || !p.planStartup(p.frame.at) || p.startup != noStartup {
+					t.Fatal("refresh blocked the end of hero setup")
+				}
+			}
+			p.plan(p.frame.at)
+			if _, queued := p.queue[handleAncient]; queued || p.ancient.active {
+				t.Fatal("stale purchase escaped after F8")
+			}
+			if tc.started || tc.empty || tc.manual {
+				if p.export.requested || tc.started && !p.ancient.blocked || tc.manual && p.ancient.plan != nil && !p.ancient.blocked {
+					t.Fatal("replayed a closed or manual batch")
+				}
+			} else if !p.export.requested || p.ancient.plan != nil {
+				t.Fatal("expected a fresh allocation without replaying the old plan")
+			}
+		})
+	}
+}
+
+func TestAncientHandoffWindowChanges(t *testing.T) {
+	f := testPipelineFrame()
+	f.context.heroes = true
+	for _, tc := range []struct {
+		name, window   string
+		owned, revoked bool
+	}{
+		{"ordinary tab", "game", false, false},
+		{"Explorer after Save", "!outside-game", true, false},
+		{"outside game", "!outside-game", false, true},
+		{"different game window", "other", false, true},
+		{"different window during Save", "other", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return f.image, nil }}, pipelineReaders{
+				context: func(image.Image) (gameContext, error) {
+					return gameContext{known: true, ancients: true, bounds: f.context.bounds}, nil
+				},
+				window: func() string { return tc.window },
+			}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
+			p.frame, p.layout = f, f.layout
+			p.export = saveExporter{requested: tc.owned, active: tc.owned, window: f.context.window, step: exportRestoreGame}
+			if tc.owned {
+				p.export.before = exportSnapshot{}
+			}
+			p.ancient.plan = &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}}
+			jobs := make([]chan analysisJob, analysisCount)
+			for i := range jobs {
+				jobs[i] = make(chan analysisJob, 1)
+			}
+			if err := p.capture(t.Context(), f.at, jobs); err != nil {
+				t.Fatal(err)
+			}
+			if (p.ancient.plan == nil) != tc.revoked || p.ancient.refresh != tc.revoked {
+				t.Fatal("wrong wallet invalidation on focus change")
+			}
+			if tc.owned && ((p.export.before == nil) != tc.revoked || !p.export.requested) {
+				t.Fatal("lost the expected Save or retained a different window's baseline")
+			}
+		})
+	}
+}
+
+func TestAncientHandoffInterruptedSave(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
+		f := testPipelineFrame()
+		f.context.heroes = true
+		p.frame, p.layout, p.startup = f, f.layout, startupSave
+		p.export = saveExporter{requested: true, active: true, initialSetup: true, step: exportSave, window: f.context.window}
+		a := gameAction{kind: handleExport, frame: f, export: &exportCommand{step: exportSave, window: f.context.window, before: exportSnapshot{}}}
+		if !late {
+			p.export.sent(a, f.at)
+		}
+		p.controls.toggle()
+		p.controls.toggle()
+		p.reset(p.controls.snapshot())
+		if late {
+			p.rememberCompletedSave(actionResult{action: a, acted: true})
+		}
+		if p.export.before == nil || p.export.step != exportCloseMenu {
+			t.Fatal("lost the owned settings menu")
+		}
+		p.frame.generation, p.frame.layout = p.generation, p.layout
+		if !p.planExport(f.at) || p.export.before != nil || p.export.step != exportOpenMenu || !p.export.requested || !p.export.initialSetup || p.export.active {
+			t.Fatal("pre-pause files could still be consumed", late, p.export.step)
+		}
 	}
 }
 

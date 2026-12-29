@@ -32,6 +32,22 @@ type AscensionState struct {
 	HeroSouls                  string `json:"heroSouls"`
 	SoulCapital                string `json:"soulCapital,omitempty"`
 	CapitalKnown               bool   `json:"capitalKnown"`
+	runStart                   json.Number
+}
+
+// SameAncientBudget lets an unrelated export supersede a pending allocation
+// without treating zone progress or the next Ascension reward as new capital.
+func (s AscensionState) SameAncientBudget(other AscensionState) bool {
+	if s.ProfileID != other.ProfileID || s.Build != other.Build || s.SaveVersion != other.SaveVersion ||
+		s.Transcensions != other.Transcensions || s.Ascensions != other.Ascensions ||
+		s.AscensionsThisTranscension != other.AscensionsThisTranscension || s.runStart != other.runStart {
+		return false
+	}
+	left, right := s.CurrentAscensionID, other.CurrentAscensionID
+	if (left == nil) != (right == nil) || left != nil && *left != *right {
+		return false
+	}
+	return equalStateNumber(s.HeroSouls, other.HeroSouls)
 }
 
 // ascensionReward shares the established e12 reward model with Transcension.
@@ -124,6 +140,7 @@ func ReadAscensionState(ctx context.Context, exported []byte) (AscensionState, e
 			return AscensionState{}, errors.New("current Ascension Transcension metadata does not match counters")
 		}
 		out.CurrentAscensionID, out.CurrentAscensionCycleID = &id, &cycle
+		out.runStart = save.Stats.CurrentAscension.StartTime
 	}
 	pending, err := ascensionReward(save.ancientSave)
 	if err != nil {

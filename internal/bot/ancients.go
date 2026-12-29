@@ -234,6 +234,7 @@ type ancientCommand struct {
 }
 type ancientPlanner struct {
 	plan                                                                               *ancientPlan
+	refresh                                                                            bool
 	active, started, finished, blocked                                                 bool
 	quantityEntered, needFullRead                                                      bool
 	seekArrows                                                                         bool
