@@ -31,6 +31,6 @@ func creamPanel(screen image.Image, points ...image.Point) bool {
 // blocks background input, but only a recognized message can authorize a click.
 func choiceDialog(screen image.Image) bool {
 	return screen != nil && screen.Bounds().Dx() >= 640 && screen.Bounds().Dy() >= 360 &&
-		creamPanel(screen, image.Pt(405, 260), image.Pt(875, 260), image.Pt(405, 460), image.Pt(875, 460)) &&
+		creamPanel(screen, image.Pt(405, 260), image.Pt(875, 260), image.Pt(405, 448), image.Pt(875, 448)) &&
 		(dialogButtonLit(screen, 440, 405) || dialogButtonLit(screen, 840, 405))
 }
