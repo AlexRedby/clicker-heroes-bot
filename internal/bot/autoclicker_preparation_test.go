@@ -22,6 +22,7 @@ func TestClickerReserveNativePools(t *testing.T) {
 		{"../../testdata/hero-startup-zero.png", autoClickerPool{known: true, available: 3, total: 3}},
 		{"../../testdata/hero-startup-bottom-hire.png", autoClickerPool{known: true, available: 1, total: 3}},
 		{"../../testdata/hero-economy-x1.png", autoClickerPool{known: true, total: 3}},
+		{"../../testdata/autoclicker-snow.png", autoClickerPool{known: true, total: 3}},
 		{"../../testdata/hero-panel-max.png", autoClickerPool{known: true, total: 3}},
 		{"../../testdata/hero-startup-clipped-price.png", autoClickerPool{known: true, total: 3}},
 	} {

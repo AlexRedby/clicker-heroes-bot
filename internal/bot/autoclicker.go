@@ -35,10 +35,14 @@ func readAutoClickerPool(ctx context.Context, frame gameFrame) (autoClickerPool,
 	if frame.image == nil || !bootstrapHeroes(frame.context) {
 		return autoClickerPool{}, nil
 	}
-	return readPoolCount(ctx, frame.image, -180)
+	return readPoolCount(ctx, frame.image, activePoolThreshold)
 }
 
-const dimmedPoolThreshold = -110
+const (
+	// The digits stay white against snow in the undimmed HUD.
+	activePoolThreshold = -200
+	dimmedPoolThreshold = -110
+)
 
 // A duration chooser dims the HUD. A missing count does not invalidate its prices.
 func readTimelapsePool(ctx context.Context, screen image.Image) autoClickerPool {
@@ -261,7 +265,7 @@ func autoClickerPoolFrameStable(before, current gameFrame) bool {
 
 // Reconcile pool OCR with a newer shared footer/capture frame without another OCR call.
 func autoClickerPoolStable(before, after image.Image) bool {
-	return before != nil && sameGameText(before, after, autoClickerCountRegion(before), -180)
+	return before != nil && sameGameText(before, after, autoClickerCountRegion(before), activePoolThreshold)
 }
 
 // Official 6144: footer mouse-up (39010) uses C to call Add...Button (28424),

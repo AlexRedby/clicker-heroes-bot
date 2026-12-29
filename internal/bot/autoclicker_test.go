@@ -22,7 +22,7 @@ func TestAutoClickerNativePool(t *testing.T) {
 		pool, err := readAutoClickerPool(context.Background(), frame)
 		if err != nil || pool != (autoClickerPool{known: true, available: 3, total: 3}) {
 			icon, iconErr := vision.MatchControl(s, image.Rect(1197, 368, 1257, 409), "ui/autoclicker-pool.png")
-			raw, rawErr := readGameText(context.Background(), s, autoClickerCountRegion(s), max(2, 4096/s.Bounds().Dx()), 7, 180, "0123456789/")
+			raw, rawErr := readGameText(context.Background(), s, autoClickerCountRegion(s), max(2, 4096/s.Bounds().Dx()), 7, activePoolThreshold, "0123456789/")
 			t.Fatalf("%s pool=%+v error=%v icon=%t %v raw=%q %v", path, pool, err, icon, iconErr, raw, rawErr)
 		}
 		// Location pixels outside the extracted hand/pool artwork must not participate in recognition.

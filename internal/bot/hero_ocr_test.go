@@ -27,7 +27,7 @@ func TestGameNumberAndCroppedOCR(t *testing.T) {
 			t.Fatalf("parseGameNumber(%q) = %v, %t", input, got, ok)
 		}
 	}
-	for _, input := range []string{"", "MAX", "1.2e", "1.2e7x", "-5", "91537e69", "9.537069"} {
+	for _, input := range []string{"", "MAX", "1.2e", "1.2e7x", "-5", "91537e69", "9.537069", ".882e201"} {
 		if _, ok := parseGameNumber(input); ok {
 			t.Fatalf("accepted %q", input)
 		}
@@ -209,6 +209,7 @@ func TestHeroEconomyOnUserScreens(t *testing.T) {
 		{"../../testdata/hero-gog-tooltip.png", 1.710, 226},
 		{"../../testdata/hero-economy-x1.png", 1.651, 449},
 		{"../../testdata/hero-tsuchi-x1.png", 8.465, 848},
+		{"../../testdata/hero-gold-leading-digit.png", 8.882, 201},
 		{"../../testdata/hero-owned-disabled.png", 5.190, 372},
 		{"../../testdata/hero-scrollbar-before.png", 1.113, 560},
 		{"../../testdata/fish-over-scrollbar.png", 5.003, 562},
