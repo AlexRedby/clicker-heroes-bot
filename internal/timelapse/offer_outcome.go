@@ -128,7 +128,7 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 			out.Limitations = append(out.Limitations, "Heroes or gilds changed between exports, which limits attribution to the offer.")
 		}
 		if pool != nil {
-			out.Nogardnit = out.compareNogardnit(ctx, before, after, prior, priorRun, currentRun, *pool)
+			out.Nogardnit = out.compareNogardnit(ctx, prior, current, priorRun, currentRun, *pool)
 		}
 		return out, ctx.Err()
 	}

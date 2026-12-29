@@ -91,9 +91,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			return err
 		}
 		if ui.Dialog == "timelapse" {
-			if pool := readTimelapsePool(ctx, screen); pool.known && pool.total > 0 {
-				ui.Clickers = &timelapse.ClickerPool{Free: pool.available, Owned: pool.total}
-			}
+			ui.Clickers = observedTimelapsePool(ctx, screen)
 		}
 		shop = &ui
 		inputs = append(inputs, in.screenshot)
@@ -279,6 +277,9 @@ func (p *timelapsePreview) observeReceipt(ui rubyDialogObservation) error {
 		}
 		diff := o.ZoneDelta - int64(*ui.ZonesBeaten)
 		o.ZonesOutsideResult = &diff
+		if o.Nogardnit != nil {
+			o.Nogardnit.CheckResult(ui.Clickers, diff)
+		}
 		if diff != 0 {
 			o.Limitations = append(o.Limitations, "The save interval includes zone movement outside the native result. Forecast differences use the entire interval.")
 		}

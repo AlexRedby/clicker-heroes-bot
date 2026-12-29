@@ -105,7 +105,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	}
 	var relics preparationRelics
 	if p.State.Build == QuickAscensionBuild {
-		relics = readPreparationRelics(ctx, exported)
+		relics = preparationBonuses(p.State)
 	}
 	p.checkClickers(evidence)
 	if len(p.Forecast.Rows) == 0 || p.Forecast.Rows[0].Hours == 0 {

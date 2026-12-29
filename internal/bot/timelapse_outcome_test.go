@@ -222,6 +222,38 @@ func TestNativeOfferResultIsSeparateFromSavedMovement(t *testing.T) {
 	}
 }
 
+func TestTimelapseReceiptChecksClickerEvidenceWithoutLosingThePurchase(t *testing.T) {
+	partial := timelapse.ClickerPool{Free: 1, Owned: 3}
+	all := timelapse.ClickerPool{Free: 3, Owned: 3}
+	for _, tc := range []struct {
+		name    string
+		initial timelapse.ClickerPool
+		final   *timelapse.ClickerPool
+		saved   int64
+		want    string
+	}{
+		{"matching partial pool", partial, &partial, 156, "model match"},
+		{"hidden", partial, nil, 156, "unavailable"},
+		{"changed", partial, &all, 156, "changed"},
+		{"other zones", partial, &partial, 182, "outside"},
+		{"rollback", partial, &partial, 155, "outside"},
+		{"all free", all, &all, 156, "all Auto Clickers were free"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &timelapse.NogardnitComparison{Observed: tc.initial, Conclusion: "model match",
+				Scenarios: []timelapse.NogardnitScenario{{Free: 0, Zones: 151}, {Free: tc.initial.Free, Zones: 156}}}
+			p := timelapsePreview{Shop: &rubyShopObservation{Dialog: rubyTimelapse, Rubies: 700, Clickers: &tc.initial}}
+			p.Outcome = &offerComparison{OfferOutcome: timelapse.OfferOutcome{Kind: rubyTimelapse, Hours: 8, RubyDebit: 100, ZoneDelta: tc.saved, Nogardnit: c}}
+			wallet, zones := 600, 156
+			ui := rubyDialogObservation{Dialog: rubyResult, Kind: rubyTimelapse, Rubies: &wallet, ZonesBeaten: &zones, Clickers: tc.final}
+			if err := p.observeReceipt(ui); err != nil || p.Outcome.NativeResult == nil || *p.Outcome.ZonesOutsideResult != tc.saved-156 ||
+				len(c.Scenarios) != 2 || !strings.Contains(c.Conclusion, tc.want) {
+				t.Fatal("unexpected receipt or attribution", err, c)
+			}
+		})
+	}
+}
+
 func TestQuickResultMatchesBothOfferAndCredit(t *testing.T) {
 	match := true
 	p := timelapsePreview{Shop: &rubyShopObservation{Dialog: "shop", QuickAscensionReward: "4.250e13"}}

@@ -351,7 +351,11 @@ func TestGildEquippedEffectsAreAddedOnlyToEffectiveLevels(t *testing.T) {
 		}
 		s["items"] = map[string]any{"equipmentSlots": 4, "slots": map[string]int{"1": 1, "3": 2, "5": 3}, "items": items}
 	})
-	effects := readPreparationRelics(t.Context(), save)
+	state, err := ancientcalc.ReadOfferState(t.Context(), save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	effects := preparationBonuses(state)
 	if effects.err != nil || effects.unsupported {
 		t.Fatal(effects.err, effects.unsupported)
 	}

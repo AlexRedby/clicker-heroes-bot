@@ -223,7 +223,7 @@ The report checks the profile, build, reset counters, hero progression and exact
 
 With a matching Quick Ascension result, `outcome.activeAfter` previews an Active Ancient allocation using the entire post-purchase wallet and the requested reserve. The report checks for unchanged heroes, upgrades, equipped relics and Timelapse count. Incomplete evidence or a calculator error leaves the receipt visible with `outcome.activeAfterError`. The plan is advisory and never submitted to the game.
 
-When the chooser shows the clicker count, `outcome.nogardnit` compares the saved zone change with the saved roster and wallet at zero, observed and fully free clickers. It excludes planned purchases. A tie can occur even with different damage multipliers. Changes to equipment bonuses, heroes, gilds or the Hero Soul balance can prevent the comparison. The model cannot confirm native behavior on its own.
+When the chooser shows the clicker count, `outcome.nogardnit` compares the saved zone change with the saved roster and wallet at zero, observed and fully free clickers. It excludes planned purchases. The scenario differences use the entire saved interval. With a native result, the report also checks the free and owned counts behind the result dialog. A hidden or changed count, movement outside the purchase, or an all-free setup makes the test of Auto Clicker assignments inconclusive. Changes to equipment bonuses, heroes, gilds or the Hero Soul balance can prevent the comparison. The model cannot confirm native behavior on its own.
 
 ### Ancient purchases
 

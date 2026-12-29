@@ -27,7 +27,7 @@ type NogardnitScenario struct {
 	Difference int64  `json:"observedMinusModel"`
 }
 
-func (out OfferOutcome) compareNogardnit(ctx context.Context, before, after []byte, state ancientcalc.TimelapseState, old, current ancientcalc.GildPlan, pool ClickerPool) *NogardnitComparison {
+func (out OfferOutcome) compareNogardnit(ctx context.Context, state, after ancientcalc.TimelapseState, old, current ancientcalc.GildPlan, pool ClickerPool) *NogardnitComparison {
 	c := &NogardnitComparison{ModelBuild: QuickAscensionBuild, ReferenceOnly: state.Build != QuickAscensionBuild, Observed: pool}
 	wallet, validOld := new(big.Rat).SetString(old.Souls)
 	balance, validNew := new(big.Rat).SetString(current.Souls)
@@ -39,7 +39,7 @@ func (out OfferOutcome) compareNogardnit(ctx context.Context, before, after []by
 	case !validOld || !validNew || wallet.Cmp(balance) != 0:
 		c.Conclusion = "Hero Soul wallet changed"
 	default:
-		start, end := readPreparationRelics(ctx, before), readPreparationRelics(ctx, after)
+		start, end := preparationBonuses(state), preparationBonuses(after)
 		if start.err != nil || end.err != nil || start.unsupported || end.unsupported ||
 			!maps.EqualFunc(start.levels, end.levels, func(a, b *big.Rat) bool { return a.Cmp(b) == 0 }) {
 			c.Conclusion = "equipped bonuses changed or are unavailable"
@@ -61,6 +61,24 @@ func (out OfferOutcome) compareNogardnit(ctx context.Context, before, after []by
 		c.Conclusion = c.conclusion()
 	}
 	return c
+}
+
+// CheckResult keeps the saved interval separate from the native gain. The
+// receipt cannot identify which zones were cleared outside the purchase.
+func (c *NogardnitComparison) CheckResult(pool *ClickerPool, zonesOutside int64) {
+	if len(c.Scenarios) == 0 {
+		return // Keep the original reason the model was unavailable.
+	}
+	switch {
+	case pool == nil:
+		c.Conclusion = "inconclusive: Auto Clicker count unavailable on the result"
+	case *pool != c.Observed:
+		c.Conclusion = "inconclusive: Auto Clicker count changed between offer and result"
+	case zonesOutside != 0:
+		c.Conclusion = "inconclusive: the saved interval includes zone movement outside the Timelapse"
+	case c.Observed.Free == c.Observed.Owned:
+		c.Conclusion = "inconclusive: all Auto Clickers were free, so the two assignment models coincide"
+	}
 }
 
 func (c NogardnitComparison) conclusion() string {

@@ -35,6 +35,7 @@ type TimelapseState struct {
 	// A non-nil empty slice records a verified empty loadout. An unknown
 	// reward multiplier does not make the saved equipment unreadable.
 	EquippedRelics []Relic `json:"-"`
+	EquipmentError error   `json:"-"`
 }
 
 type timelapseSave struct {
@@ -190,6 +191,7 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 		}
 	}
 	snapshot, inventoryErr := readRelicsFromSave(ctx, save.ancientSave)
+	out.EquipmentError = inventoryErr
 	if inventoryErr == nil {
 		out.EquippedRelics = make([]Relic, 0, snapshot.EquipmentSlots)
 		for _, item := range snapshot.Items {

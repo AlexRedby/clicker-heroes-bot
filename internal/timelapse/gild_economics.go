@@ -50,13 +50,9 @@ type preparationRelics struct {
 	unsupported bool
 }
 
-func readPreparationRelics(ctx context.Context, exported []byte) preparationRelics {
-	snapshot, err := ancientcalc.ReadRelics(ctx, exported)
-	effects := preparationRelics{err: err, levels: make(map[int]*big.Rat)}
-	for _, item := range snapshot.Items {
-		if item.Slot < 1 || item.Slot > snapshot.EquipmentSlots {
-			continue
-		}
+func preparationBonuses(state ancientcalc.TimelapseState) preparationRelics {
+	effects := preparationRelics{err: state.EquipmentError, levels: make(map[int]*big.Rat)}
+	for _, item := range state.EquippedRelics {
 		for _, bonus := range item.Bonuses {
 			level, _ := new(big.Rat).SetString(bonus.Level) // ReadRelics validated the decimal.
 			if level.Sign() == 0 {

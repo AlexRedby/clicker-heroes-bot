@@ -18,13 +18,14 @@ var errUnrecognizedRubyDialog = errors.New("unrecognized Ruby Shop purchase dial
 // independent of reservation ownership and saved balance changes. The Timelapse
 // result shows its ruby balance in the duration chooser behind the modal.
 type rubyDialogObservation struct {
-	Dialog          string `json:"dialog"`
-	Kind            string `json:"kind"`
-	Price           int    `json:"price,omitempty"`
-	Rubies          *int   `json:"rubies,omitempty"`
-	ZonesBeaten     *int   `json:"zonesBeaten,omitempty"`
-	HeroSoulsReward string `json:"heroSoulsReward,omitempty"`
-	GoldReward      string `json:"goldReward,omitempty"`
+	Dialog          string                 `json:"dialog"`
+	Kind            string                 `json:"kind"`
+	Price           int                    `json:"price,omitempty"`
+	Rubies          *int                   `json:"rubies,omitempty"`
+	ZonesBeaten     *int                   `json:"zonesBeaten,omitempty"`
+	Clickers        *timelapse.ClickerPool `json:"clickers,omitempty"`
+	HeroSoulsReward string                 `json:"heroSoulsReward,omitempty"`
+	GoldReward      string                 `json:"goldReward,omitempty"`
 }
 
 const (
@@ -181,7 +182,19 @@ func readRubyDialog(ctx context.Context, screen image.Image) (rubyDialogObservat
 		}
 		lines[i] = strings.Join(strings.Fields(text), " ")
 	}
-	return parseRubyDialog(spec, lines)
+	ui, err := parseRubyDialog(spec, lines)
+	if err == nil && ui.Kind == rubyTimelapse && ui.Dialog == rubyResult {
+		ui.Clickers = observedTimelapsePool(ctx, screen)
+	}
+	return ui, err
+}
+
+func observedTimelapsePool(ctx context.Context, screen image.Image) *timelapse.ClickerPool {
+	pool := readTimelapsePool(ctx, screen)
+	if !pool.known || pool.total == 0 {
+		return nil
+	}
+	return &timelapse.ClickerPool{Free: pool.available, Owned: pool.total}
 }
 
 var (

@@ -58,7 +58,7 @@ func PreviewNogardnit(ctx context.Context, exported []byte, pool ClickerPool, pr
 	if err != nil {
 		return p.unavailable("saved hero roster unavailable")
 	}
-	relics := readPreparationRelics(ctx, exported)
+	relics := preparationBonuses(state)
 	if relics.err != nil || relics.unsupported {
 		return p.unavailable("equipped bonuses unavailable")
 	}

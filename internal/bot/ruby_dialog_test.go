@@ -158,6 +158,18 @@ func TestRubyDialogLocalFrames(t *testing.T) {
 						t.Fatalf("purchase dialog changed after rescaling to %v: %v", size, err)
 					}
 				}
+				if tc.file == "tl-result.png" {
+					if ui.Clickers == nil || ui.Clickers.Free != 3 || ui.Clickers.Owned != 3 {
+						t.Fatal("expected the visible 3/3 Auto Clicker count on the result")
+					}
+					covered := compactCrop(im, im.Bounds())
+					draw.Draw(covered, autoClickerCountRegion(covered), image.Black, image.Point{}, draw.Src)
+					missing, err := readRubyDialog(t.Context(), covered)
+					ui.Clickers = nil
+					if err != nil || !reflect.DeepEqual(missing, ui) {
+						t.Fatal("covered clickers changed the purchase result", err)
+					}
+				}
 				if tc.file == "tl-submit.png" {
 					obscured := compactCrop(im, im.Bounds())
 					draw.Draw(obscured, vision.Rect(im, image.Rect(625, 139, 640, 153)), image.Black, image.Point{}, draw.Src)
