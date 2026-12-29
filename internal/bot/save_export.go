@@ -198,9 +198,9 @@ func (p *gamePipeline) exportFailed(err error) {
 }
 
 func (p *gamePipeline) planExport(now time.Time) bool {
-	e := &p.export
-	if p.options.export == nil || !e.requested {
-		return p.frame.context.saveMenu
+	e, c := &p.export, p.frame.context
+	if !p.exportDue() {
+		return c.saveMenu
 	}
 	if p.frame.id == 0 || now.Before(e.nextAction) {
 		return true
@@ -209,19 +209,21 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		p.cancelTimelapseCheck()
 		if e.before != nil && e.step == exportCloseMenu {
 			e.active = true
-		} else if !p.frame.context.known || (!p.frame.context.heroes && !p.frame.context.ancients && !p.frame.context.outsiders && !p.frame.context.saveMenu) {
+		} else if !c.exportTab() && !(c.known && c.saveMenu) {
 			if e.purpose == exportAllocationRefresh {
 				p.exportFailed(fmt.Errorf("game tab changed"))
 				return false
 			}
+			// A prestige receipt can reach us before ordinary navigation.
+			p.planNavigation(now)
 			return true
 		}
-		if !e.active && (p.frame.context.window == "" || p.frame.context.window == "!outside-game") {
+		if !e.active && (c.window == "" || c.window == "!outside-game") {
 			p.exportFailed(fmt.Errorf("game process identity unavailable"))
 			return true
 		}
 		if !e.active {
-			e.active, e.step, e.window = true, exportOpenMenu, p.frame.context.window
+			e.active, e.step, e.window = true, exportOpenMenu, c.window
 		}
 		e.deadline = now.Add(20 * time.Second)
 		fmt.Printf("save export: requested for %s\n", p.exportReason())
@@ -234,7 +236,7 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 			fmt.Println("save export: started")
 		}
 	}
-	e.status = fmt.Sprintf("expected window=%q, observed window=%q, recognized=%t, menu=%t", e.window, p.frame.context.window, p.frame.context.known, p.frame.context.saveMenu)
+	e.status = fmt.Sprintf("expected window=%q, observed window=%q, recognized=%t, menu=%t", e.window, c.window, c.known, c.saveMenu)
 	if now.After(e.deadline) {
 		p.exportFailed(fmt.Errorf("transition timed out"))
 		return true
@@ -242,7 +244,6 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 	if p.frame.id <= e.lastFrame {
 		return true
 	}
-	c := p.frame.context
 	// Save opens Explorer asynchronously. Restoring focus before it opens
 	// would let its later activation steal focus during the purchase batch.
 	if e.step == exportWaitForExplorer {
@@ -265,7 +266,7 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		if c.window != e.window {
 			e.step, e.waiting = exportRestoreGame, false
 		}
-		if c.window == e.window && !c.saveMenu && c.known && (c.heroes || c.ancients || c.outsiders) {
+		if c.window == e.window && c.exportTab() {
 			// A manual export during F8 would also look new against the old directory
 			// snapshot. Close our menu, but leave all such files untouched.
 			if e.before != nil && e.saveGeneration != p.generation {

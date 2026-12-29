@@ -35,7 +35,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 	if p.startup == noStartup && !p.startupCheck {
 		return false
 	}
-	if p.startup == startupSave {
+	if p.startup == startupSave || p.exportDue() {
 		return p.planExport(now)
 	}
 	if p.startupDeadline.IsZero() {

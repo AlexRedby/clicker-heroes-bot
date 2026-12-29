@@ -156,8 +156,19 @@ func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bo
 	return true, nil
 }
 
+// The initial request waits for the first Heroes frame. Until then an
+// already open gift can finish without competing with Save for the screen.
+func (p *gamePipeline) exportDue() bool {
+	return p.options.export != nil && p.export.requested &&
+		(p.export.active || p.prestige.exclusive() || p.startup == startupSave || p.startup == noStartup && !p.startupCheck)
+}
+
 func (p *gamePipeline) exportOwnsUI() bool {
-	return p.frame.context.saveMenu || p.export.requested && (p.startup == noStartup && !p.startupCheck || p.startup == startupSave)
+	return p.frame.context.saveMenu || p.exportDue()
+}
+
+func (c gameContext) exportTab() bool {
+	return gameScreenVisible(c) && (c.heroes || c.ancients || c.outsiders)
 }
 
 func (p *gamePipeline) prestigeConsumesExport(purpose exportPurpose) bool {

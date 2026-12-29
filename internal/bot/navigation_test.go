@@ -301,3 +301,138 @@ func TestExportF8BetweenSaveRecordAndActionAcknowledgement(t *testing.T) {
 		t.Fatal("F8 lost the actual Save or authorized a stale decision")
 	}
 }
+
+func TestExportResumesAfterF8OnAnotherScreen(t *testing.T) {
+	type screenStep struct {
+		file string
+		step navigationStep
+	}
+	for _, tc := range []struct {
+		name    string
+		screens []screenStep
+		tab     string
+	}{
+		{"earned gift", []screenStep{{"gild-chest.png", navigationGildChest}, {"gild-reward.png", navigationGildReward}}, "gild-hud.png"},
+		{"mercenary tab", []screenStep{{"mercenary-idle.png", navigationHeroes}}, "gild-hud.png"},
+		{"relic tab", []screenStep{{"relic-inventory.png", navigationHeroes}}, "gild-hud.png"},
+		{"Ancients already visible", nil, "ascension-ancients.png"},
+		{"Outsiders already visible", nil, "outsiders-top.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			var screen image.Image
+			p := newGamePipeline(&pauseControl{}, heroInput{
+				capture: func() (image.Image, error) { return screen, nil },
+				click:   func(image.Point) error { return nil },
+			}, pipelineReaders{context: recognizedGame, window: func() string { return "game" }}, pipelineOptions{
+				gilds: true, heroes: true, progression: true, mercenaries: true,
+				export: &saveExportOptions{dir: t.TempDir()}, fishInterval: time.Second,
+			})
+			// Pause after opening Settings but before submitting Save. The
+			// player closes Settings and moves elsewhere while paused.
+			p.startupCheck = false
+			p.export.request(exportGilds, "")
+			p.export.active, p.export.step, p.export.window = true, exportOpenMenu, "game"
+			p.controls.toggle()
+			p.reset(p.controls.snapshot())
+			p.controls.toggle()
+			p.reset(p.controls.snapshot())
+			next := func(file string) gameAction {
+				t.Helper()
+				screen = exportFixture(t, file, 1280)
+				if err := p.capture(t.Context(), now); err != nil {
+					t.Fatal(err)
+				}
+				p.plan(now)
+				a, ok := p.nextAction(now)
+				if !ok || !p.export.requested || p.export.purpose != exportGilds {
+					t.Fatalf("%s: action=%t, request=%t, purpose=%v", file, ok, p.export.requested, p.export.purpose)
+				}
+				return a
+			}
+			for _, step := range tc.screens {
+				a := next(step.file)
+				if a.kind != navigateGame || a.navigation != step.step || p.export.active || p.gild.active {
+					t.Fatalf("%s: expected %v, got action=%v navigation=%v", step.file, step.step, a.kind, a.navigation)
+				}
+				acted, err := p.execute(t.Context(), a)
+				if err != nil || !acted {
+					t.Fatal("recovery input refused", err)
+				}
+				p.actionCompleted(actionResult{action: a, acted: true}, now)
+				now = now.Add(2 * time.Second)
+			}
+			a := next(tc.tab)
+			if a.kind != handleExport || a.export.step != exportOpenMenu {
+				t.Fatalf("expected the original export to resume, got action=%v", a.kind)
+			}
+		})
+	}
+}
+
+func TestExportHandoffDefersNavigationUntilResume(t *testing.T) {
+	f := testPipelineFrame()
+	f.context.mercenaries = true
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{
+		heroes: true, export: &saveExportOptions{dir: t.TempDir()},
+	})
+	p.frame, p.layout, p.startupCheck = f, f.layout, false
+	p.export = saveExporter{
+		requested: true, active: true, purpose: exportGilds, step: exportWaitForExplorer,
+		window: f.context.window, before: exportSnapshot{}, deadline: f.at.Add(20 * time.Second),
+	}
+	p.plan(f.at)
+	if _, ok := p.nextAction(f.at); ok || !p.export.ownsFocusHandoff() {
+		t.Fatal("tab recovery interrupted an active Save")
+	}
+	p.controls.toggle()
+	p.controls.toggle()
+	p.reset(p.controls.snapshot())
+	p.frame.generation, p.frame.layout = p.generation, p.layout
+	p.plan(f.at)
+	a, ok := p.nextAction(f.at)
+	if !ok || a.kind != navigateGame || a.navigation != navigationHeroes || p.export.before == nil {
+		t.Fatal("resume lost the submitted Save or stayed on a tab that cannot confirm it")
+	}
+	p.actionCompleted(actionResult{action: a, acted: true}, f.at)
+	p.frame.context.mercenaries, p.frame.context.heroes = false, true
+	p.frame.id++
+	p.frame.at = f.at.Add(2 * time.Second)
+	p.plan(p.frame.at)
+	if _, ok := p.nextAction(p.frame.at); ok || p.export.active || p.export.before != nil || p.export.step != exportOpenMenu || p.export.purpose != exportGilds || !p.export.requested {
+		t.Fatal("interrupted Save was replayed or authorized the pre-pause file")
+	}
+}
+
+func TestOptionalAllocationRefreshAbortsOnTabChange(t *testing.T) {
+	f := testPipelineFrame()
+	f.context.mercenaries = true
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
+	p.frame, p.layout = f, f.layout
+	p.export.request(exportAllocationRefresh, "")
+	p.plan(f.at)
+	if _, ok := p.nextAction(f.at); ok || p.export.requested || p.export.active {
+		t.Fatal("optional refresh took over the new tab")
+	}
+}
+
+func TestInFlightExportKeepsItsPurposeBeforeHeroSetup(t *testing.T) {
+	f := testPipelineFrame()
+	f.context.heroes = true
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{
+		heroes: true, export: &saveExportOptions{dir: t.TempDir()},
+	})
+	p.frame, p.layout = f, f.layout
+	p.export = saveExporter{
+		requested: true, active: true, purpose: exportPrestige, step: exportReadFile,
+		before: exportSnapshot{}, window: f.context.window, deadline: f.at.Add(time.Second),
+	}
+	defer p.export.finish()
+	p.scheduleReads(t.Context(), f.at)
+	if !p.startupCheck || !p.export.active || p.export.purpose != exportPrestige || len(p.reads.jobs[exportAnalysis]) != 1 {
+		t.Fatal("hero setup replaced the pending receipt")
+	}
+	if len(p.reads.jobs[heroAnalysis]) != 0 {
+		t.Fatal("hero setup started before the export was verified")
+	}
+}

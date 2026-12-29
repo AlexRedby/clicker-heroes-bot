@@ -23,7 +23,7 @@ func (p *gamePipeline) scheduleReads(ctx context.Context, now time.Time) {
 	if c.overlayOpen() || p.treeActive || c.modal == clickmasPresentModal {
 		return
 	}
-	if p.startupCheck && bootstrapHeroes(c) {
+	if p.startupCheck && bootstrapHeroes(c) && !p.exportDue() {
 		if p.options.export != nil {
 			p.startupCheck, p.startup = false, startupSave
 			p.export.request(exportInitial, "")
@@ -64,14 +64,11 @@ func (p *gamePipeline) scheduleReads(ctx context.Context, now time.Time) {
 		p.scheduleRelicRead(now)
 		return
 	}
-	if p.startupCheck {
-		return
-	}
-	if p.options.export != nil && p.export.requested {
+	if p.exportDue() {
 		p.scheduleExport(ctx)
 		return
 	}
-	if p.scheduleTransactionReads(now) {
+	if p.startupCheck || p.scheduleTransactionReads(now) {
 		return
 	}
 

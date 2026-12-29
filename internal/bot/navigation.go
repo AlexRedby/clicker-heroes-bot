@@ -241,7 +241,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		}
 		step = navigationTranscension
 	case c.saveMenu:
-		if p.options.export != nil && p.export.requested && (p.startup == startupSave || !p.startupCheck && p.startup == noStartup || p.export.active) {
+		if p.exportDue() {
 			return false
 		}
 		step = navigationSettings
@@ -285,9 +285,11 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		if p.gildMoving && p.gildMove.active && c.modal == gildRosterModal {
 			return false
 		}
-		// Once setup has started, it owns the queue. Dismiss an unexpected
-		// gift there through navigation instead of waiting for the collector.
-		if p.options.gilds && p.startup == noStartup && (p.gild.active || c.modal == gildChestModal || c.modal == gildRewardModal) && (p.gild.deadline.IsZero() || now.Before(p.gild.deadline)) && p.gild.attempts < 3 {
+		// During setup or a pending export, dispatch will not authorize
+		// collector input. Use the existing recovery controls instead.
+		owned := p.gild.active || c.modal == gildChestModal || c.modal == gildRewardModal
+		if p.options.gilds && p.startup == noStartup && !p.exportDue() && owned &&
+			(p.gild.deadline.IsZero() || now.Before(p.gild.deadline)) && p.gild.attempts < 3 {
 			return false
 		}
 		p.gild = gildCollector{nextCheck: now.Add(time.Minute)}
@@ -302,7 +304,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 	case c.outsiders && p.reads.pending[outsiderAnalysis] != 0:
 		needed = false
 	default:
-		needed = (p.options.heroes || p.options.progression || p.startupCheck || p.startup != noStartup || p.ancient.blocked && c.ancients) && !p.ancient.active && !p.relic.active && !p.mercenary.active && !p.export.active && !(p.export.requested && !p.startupCheck && (p.startup == noStartup || p.startup == startupSave)) && !p.ascension.active && !(c.ancients && p.ancient.plan != nil && !p.ancient.finished && !p.ancient.blocked && !p.firstAscensionRequired())
+		needed = p.needsHeroesTab()
 	}
 	if !needed {
 		n.message = ""
@@ -324,4 +326,27 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 	}
 	p.enqueue(a, now)
 	return true
+}
+
+// Only called for a recognized tab after modal and focus recovery.
+func (p *gamePipeline) needsHeroesTab() bool {
+	c := p.frame.context
+	if p.export.active {
+		return false
+	}
+	if p.exportDue() {
+		// An optional refresh is abandoned if the player changes tabs.
+		// Other requests can resume after F8 on an unsupported tab.
+		if p.export.purpose == exportAllocationRefresh && p.export.before == nil {
+			return false
+		}
+		return !c.exportTab()
+	}
+	if p.ancient.active || p.relic.active || p.mercenary.active || p.ascension.active {
+		return false
+	}
+	if c.ancients && p.ancient.plan != nil && !p.ancient.finished && !p.ancient.blocked && !p.firstAscensionRequired() {
+		return false
+	}
+	return p.options.heroes || p.options.progression || p.startupCheck || p.startup != noStartup || p.ancient.blocked && c.ancients
 }
