@@ -55,15 +55,11 @@ func TestFishInEveryTransaction(t *testing.T) {
 			p.frame, p.layout = frame, frame.layout
 			p.readers.context = func(image.Image) (gameContext, error) { return frame.context, nil }
 			p.readers.window = func() string { return frame.context.window }
-			jobs := make([]chan analysisJob, analysisCount)
-			for kind := range jobs {
-				jobs[kind] = make(chan analysisJob, 1)
-			}
-			if err := p.capture(context.Background(), now, jobs); err != nil {
+			if err := p.capture(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
 			if state != "Ancients" && state != "file read" && state != "Heroes" && state != "Mercenaries" {
-				if len(jobs[fishAnalysis]) != 0 {
+				if len(p.reads.jobs[fishAnalysis]) != 0 {
 					t.Fatal("fish scanned a covered or unknown game screen")
 				}
 				if err := p.accept(context.Background(), observation{kind: fishAnalysis, frame: p.frame, found: true, point: image.Pt(20, 20)}, now); err != nil {
@@ -74,10 +70,10 @@ func TestFishInEveryTransaction(t *testing.T) {
 				}
 				return
 			}
-			if len(jobs[fishAnalysis]) != 1 {
+			if len(p.reads.jobs[fishAnalysis]) != 1 {
 				t.Fatal("transaction did not schedule fish")
 			}
-			job := <-jobs[fishAnalysis]
+			job := <-p.reads.jobs[fishAnalysis]
 			point := image.Pt(20, 20)
 			if err := p.accept(context.Background(), observation{kind: fishAnalysis, frame: job.frame, found: true, point: point}, now); err != nil {
 				t.Fatal(err)
@@ -322,21 +318,17 @@ func TestFishRetryAndModalTransition(t *testing.T) {
 	}
 	p.input.capture = func() (image.Image, error) { return frame.image, nil }
 	p.readers.context = func(image.Image) (gameContext, error) { return p.frame.context, nil }
-	jobs := make([]chan analysisJob, analysisCount)
-	for kind := range jobs {
-		jobs[kind] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	// Complete the UI-context transition through the actual shared capture path.
 	frame.context = p.frame.context
 	frame.context.ancientDialog = false
 	p.readers.context = func(image.Image) (gameContext, error) { return frame.context, nil }
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if p.fishTarget == nil || len(jobs[fishAnalysis]) != 0 {
+	if p.fishTarget == nil || len(p.reads.jobs[fishAnalysis]) != 0 {
 		t.Fatal("known fish was lost or scanned again after modal closed")
 	}
 	p.controls.toggle()
@@ -436,7 +428,7 @@ func testAncientScrollWithSlowFish(t *testing.T, stalledWheel bool) {
 	// A previous negative observation has expired, and the new scan cannot finish.
 	old := frame
 	old.at = time.Now().Add(-time.Minute)
-	p.state[fishAnalysis] = observation{frame: old}
+	p.reads.latest[fishAnalysis] = observation{frame: old}
 	done := make(chan error, 1)
 	go func() { done <- p.run(ctx) }()
 	select {
@@ -466,7 +458,7 @@ func testAncientScrollWithSlowFish(t *testing.T, stalledWheel bool) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if p.state[fishAnalysis].frame.id != old.id {
+	if p.reads.latest[fishAnalysis].frame.id != old.id {
 		t.Fatal("ordinary scrolling invalidated the fish observation")
 	}
 }
@@ -481,10 +473,6 @@ func TestFishCacheSurvivesCaptureTransitions(t *testing.T) {
 		window:  func() string { return current.window },
 	}, pipelineOptions{fishInterval: time.Millisecond})
 	p.frame, p.layout, p.fishTarget = frame, frame.layout, &point
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	for _, tab := range []string{"Ancients", "quantity", "settings", "Mercenaries", "Heroes"} {
 		current = frame.context
 		switch tab {
@@ -499,15 +487,15 @@ func TestFishCacheSurvivesCaptureTransitions(t *testing.T) {
 		case "Heroes":
 			current.heroes = true
 		}
-		if err := p.capture(context.Background(), time.Now(), jobs); err != nil {
+		if err := p.capture(context.Background(), time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		if p.fishTarget == nil || *p.fishTarget != point || len(jobs[fishAnalysis]) != 0 {
+		if p.fishTarget == nil || *p.fishTarget != point || len(p.reads.jobs[fishAnalysis]) != 0 {
 			t.Fatalf("%s lost the cached fish or scheduled redundant SIFT", tab)
 		}
 	}
 	current.window = "different game window"
-	if err := p.capture(context.Background(), time.Now(), jobs); err != nil {
+	if err := p.capture(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if p.fishTarget != nil {

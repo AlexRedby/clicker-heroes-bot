@@ -44,7 +44,7 @@ type relicPlanner struct {
 	verifyNeeded                                   bool
 	step                                           relicStep
 	deadline, nextRead, nextCheck                  time.Time
-	lastInput, jobFrame                            uint64
+	lastInput                                      uint64
 	window                                         string
 	original, snapshot                             ancientcalc.RelicSnapshot
 	latest                                         relicObservation
@@ -101,7 +101,8 @@ func (p *gamePipeline) startRelics(now time.Time) {
 // Unknown mapping defers destruction, but does not repeatedly pause ordinary play.
 func (p *gamePipeline) relicFailed(reason string, now time.Time) {
 	r := &p.relic
-	r.failed, r.step, r.latest, r.jobFrame = true, relicReturn, relicObservation{}, 0
+	r.failed, r.step, r.latest = true, relicReturn, relicObservation{}
+	p.invalidateReads(relicAnalysis)
 	r.deadline, r.nextCheck = now.Add(10*time.Second), now.Add(time.Minute)
 	p.ascension.relicsChecked = false
 	p.ascension.nextCheck = r.nextCheck
@@ -263,7 +264,7 @@ func (p *gamePipeline) finishRelics(now time.Time, verified bool) {
 		}
 	}
 	clear(p.queue)
-	p.state = [analysisCount]observation{}
+	clear(p.reads.latest[:])
 	p.nextProgression, p.nextFish, p.ascension.nextRead = time.Time{}, time.Time{}, time.Time{}
 }
 
@@ -482,7 +483,7 @@ func relicInventoryStable(before, after image.Image) bool {
 	return relicPixelsStable(before, after, image.Rect(73, 265, 565, 334)) && relicPixelsStable(before, after, image.Rect(100, 390, 540, 690))
 }
 
-func (p *gamePipeline) scheduleRelicRead(now time.Time, jobs []chan analysisJob) {
+func (p *gamePipeline) scheduleRelicRead(now time.Time) {
 	r, c := &p.relic, p.frame.context
 	hover := r.step == relicHover
 	if !hover && r.step != relicInspect {
@@ -491,12 +492,11 @@ func (p *gamePipeline) scheduleRelicRead(now time.Time, jobs []chan analysisJob)
 	if !c.relics && !(hover && gameScreenVisible(c)) {
 		return
 	}
-	if r.latest.frame.id != 0 || r.jobFrame != 0 || p.frame.id <= r.lastInput || now.Before(r.nextRead) {
+	if r.latest.frame.id != 0 || p.frame.id <= r.lastInput || now.Before(r.nextRead) {
 		return
 	}
-	r.jobFrame = p.frame.id
 	snapshot := r.snapshot
-	replaceJob(jobs[relicAnalysis], analysisJob{frame: p.frame, relicSnapshot: &snapshot, relicHover: hover})
+	p.reads.submit(relicAnalysis, analysisJob{frame: p.frame, relicSnapshot: &snapshot, relicHover: hover})
 }
 
 func (p *gamePipeline) observeRelicNotification() {
@@ -515,7 +515,7 @@ func (p *gamePipeline) observeRelicNotification() {
 }
 
 func (p *gamePipeline) acceptRelicRead(out observation, now time.Time) {
-	if !p.relic.active || out.frame.layout != p.layout || out.frame.context != p.frame.context || out.frame.id < p.barriers[relicAnalysis] || out.frame.id <= p.relic.lastInput || out.frame.id <= p.relic.latest.frame.id || (p.relic.step != relicInspect && p.relic.step != relicHover) {
+	if !p.relic.active || out.frame.layout != p.layout || out.frame.context != p.frame.context || out.frame.id < p.reads.minFrame[relicAnalysis] || out.frame.id <= p.relic.lastInput || out.frame.id <= p.relic.latest.frame.id || (p.relic.step != relicInspect && p.relic.step != relicHover) {
 		p.metrics.dropped++
 		return
 	}

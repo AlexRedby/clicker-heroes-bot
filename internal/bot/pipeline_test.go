@@ -99,19 +99,15 @@ func TestPipelineFrameOwnershipAndContext(t *testing.T) {
 	current := frame.context
 	p.input.capture = func() (image.Image, error) { return frame.image, nil }
 	p.readers.context = func(image.Image) (gameContext, error) { return current, nil }
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
-	fish, skills, hero := <-jobs[fishAnalysis], <-jobs[skillAnalysis], <-jobs[heroAnalysis]
-	if err := p.capture(context.Background(), now.Add(300*time.Millisecond), jobs); err != nil {
+	fish, skills, hero := <-p.reads.jobs[fishAnalysis], <-p.reads.jobs[skillAnalysis], <-p.reads.jobs[heroAnalysis]
+	if err := p.capture(context.Background(), now.Add(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[heroAnalysis]) != 0 {
+	if len(p.reads.jobs[heroAnalysis]) != 0 {
 		t.Fatal("duplicate hero OCR while its job is running")
 	}
 	if fish.frame.id != skills.frame.id || hero.frame.id != skills.frame.id || fish.frame.image != hero.frame.image {
@@ -120,19 +116,19 @@ func TestPipelineFrameOwnershipAndContext(t *testing.T) {
 	if err := p.accept(context.Background(), observation{kind: skillAnalysis, frame: skills.frame, skills: skillsReady(3)}, now); err != nil {
 		t.Fatal(err)
 	}
-	progression := <-jobs[progressionAnalysis]
+	progression := <-p.reads.jobs[progressionAnalysis]
 	if progression.frame.id != skills.frame.id || progression.skills != skillsReady(3) {
 		t.Fatal("progression did not reuse this frame's skills")
 	}
 	p.enqueue(gameAction{kind: buyHero, frame: p.frame}, now)
 	current.heroes = false
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[heroAnalysis]) != 0 || len(p.queue) != 0 {
+	if len(p.reads.jobs[heroAnalysis]) != 0 || len(p.queue) != 0 {
 		t.Fatal("hero work survived tab change")
 	}
-	if err := p.accept(context.Background(), observation{kind: heroAnalysis, frame: hero.frame, hero: heroObservation{frame: hero.frame}}, now); err != nil {
+	if err := p.accept(context.Background(), observation{kind: heroAnalysis, frame: hero.frame, readID: hero.readID, hero: heroObservation{frame: hero.frame}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if p.hero.latest.frame.id != 0 {
@@ -141,27 +137,27 @@ func TestPipelineFrameOwnershipAndContext(t *testing.T) {
 	// Mode confirmation requires no skill recognition or OCR.
 	p.progression.pending = &progressionAttempt{frameID: p.frame.id}
 	p.nextProgression = time.Time{}
-	if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if !((<-jobs[progressionAnalysis]).modeOnly) {
+	if !((<-p.reads.jobs[progressionAnalysis]).modeOnly) {
 		t.Fatal("mode confirmation waited for skill worker")
 	}
 	current.known = false
-	if err := p.capture(context.Background(), now.Add(3*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	// Empty old waiting jobs before testing the next unknown frame.
-	for _, ch := range jobs {
+	for _, ch := range p.reads.jobs {
 		select {
 		case <-ch:
 		default:
 		}
 	}
-	if err := p.capture(context.Background(), now.Add(4*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(4*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	for _, ch := range jobs {
+	for _, ch := range p.reads.jobs {
 		if len(ch) != 0 {
 			t.Fatal("unknown context scheduled recognition")
 		}
@@ -185,11 +181,11 @@ func TestPipelineQueueAndInputGuards(t *testing.T) {
 		t.Fatal("T hotkey waited for fish analysis")
 	}
 	p.enqueue(gameAction{kind: castSkill, frame: frame, key: 1}, now)
-	p.state[skillAnalysis] = observation{frame: frame, skills: skillsReady(1)}
+	p.reads.latest[skillAnalysis] = observation{frame: frame, skills: skillsReady(1)}
 	p.enqueue(gameAction{kind: collectFish, frame: frame, point: image.Pt(20, 20)}, now)
 	point := image.Pt(20, 20)
 	p.fishTarget = &point
-	p.state[fishAnalysis] = observation{frame: frame, found: true, point: point}
+	p.reads.latest[fishAnalysis] = observation{frame: frame, found: true, point: point}
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != collectFish {
 		t.Fatal("fish not prioritized")
@@ -367,12 +363,8 @@ func TestMonsterClickDoesNotForceCaptureOrSettling(t *testing.T) {
 func TestSlowCapturePreservesInterval(t *testing.T) {
 	frame := testPipelineFrame()
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { time.Sleep(350 * time.Millisecond); return frame.image, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return frame.context, nil }}, pipelineOptions{fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	start := time.Now()
-	if err := p.capture(context.Background(), start, jobs); err != nil {
+	if err := p.capture(context.Background(), start); err != nil {
 		t.Fatal(err)
 	}
 	if time.Until(p.nextCapture) < 200*time.Millisecond {
@@ -426,7 +418,7 @@ func TestPipelineScrollDoesNotWaitForFishAndConfirmsBottom(t *testing.T) {
 	fishFrame := frame
 	fishFrame.id = 1
 	fishFrame.at = now.Add(-4 * time.Second)
-	p.state[fishAnalysis] = observation{frame: fishFrame, elapsed: 4 * time.Second}
+	p.reads.latest[fishAnalysis] = observation{frame: fishFrame, elapsed: 4 * time.Second}
 	p.plan(now)
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != scrollHeroes {
@@ -453,7 +445,7 @@ func TestPipelineScrollDoesNotWaitForFishAndConfirmsBottom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.hero.observe(confirmed, p.state[fishAnalysis], frame.at)
+	p.hero.observe(confirmed, p.reads.latest[fishAnalysis], frame.at)
 	if p.hero.pending != nil || !p.hero.latest.bottom {
 		t.Fatalf("bottom not confirmed: %+v", p.hero)
 	}

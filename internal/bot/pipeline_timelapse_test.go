@@ -69,7 +69,7 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	opt := &timelapseRun{jobs: make(chan analysisJob, 1)}
+	opt := &timelapseRun{}
 	p := newGamePipeline(&pauseControl{generation: f.generation}, heroInput{}, pipelineReaders{autoClickers: readAutoClickerPool}, pipelineOptions{
 		timelapse: opt, progression: true, autoClickers: true, heroes: true, export: &saveExportOptions{skillRate: 1, reserve: "1%", planOutput: filepath.Join(dir, "plan.json")},
 	})
@@ -95,10 +95,10 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("owned export not cleaned", err)
 	}
-	if opt.check == nil || len(opt.jobs) != 1 || p.save.ascension != r.ascension || p.export.requested {
+	if opt.check == nil || len(p.reads.jobs[timelapseAnalysis]) != 1 || p.save.ascension != r.ascension || p.export.requested {
 		t.Fatal("forecast did not use only the shared export")
 	}
-	job := <-opt.jobs
+	job := <-p.reads.jobs[timelapseAnalysis]
 	if job.forecast.save != decoded || opt.check.save != decoded || job.frame.image != nil || job.forecast.rate != 7200 || job.forecast.build.Reserve != "1%" {
 		t.Fatal("worker retained image or lost options")
 	}
@@ -107,6 +107,11 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 		t.Fatal("expected current offer", out.err)
 	}
 	p.startup = noStartup // The shop visit must wait until ordinary play.
+	p.scheduleClickerRead(now)
+	if len(p.reads.jobs[autoClickerAnalysis]) == 0 {
+		t.Fatal("no pre-visit pool read")
+	}
+	oldPool := <-p.reads.jobs[autoClickerAnalysis]
 	p.queue[placeOwnedClicker] = gameAction{kind: placeOwnedClicker}
 	p.queue[collectFish] = gameAction{kind: collectFish}
 	if err := p.accept(ctx, out, now); err != nil {
@@ -122,7 +127,16 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	f.id++
 	f.at = now.Add(time.Second)
 	p.frame = f
-	pool := p.analyze(ctx, autoClickerAnalysis, analysisJob{frame: f})
+	p.scheduleClickerRead(f.at)
+	if len(p.reads.jobs[autoClickerAnalysis]) == 0 {
+		t.Fatal("a pre-visit read blocked the fresh pool check")
+	}
+	fresh := <-p.reads.jobs[autoClickerAnalysis]
+	late := observation{kind: autoClickerAnalysis, frame: oldPool.frame, readID: oldPool.readID, clickerPool: autoClickerPool{true, 0, 3}}
+	if err := p.accept(ctx, late, f.at); err != nil || p.reads.latest[autoClickerAnalysis].clickerPool.known || p.reads.pending[autoClickerAnalysis] != fresh.readID {
+		t.Fatal("late pre-visit pool changed the current reservation", err)
+	}
+	pool := p.analyze(ctx, autoClickerAnalysis, fresh)
 	if pool.err != nil || pool.clickerPool != (autoClickerPool{true, 3, 3}) {
 		t.Fatal(pool.err, pool.clickerPool)
 	}
@@ -130,7 +144,7 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opt.check == nil || opt.check.visit == nil || opt.check.waitingForPool || !p.clickers.reserveIdle ||
-		opt.check.visit.free != 3 || p.export.requested || p.ancient.plan != nil || p.metrics.captures != 0 || len(opt.jobs) != 0 {
+		opt.check.visit.free != 3 || p.export.requested || p.ancient.plan != nil || p.metrics.captures != 0 || len(p.reads.jobs[timelapseAnalysis]) != 0 {
 		t.Fatal("fresh pool did not enable the advisory visit")
 	}
 	p.cancelTimelapseCheck()
@@ -142,7 +156,7 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 
 func TestTimelapseCheckOwnsOnlyItsDecodedSave(t *testing.T) {
 	f := testPipelineFrame()
-	opt := &timelapseRun{jobs: make(chan analysisJob, 1), quickJobs: make(chan analysisJob, 1)}
+	opt := &timelapseRun{}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: opt, export: &saveExportOptions{}})
 	p.frame, p.layout = f, f.layout
 	save := ancientcalc.DecodeSave(t.Context(), steamOfferSave(t, 700))
@@ -152,15 +166,15 @@ func TestTimelapseCheckOwnsOnlyItsDecodedSave(t *testing.T) {
 	}
 	src := &timelapseSource{wallet: wallet, save: save}
 	receipt := exportResult{at: f.at, forecast: src, ascension: &ancientcalc.AscensionState{SaveHash: "unrelated"}}
-	if p.acceptTimelapseSave(receipt, f, f.at) || opt.check != nil || len(opt.jobs) != 0 {
+	if p.acceptTimelapseSave(receipt, f, f.at) || opt.check != nil || len(p.reads.jobs[timelapseAnalysis]) != 0 {
 		t.Fatal("mismatched export scheduled a forecast")
 	}
 	receipt.ascension.SaveHash = save.SaveHash()
-	if !p.acceptTimelapseSave(receipt, f, f.at) || opt.check == nil || opt.check.save != save || len(opt.jobs) != 1 {
+	if !p.acceptTimelapseSave(receipt, f, f.at) || opt.check == nil || opt.check.save != save || len(p.reads.jobs[timelapseAnalysis]) != 1 {
 		t.Fatal("valid handoff did not share the decoded export")
 	}
 	p.reset(p.generation + 1)
-	if opt.check != nil || len(opt.jobs) != 0 {
+	if opt.check != nil || len(p.reads.jobs[timelapseAnalysis]) != 0 {
 		t.Fatal("paused forecast retained the pending save")
 	}
 }
@@ -228,7 +242,7 @@ func TestTimelapseOfferHoldsOnlyTheOriginalFloor(t *testing.T) {
 			Target: ancientcalc.GildHero{ID: 41, Name: "Tsuchi", Level: 4500}, Heroes: []ancientcalc.GildHero{{ID: 41, Name: "Tsuchi", Level: 4500}}},
 		GildEconomics: &timelapse.GildEconomics{BenefitKnown: true, BaselineKnown: true, WorthMoving: true, WithTransfer: &timelapse.GildScenario{Zones: 23960}},
 	}}
-	tl := &timelapseRun{jobs: make(chan analysisJob, 1)}
+	tl := &timelapseRun{}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: tl, export: &saveExportOptions{reserve: "50%"}})
 	f := testPipelineFrame()
 	p.frame, p.layout, p.generation = f, f.layout, f.generation
@@ -267,10 +281,10 @@ func TestTimelapseOfferHoldsOnlyTheOriginalFloor(t *testing.T) {
 		f.id++
 		p.frame = f
 		p.acceptTimelapseSave(exportResult{at: f.at, forecast: &timelapseSource{wallet: w, saveHash: save.SaveHash(), save: save}}, f, f.at)
-		if len(tl.jobs) != 1 {
+		if len(p.reads.jobs[timelapseAnalysis]) != 1 {
 			t.Fatal("new save was not used for a fresh calculation")
 		}
-		return (<-tl.jobs).forecast
+		return (<-p.reads.jobs[timelapseAnalysis]).forecast
 	}
 	if job := newJob(wallet); job.build.Reserve != "500000.5" || job.save != save || job.build.Mode != ancientcalc.HybridBuild || p.options.export.reserve != "50%" {
 		t.Fatal(job)
@@ -345,7 +359,7 @@ func TestTimelapseExportOptInAndReceiptIsolation(t *testing.T) {
 func TestTimelapseExportWaitsForForecastWindow(t *testing.T) {
 	f := testPipelineFrame()
 	f.context.heroes = true
-	opt := &timelapseRun{jobs: make(chan analysisJob, 1)}
+	opt := &timelapseRun{}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: opt, export: &saveExportOptions{}})
 	p.export.requested = false
 	p.frame, p.layout = f, f.layout
@@ -354,16 +368,16 @@ func TestTimelapseExportWaitsForForecastWindow(t *testing.T) {
 		t.Helper()
 		wallet := rubyBudgetState("1/1", zone)
 		p.acceptTimelapseSave(exportResult{at: f.at, forecast: &timelapseSource{wallet: wallet, save: save, saveHash: save.SaveHash()}}, f, f.at)
-		if len(opt.jobs) != 1 {
+		if len(p.reads.jobs[timelapseAnalysis]) != 1 {
 			t.Fatal("a normal export did not refresh the forecast")
 		}
-		job := <-opt.jobs
+		job := <-p.reads.jobs[timelapseAnalysis]
 		preview := &timelapsePreview{Strategy: timelapse.Strategy{State: wallet, Hybrid: ancientcalc.BuildPlan{SaveHash: save.SaveHash()}, Forecast: timelapse.Forecast{Rows: rows}}}
 		p.acceptTimelapseForecast(observation{frame: job.frame, forecast: preview}, f.at)
 	}
 	check := func(zone int, want bool) {
 		t.Helper()
-		p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Zone: zone}}
+		p.reads.latest[progressionAnalysis] = observation{frame: f, progression: progressionState{Zone: zone}}
 		if got := p.planTimelapseOfferExport(f.at); got != want || p.export.requested != want {
 			t.Fatalf("dedicated export at zone %d = %t, want %t", zone, got, want)
 		}
@@ -377,10 +391,10 @@ func TestTimelapseExportWaitsForForecastWindow(t *testing.T) {
 	p.export = saveExporter{}
 	f.at = f.at.Add(10 * time.Minute)
 	p.acceptTimelapseSave(exportResult{at: f.at, forecast: &timelapseSource{wallet: rubyBudgetState("1/1", 3000), save: save, saveHash: save.SaveHash()}}, f, f.at)
-	if len(opt.jobs) != 1 {
+	if len(p.reads.jobs[timelapseAnalysis]) != 1 {
 		t.Fatal("failed to schedule forecast")
 	}
-	job := <-opt.jobs
+	job := <-p.reads.jobs[timelapseAnalysis]
 	p.acceptTimelapseForecast(observation{frame: job.frame, err: errors.New("no capital")}, f.at)
 	check(3001, false)
 	accept(3000, timelapse.Row{StartZone: 3000, Zone: 3001}, timelapse.Row{Hours: 8, StartZone: 3001})

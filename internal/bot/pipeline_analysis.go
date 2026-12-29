@@ -32,6 +32,7 @@ const (
 )
 
 type analysisJob struct {
+	readID   uint64
 	frame    gameFrame
 	queuedAt time.Time
 
@@ -55,10 +56,12 @@ type analysisJob struct {
 }
 
 type observation struct {
-	kind    analysisKind
-	frame   gameFrame
-	elapsed time.Duration
-	err     error
+	readID   uint64
+	modeOnly bool
+	kind     analysisKind
+	frame    gameFrame
+	elapsed  time.Duration
+	err      error
 
 	point        image.Point
 	found        bool
@@ -136,7 +139,10 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 // A worker gets the read-only adapters and the job's immutable frame. It has
 // no access to the coordinator's current observations, planners or input.
 func (r pipelineReaders) read(ctx context.Context, kind analysisKind, job analysisJob) observation {
-	out := observation{kind: kind, startup: job.startup, upgrades: job.upgrades, frame: job.frame, unlock: job.unlock}
+	out := observation{
+		kind: kind, readID: job.readID, frame: job.frame, modeOnly: job.modeOnly,
+		startup: job.startup, upgrades: job.upgrades, unlock: job.unlock,
+	}
 	switch kind {
 	case autoClickerAnalysis:
 		out.clickerPool, out.err = r.autoClickers(ctx, job.frame)

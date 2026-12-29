@@ -231,34 +231,44 @@ func TestAscensionPipelineIsolationAndPause(t *testing.T) {
 	// shared capture would mistake the transaction for a changed display.
 	p.readers.context = func(image.Image) (gameContext, error) { return c, nil }
 	p.input.capture = func() (image.Image, error) { return screen, nil }
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if !p.ascension.active {
 		t.Fatal("shared capture lost Ascension transaction")
 	}
-	for i, job := range jobs {
+	for i, job := range p.reads.jobs {
 		if i != int(ascensionAnalysis) && len(job) != 0 {
 			t.Fatalf("background analyzer%d scheduled through modal", i)
 		}
 	}
-	if len(jobs[ascensionAnalysis]) != 1 {
+	if len(p.reads.jobs[ascensionAnalysis]) != 1 {
 		t.Fatal("reset observation not scheduled on shared frame")
 	}
 	if err := p.accept(context.Background(), observation{kind: fishAnalysis, frame: p.frame, found: true}, now); err != nil || len(p.queue) != 0 {
 		t.Fatal("late fish observation escaped modal isolation")
 	}
 	t.Chdir(t.TempDir())
-	reset := p.frame
-	reset.id++
-	reset.context = gameContext{known: true, heroes: true, bounds: screen.Bounds()}
-	p.frame = reset
-	if err := p.accept(context.Background(), observation{kind: ascensionAnalysis, frame: reset, ascension: ascensionObservation{frame: reset, zone: 1}}, now); err != nil {
+	p.readers.context = func(image.Image) (gameContext, error) {
+		return gameContext{known: true, heroes: true, bounds: screen.Bounds()}, nil
+	}
+	p.readers.ascension = func(_ context.Context, frame gameFrame) (ascensionObservation, error) {
+		return ascensionObservation{frame: frame, zone: 1}, nil
+	}
+	now = now.Add(2 * time.Second)
+	if err := p.capture(t.Context(), now); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case job := <-p.reads.jobs[ascensionAnalysis]:
+		if job.frame.id != p.frame.id {
+			t.Fatal("reset reused the dialog frame")
+		}
+		if err := p.accept(t.Context(), p.analyze(t.Context(), ascensionAnalysis, job), now); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("missing fresh reset observation")
 	}
 	if !controls.isPaused() || p.ascension.active {
 		t.Fatal("confirmed reset did not pause for the next stage")
@@ -288,11 +298,11 @@ func TestAscensionStaleDecisionAndTimeout(t *testing.T) {
 	p.layout = 1
 	p.frame = gameFrame{id: 1, layout: 1, at: now, image: screen, context: c}
 	p.ascension = ascensionPlanner{highestZone: 14780, wallZone: 14780, lastProgress: now.Add(-2 * time.Minute), lastObservation: now}
-	p.state[heroAnalysis] = observation{frame: p.frame, hero: heroObservation{found: true}}
+	p.reads.latest[heroAnalysis] = observation{frame: p.frame, hero: heroObservation{found: true}}
 	p.save.ascension = &ancientcalc.AscensionState{PendingHeroSouls: "1e65", HeroSouls: "1e60", SoulCapital: "1e62", CapitalKnown: true}
 	p.save.wallZone = p.ascension.wallZone
-	p.state[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Zone: 14779}}
-	p.state[fishAnalysis] = observation{frame: p.frame}
+	p.reads.latest[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Zone: 14779}}
+	p.reads.latest[fishAnalysis] = observation{frame: p.frame}
 	p.plan(now)
 	if _, ok := p.queue[handleAscension]; !ok {
 		t.Fatal("eligible Ascension not queued")
@@ -325,8 +335,8 @@ func TestAscensionOCRFailureRetainsHistoryButNeedsFreshProgress(t *testing.T) {
 		p.ascension = ascensionPlanner{highestZone: 14780, wallZone: 14780, lastProgress: now.Add(-2 * time.Minute), lastObservation: now}
 		old := p.frame
 		old.id--
-		p.state[heroAnalysis] = observation{frame: old, hero: heroObservation{found: true}}
-		p.state[fishAnalysis] = observation{frame: p.frame}
+		p.reads.latest[heroAnalysis] = observation{frame: old, hero: heroObservation{found: true}}
+		p.reads.latest[fishAnalysis] = observation{frame: p.frame}
 		p.plan(now)
 		if err := p.accept(context.Background(), observation{kind: kind, frame: p.frame, err: errors.New("OCR failed")}, now); err != nil {
 			t.Fatal(err)
@@ -433,8 +443,8 @@ func TestAscensionCombatWallAndRewardPolicy(t *testing.T) {
 			p.ascension = ascensionPlanner{highestZone: 110, wallZone: 110, fullCombatFailed: true, lastObservation: now, lastProgress: now}
 			p.save.ascension = &ancientcalc.AscensionState{PendingHeroSouls: tc.reward, HeroSouls: tc.bank, SoulCapital: tc.capital, CapitalKnown: true}
 			p.save.wallZone = 110
-			p.state[fishAnalysis] = observation{frame: frame}
-			p.state[progressionAnalysis] = observation{frame: frame, progression: farm}
+			p.reads.latest[fishAnalysis] = observation{frame: frame}
+			p.reads.latest[progressionAnalysis] = observation{frame: frame, progression: farm}
 			if tc.change != nil {
 				tc.change(p)
 			}
@@ -446,11 +456,11 @@ func TestAscensionCombatWallAndRewardPolicy(t *testing.T) {
 				if _, ok := p.queue[handleAscension]; !ok {
 					t.Fatal("no hero row should not block Ascension")
 				}
-				p.barriers[progressionAnalysis] = frame.id + 1
+				p.reads.minFrame[progressionAnalysis] = frame.id + 1
 				if p.ascensionReady(now) {
 					t.Fatal("pre-purchase damage allowed a reset")
 				}
-				p.barriers[progressionAnalysis] = 0
+				p.reads.minFrame[progressionAnalysis] = 0
 				p.ascension.sent(openAscension, frame.id, now)
 				dialog := gameFrame{id: 3, at: now, context: gameContext{known: true, ascension: true}}
 				p.ascension.observe(ascensionObservation{frame: dialog, confirm: true, no: true}, nil, now)
@@ -565,33 +575,29 @@ func TestAscensionCapitalAndPipelineRecovery(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{}, pipelineOptions{ascension: true, progression: true, ascensionStall: 3 * time.Minute, ascensionMinGain: .25, ascensionCapital: math.Inf(-1), fishInterval: time.Second})
 	p.frame = gameFrame{id: 1, at: now, image: screen, context: c}
 	p.ascension = ascensionPlanner{highestZone: 14780, wallZone: 14780, lastProgress: now.Add(-4 * time.Minute), lastObservation: now}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	// A bot tab visit suspends decisions without erasing the wall.
 	merc := c
 	merc.heroes = false
 	merc.mercenaries = true
 	p.readers.context = func(image.Image) (gameContext, error) { return merc, nil }
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	if p.ascension.highestZone != 14780 || p.ascension.due(now, 3*time.Minute) {
 		t.Fatal("tab visit lost history or retained a fresh decision")
 	}
 	p.readers.context = func(image.Image) (gameContext, error) { return c, nil }
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	p.ascension.observeProgress(progressionState{Known: true, Zone: 14779}, 14780, now.Add(time.Second), false)
 	if !p.ascension.due(now.Add(time.Second), 3*time.Minute) {
 		t.Fatal("returned tab restarted the stall timer")
 	}
-	if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[ascensionAnalysis]) != 0 {
+	if len(p.reads.jobs[ascensionAnalysis]) != 0 {
 		t.Fatal("ordinary wall scheduled obsolete soul OCR")
 	}
 	// Repeated successful purchases/skill casts may require fresh damage, but
@@ -606,7 +612,7 @@ func TestAscensionCapitalAndPipelineRecovery(t *testing.T) {
 	}
 	// Gild collection uses reset() internally; preserve the same wall there too.
 	p.actionCompleted(actionResult{action: gameAction{kind: collectGilds, frame: p.frame}, acted: true}, now)
-	if err := p.capture(context.Background(), now.Add(3*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if p.ascension.highestZone != 14780 {

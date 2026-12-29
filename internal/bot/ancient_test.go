@@ -1203,14 +1203,10 @@ func TestAncientSubmissionSkipsOCR(t *testing.T) {
 			p.ancient.selected, p.ancient.quantity = 0, tc.quantity
 			p.ancient.done = map[int]bool{}
 			p.actionCompleted(actionResult{action: gameAction{kind: handleAncient, frame: p.frame, ancient: ancientCommand{step: confirmAncientQuantity, quantity: tc.quantity}}}, now)
-			jobs := make([]chan analysisJob, analysisCount)
-			for i := range jobs {
-				jobs[i] = make(chan analysisJob, 1)
-			}
-			if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+			if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			job := <-jobs[ancientAnalysis]
+			job := <-p.reads.jobs[ancientAnalysis]
 			if !job.modeOnly || job.frame.id <= 1 || job.frame.layout == 1 {
 				t.Fatal("closed-dialog capture did not schedule a new context-only frame", job)
 			}
@@ -1233,10 +1229,10 @@ func TestAncientSubmissionSkipsOCR(t *testing.T) {
 				reads++
 				return ancientObservation{frame: frame, rows: []ancientScreenRow{{name: "Dogcog", level: "100", point: image.Pt(243, 711)}}}, nil
 			}
-			if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+			if err := p.capture(context.Background(), now.Add(2*time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			job = <-jobs[ancientAnalysis]
+			job = <-p.reads.jobs[ancientAnalysis]
 			if job.modeOnly {
 				t.Fatal("next purchase skipped pre-purchase OCR")
 			}

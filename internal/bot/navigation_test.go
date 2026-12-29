@@ -85,9 +85,8 @@ func TestNavigationF8AndUnknownFrameRecovery(t *testing.T) {
 		}
 		return nil
 	}}, pipelineReaders{context: recognizedGame, window: func() string { return window }}, pipelineOptions{heroes: true})
-	jobs := mercenaryRecoveryJobs()
 	now := time.Now()
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(now)
@@ -104,7 +103,7 @@ func TestNavigationF8AndUnknownFrameRecovery(t *testing.T) {
 	p.reset(p.controls.snapshot())
 	window = "!outside-game"
 	screen = &viewportImage{Image: image.NewRGBA(image.Rect(0, 0, 1, 1)), reason: "game not foreground", geometry: viewportGeometry{Scene: nativeScene{Window: window}}}
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(now.Add(time.Second))
@@ -116,7 +115,7 @@ func TestNavigationF8AndUnknownFrameRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	window, screen = "game", menu
-	if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(now.Add(2 * time.Second))
@@ -225,13 +224,12 @@ func TestNavigationBlockedBatchResumesOrdinaryAnalysis(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: recognizedGame, window: func() string { return "game" }}, pipelineOptions{heroes: true, skills: true, progression: true, fishInterval: time.Second})
 	p.startupCheck = false
 	p.ancient = ancientPlanner{plan: &ancientPlan{}, blocked: true, started: true}
-	jobs := mercenaryRecoveryJobs()
-	if err := p.capture(context.Background(), time.Now(), jobs); err != nil {
+	if err := p.capture(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []analysisKind{heroAnalysis, skillAnalysis} {
 		select {
-		case <-jobs[kind]:
+		case <-p.reads.jobs[kind]:
 		default:
 			t.Fatal("stopped Ancient batch suppressed ordinary analysis", kind)
 		}

@@ -204,9 +204,9 @@ func TestMercenaryVisitDefersGildBatch(t *testing.T) {
 	}
 	// Starting the next transaction must invalidate all earlier mercenary work.
 	p.mercenary.pending = &mercenaryAttempt{action: gameAction{frame: p.frame}}
-	p.mercenaryJobFrame = 1
+	p.reads.submit(mercenaryAnalysis, analysisJob{frame: p.frame})
 	p.actionCompleted(actionResult{action: a, acted: true}, now)
-	if p.mercenary.pending != nil || p.mercenaryJobFrame != 0 || !p.gild.active {
+	if p.mercenary.pending != nil || p.reads.pending[mercenaryAnalysis] != 0 || !p.gild.active {
 		t.Fatal("gild transaction retained a stale mercenary decision")
 	}
 }
@@ -222,14 +222,10 @@ func TestMercenaryCaptureSchedulesActionAndPreservesExpectedTabChange(t *testing
 			return mercenaryObservation{frame: f, notify: f.context.heroes, readable: true, selected: -1, top: true, collect: []image.Point{image.Pt(765, 620)}}, nil
 		},
 	}, pipelineOptions{mercenaries: true, fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	out := p.analyze(ctx, mercenaryAnalysis, <-jobs[mercenaryAnalysis])
+	out := p.analyze(ctx, mercenaryAnalysis, <-p.reads.jobs[mercenaryAnalysis])
 	if err := p.accept(ctx, out, now.Add(10*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
@@ -238,14 +234,14 @@ func TestMercenaryCaptureSchedulesActionAndPreservesExpectedTabChange(t *testing
 		t.Fatal("one notification observation opened the tab")
 	}
 	now = now.Add(2 * time.Second)
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	out = p.analyze(ctx, mercenaryAnalysis, <-jobs[mercenaryAnalysis])
+	out = p.analyze(ctx, mercenaryAnalysis, <-p.reads.jobs[mercenaryAnalysis])
 	if err := p.accept(ctx, out, now.Add(10*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	p.state[fishAnalysis] = observation{frame: p.frame}
+	p.reads.latest[fishAnalysis] = observation{frame: p.frame}
 	p.plan(now.Add(10 * time.Millisecond))
 	a, ok := p.nextAction(now.Add(10 * time.Millisecond))
 	if !ok || a.mercenary.step != openMercenaries {
@@ -258,20 +254,20 @@ func TestMercenaryCaptureSchedulesActionAndPreservesExpectedTabChange(t *testing
 	}
 	screen = loadTestImage(t, "../../testdata/mercenary-collect.png")
 	c.heroes, c.mercenaries = false, true
-	if err := p.capture(ctx, now.Add(300*time.Millisecond), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if !p.mercenary.active || !p.mercenary.returnHeroes || p.mercenary.pending == nil {
 		t.Fatal("the expected tab transition erased the visit/return state")
 	}
-	out = p.analyze(ctx, mercenaryAnalysis, <-jobs[mercenaryAnalysis])
+	out = p.analyze(ctx, mercenaryAnalysis, <-p.reads.jobs[mercenaryAnalysis])
 	if err := p.accept(ctx, out, now.Add(310*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if p.mercenary.pending != nil {
 		t.Fatal("new roster frame did not confirm tab transition")
 	}
-	p.state[fishAnalysis] = observation{frame: p.frame}
+	p.reads.latest[fishAnalysis] = observation{frame: p.frame}
 	p.plan(now.Add(310 * time.Millisecond))
 	if a, ok := p.nextAction(now.Add(310 * time.Millisecond)); !ok || a.mercenary.step != claimAndOpenMercenaryQuest {
 		t.Fatal("confirmed roster did not lead to reward collection")
@@ -706,14 +702,10 @@ func TestMercenaryScrollContextFlickerDoesNotRestartVisit(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return im, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }}, pipelineOptions{})
 	p.frame = gameFrame{id: 1, image: im, context: c}
 	p.mercenary = mercenaryPlanner{active: true, returnHeroes: true, topVisited: true}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	// Capture can see an intermediate HUD before the native drag returns and
 	// actionCompleted installs its pending confirmation.
 	c.known, c.mercenaries = false, false
-	if err := p.capture(ctx, now.Add(100*time.Millisecond), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(100*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if !p.mercenary.active || !p.mercenary.topVisited {
@@ -724,16 +716,16 @@ func TestMercenaryScrollContextFlickerDoesNotRestartVisit(t *testing.T) {
 		t.Fatal("unknown context retained a visit indefinitely")
 	}
 	c.known, c.mercenaries = true, true
-	if err := p.capture(ctx, now.Add(200*time.Millisecond), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(200*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	p.mercenary.sent(gameAction{kind: handleMercenary, frame: p.frame, mercenary: mercenaryCommand{step: scrollMercenariesBottom}}, now)
 	c.known, c.mercenaries = false, false
-	if err := p.capture(ctx, now.Add(300*time.Millisecond), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(300*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	c.known, c.mercenaries = true, true
-	if err := p.capture(ctx, now.Add(600*time.Millisecond), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(600*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if !p.mercenary.topVisited || !p.mercenary.active || p.mercenary.pending == nil {
@@ -746,7 +738,7 @@ func TestMercenaryScrollContextFlickerDoesNotRestartVisit(t *testing.T) {
 	}
 	// A deliberate tab change still invalidates all mercenary work.
 	c.mercenaries, c.heroes = false, true
-	if err := p.capture(ctx, now.Add(900*time.Millisecond), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(900*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	if p.mercenary.active {

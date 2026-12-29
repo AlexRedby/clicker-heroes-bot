@@ -23,17 +23,13 @@ func TestStartupClippedPriceSharedPipeline(t *testing.T) {
 	}, pipelineOptions{heroes: true, fishInterval: time.Second})
 	p.startupCheck, p.startup = false, startupHeroes
 	p.hero.sweep = startupSweep{bottom: true}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	read := func(at time.Time) gameAction {
 		t.Helper()
 		p.nextCapture = time.Time{}
-		if err := p.capture(ctx, at, jobs); err != nil {
+		if err := p.capture(ctx, at); err != nil {
 			t.Fatal(err)
 		}
-		out := p.analyze(ctx, heroAnalysis, <-jobs[heroAnalysis])
+		out := p.analyze(ctx, heroAnalysis, <-p.reads.jobs[heroAnalysis])
 		if out.err != nil || out.hero.startupComplete || out.hero.startupScroll == (image.Point{}) {
 			t.Fatalf("clipped price did not request navigation: %+v %v", out.hero, out.err)
 		}
@@ -76,14 +72,10 @@ func TestStartupCoveredFooterContinues(t *testing.T) {
 	}}, pipelineOptions{heroes: true, progression: true, export: &saveExportOptions{}, fishInterval: time.Second})
 	p.startupCheck, p.startup, p.startupPassive = false, startupUpgrades, true
 	p.export.requested = false
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	out := p.analyze(ctx, heroAnalysis, <-jobs[heroAnalysis])
+	out := p.analyze(ctx, heroAnalysis, <-p.reads.jobs[heroAnalysis])
 	if out.err != nil || out.found || out.upgradesKnown {
 		t.Fatal("covered footer was treated as readable", out.err, out.found, out.upgradesKnown)
 	}
@@ -104,10 +96,10 @@ func TestStartupCoveredFooterContinues(t *testing.T) {
 		t.Fatal("covered footer blocked progression handoff")
 	}
 	p.nextCapture = time.Time{}
-	if err := p.capture(ctx, now.Add(13*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(13*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.accept(ctx, p.analyze(ctx, progressionAnalysis, <-jobs[progressionAnalysis]), p.frame.at); err != nil {
+	if err := p.accept(ctx, p.analyze(ctx, progressionAnalysis, <-p.reads.jobs[progressionAnalysis]), p.frame.at); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(p.frame.at)
@@ -155,7 +147,7 @@ func TestStartupModeConfirmationDoesNotInventZone(t *testing.T) {
 	if err := p.accept(ctx, observation{kind: progressionAnalysis, frame: p.frame, progression: progressionState{Known: true, Enabled: true}}, p.frame.at); err != nil {
 		t.Fatal(err)
 	}
-	if p.state[progressionAnalysis].progression.Zone != 0 || p.progression.pending != nil || p.progression.seen {
+	if p.reads.latest[progressionAnalysis].progression.Zone != 0 || p.progression.pending != nil || p.progression.seen {
 		t.Fatal("mode confirmation became fake combat evidence")
 	}
 	p.plan(p.frame.at)

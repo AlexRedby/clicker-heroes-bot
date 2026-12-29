@@ -178,10 +178,10 @@ func TestViewportContextFollowsOnlyTheVerifiedFrame(t *testing.T) {
 		},
 		window: func() string { return window },
 	}, pipelineOptions{windowed: true, fishInterval: time.Second})
-	now, jobs := time.Now(), mercenaryRecoveryJobs()
+	now := time.Now()
 	capture := func() gameContext {
 		t.Helper()
-		if err := p.capture(t.Context(), now, jobs); err != nil {
+		if err := p.capture(t.Context(), now); err != nil {
 			t.Fatal(err)
 		}
 		now = now.Add(time.Second)
@@ -225,19 +225,15 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 	p.input.capture = func() (image.Image, error) { return &viewportImage{Image: screen, geometry: g}, nil }
 	p.readers.window = func() string { return "game" }
 	p.readers.context = func(image.Image) (gameContext, error) { return gameContext{known: true, bounds: screen.Bounds()}, nil }
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	old := p.frame
 	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
 	g.Scene.Bounds = g.Scene.Bounds.Add(image.Pt(20, 0))
 	g.ROI = g.ROI.Add(image.Pt(20, 0))
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if p.layout == old.layout || len(p.queue) != 0 || p.frame.context.geometry != g {
@@ -246,13 +242,13 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 	if err := p.accept(context.Background(), observation{kind: fishAnalysis, frame: old, found: true, point: image.Pt(5, 5)}, now); err != nil {
 		t.Fatal(err)
 	}
-	if p.state[fishAnalysis].found {
+	if p.reads.latest[fishAnalysis].found {
 		t.Fatal("stale fish survived movement")
 	}
 	old = p.frame
 	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
 	g.Scene.DPI = 144
-	if err := p.capture(context.Background(), now.Add(2*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if p.layout == old.layout || len(p.queue) != 0 || p.frame.context.geometry != g {
@@ -260,7 +256,7 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 	}
 	// A second native identity check after capture must reject a focus race.
 	p.readers.window = func() string { return "other" }
-	if err := p.capture(context.Background(), now.Add(3*time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if p.controls.isPaused() || p.frame.context.known || len(p.queue) != 0 {

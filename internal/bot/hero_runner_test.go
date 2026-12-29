@@ -56,10 +56,10 @@ func TestHeroRunner(t *testing.T) {
 					after.level = 101
 				}
 				if scenario == "bauble obstruction" {
-					p.state[fishAnalysis] = observation{kind: fishAnalysis, frame: after.frame, bauble: &before.button}
+					p.reads.latest[fishAnalysis] = observation{kind: fishAnalysis, frame: after.frame, bauble: &before.button}
 				}
 				if scenario == "fish obstruction" {
-					p.state[fishAnalysis] = observation{kind: fishAnalysis, frame: after.frame, found: true}
+					p.reads.latest[fishAnalysis] = observation{kind: fishAnalysis, frame: after.frame, found: true}
 				}
 				if attempt == 5 && (scenario == "stale final failure" || scenario == "stale final success") {
 					controls.toggle()

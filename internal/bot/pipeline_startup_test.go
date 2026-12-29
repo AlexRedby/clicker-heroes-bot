@@ -36,29 +36,21 @@ func TestStartupPipelineHandoff(t *testing.T) {
 	if p.startup != startupHeroes || p.export.requested || p.ancient.plan != nil || p.controls.isPaused() {
 		t.Fatal("reset did not defer Ancient export for startup")
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now = now.Add(time.Second)
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	job := <-jobs[heroAnalysis]
-	if job.startup != startupHeroes || len(jobs[exportAnalysis]) != 0 || len(jobs[skillAnalysis]) != 0 {
+	job := <-p.reads.jobs[heroAnalysis]
+	if job.startup != startupHeroes || len(p.reads.jobs[exportAnalysis]) != 0 || len(p.reads.jobs[skillAnalysis]) != 0 {
 		t.Fatal("wrong startup worker scheduling")
 	}
-	frame.id++
-	frame.at = now.Add(time.Second)
-	p.frame = frame
-	now = frame.at
 	// Positive DPS alone must not allow export or finish the affordable sweep.
-	frame = p.frame
+	frame = job.frame
 	hero := heroObservation{frame: frame, startup: true, passiveReady: true}
-	if err := p.accept(ctx, observation{kind: heroAnalysis, startup: startupHeroes, frame: frame, hero: hero}, now); err != nil {
+	if err := p.accept(ctx, observation{kind: heroAnalysis, readID: job.readID, startup: job.startup, frame: frame, hero: hero}, now); err != nil {
 		t.Fatal(err)
 	}
-	p.state[progressionAnalysis] = observation{frame: frame, progression: progressionState{Known: true, Enabled: true}}
+	p.reads.latest[progressionAnalysis] = observation{frame: frame, progression: progressionState{Known: true, Enabled: true}}
 	p.plan(now)
 	if p.startup != startupHeroes || p.export.requested {
 		t.Fatal("one passive hero completed startup")
@@ -77,10 +69,10 @@ func TestStartupPipelineHandoff(t *testing.T) {
 	// Use the real footer reader from a shared capture. No new screenshot or quantity OCR.
 	now = now.Add(time.Second)
 	p.nextCapture = time.Time{}
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	job = <-jobs[heroAnalysis]
+	job = <-p.reads.jobs[heroAnalysis]
 	if job.startup != startupUpgrades {
 		t.Fatal("wrong footer stage", job.startup)
 	}
@@ -143,7 +135,7 @@ func TestStartupF8FishAndModal(t *testing.T) {
 	p.startupCheck = false
 	p.export.requested = false
 	p.hero.startStartup()
-	p.state[heroAnalysis] = observation{frame: f, hero: heroObservation{frame: f, startup: true}}
+	p.reads.latest[heroAnalysis] = observation{frame: f, hero: heroObservation{frame: f, startup: true}}
 	p.plan(now)
 	if _, ok := p.queue[clickMonster]; !ok {
 		t.Fatal("zero-DPS startup cannot earn gold")
@@ -160,7 +152,7 @@ func TestStartupF8FishAndModal(t *testing.T) {
 	}
 	p.frame.context = f.context
 	p.startupPassive = true
-	p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Known: true, Enabled: false, Zone: 1}}
+	p.reads.latest[progressionAnalysis] = observation{frame: f, progression: progressionState{Known: true, Enabled: false, Zone: 1}}
 	p.plan(now)
 	if _, ok := p.queue[enableProgression]; !ok || p.export.requested {
 		t.Fatal("early progression did not enable before export")
@@ -191,14 +183,10 @@ func TestStartupInitialCaptureWithoutZoneOCR(t *testing.T) {
 	c := gameContext{known: true, heroes: true, bounds: screen.Bounds(), window: "game"}
 	now := time.Now()
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }}, pipelineOptions{heroes: true, fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	if p.startupCheck || p.startup != startupHeroes || len(jobs[heroAnalysis]) != 1 || len(jobs[ascensionAnalysis]) != 0 || len(jobs[exportAnalysis]) != 0 {
+	if p.startupCheck || p.startup != startupHeroes || len(p.reads.jobs[heroAnalysis]) != 1 || len(p.reads.jobs[ascensionAnalysis]) != 0 || len(p.reads.jobs[exportAnalysis]) != 0 {
 		t.Fatal("initial hero setup required zone OCR or export")
 	}
 }
@@ -253,14 +241,10 @@ func TestOrdinaryHeroUpgradeMaintenance(t *testing.T) {
 	c.window = "game"
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }}, pipelineOptions{heroes: true, fishInterval: time.Second})
 	p.startupCheck = false
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
-	job := <-jobs[heroAnalysis]
+	job := <-p.reads.jobs[heroAnalysis]
 	if !job.upgrades || job.startup != noStartup {
 		t.Fatal("periodic bulk check missing")
 	}
@@ -280,10 +264,10 @@ func TestOrdinaryHeroUpgradeMaintenance(t *testing.T) {
 		t.Fatal("maintenance restarted setup/export")
 	}
 	p.nextCapture = time.Time{}
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	next := <-jobs[heroAnalysis]
+	next := <-p.reads.jobs[heroAnalysis]
 	if next.upgrades {
 		t.Fatal("bulk OCR repeated immediately")
 	}

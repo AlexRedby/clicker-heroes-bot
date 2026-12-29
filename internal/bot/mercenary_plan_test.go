@@ -48,18 +48,14 @@ func TestPipelineMercenaryPlanReadsRosterOnce(t *testing.T) {
 		}
 		return screen, nil
 	}}, readers, pipelineOptions{mercenaries: true, fishInterval: time.Hour})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
 	captureAndAccept := func(at time.Time) {
 		t.Helper()
-		if err := p.capture(context.Background(), at, jobs); err != nil {
+		if err := p.capture(context.Background(), at); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[mercenaryAnalysis]:
+		case job := <-p.reads.jobs[mercenaryAnalysis]:
 			if err := p.accept(context.Background(), p.analyze(context.Background(), mercenaryAnalysis, job), at); err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +71,7 @@ func TestPipelineMercenaryPlanReadsRosterOnce(t *testing.T) {
 
 	for i, row := range rows {
 		now = now.Add(time.Second)
-		p.state[fishAnalysis] = observation{frame: p.frame, elapsed: time.Millisecond}
+		p.reads.latest[fishAnalysis] = observation{frame: p.frame, elapsed: time.Millisecond}
 		p.plan(now)
 		a, ok := p.nextAction(now)
 		if !ok || a.mercenary.step != claimAndOpenMercenaryQuest || a.point != row {
@@ -125,7 +121,7 @@ func TestPipelineMercenaryPlanReadsRosterOnce(t *testing.T) {
 		}
 	}
 
-	p.state[fishAnalysis] = observation{frame: p.frame, elapsed: time.Millisecond}
+	p.reads.latest[fishAnalysis] = observation{frame: p.frame, elapsed: time.Millisecond}
 	p.plan(now.Add(time.Second))
 	returnAction, ok := p.nextAction(now.Add(time.Second))
 	if !ok || returnAction.mercenary.step != returnToHeroes {

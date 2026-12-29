@@ -64,20 +64,22 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 			p.gildRefreshDue = now
 		}
 		p.gildMove.submitted(a.gildMove, now, nil)
-		p.gildJobFrame, p.nextGildRead = 0, time.Time{}
+		p.invalidateReads(gildRedistributionAnalysis)
+		p.nextGildRead = time.Time{}
 		clear(p.queue)
 		fmt.Printf("Gild action: %s for %s\n", gildActionLabel(a.gildMove.action), p.gildMove.plan.Target.Name)
 	case navigateGame:
 		p.navigation.nextAction = now.Add(time.Second)
 		p.navigation.report(a.navigation.String())
 		clear(p.queue)
-		p.state = [analysisCount]observation{}
+		clear(p.reads.latest[:])
 	case handleTranscension, handleSummon:
 		if done.acted {
 			p.prestige.exportsWithoutInput = 0
 		}
 		clear(p.queue)
-		p.prestige.jobFrame, p.prestige.nextRead = 0, time.Time{}
+		p.invalidateReads(transcensionAnalysis)
+		p.prestige.nextRead = time.Time{}
 		p.prestige.outsider, p.prestige.confirmation = outsiderObservation{}, transcensionObservation{}
 		fmt.Printf("Transcension input submitted: stage=%d at (%d, %d)\n", p.prestige.stage(), a.point.X, a.point.Y)
 	case handleRelic:
@@ -90,7 +92,7 @@ func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	case handleExport:
 		p.export.sent(a, now)
 		clear(p.queue)
-		p.state = [analysisCount]observation{}
+		clear(p.reads.latest[:])
 	case handleAncient:
 		p.ancientActionSent(a, now)
 	case handleAscension:
@@ -161,15 +163,6 @@ func (a gameAction) settleDelay() time.Duration {
 	}
 }
 
-// Older results can still arrive from workers after input. Clear both the
-// accepted observations and their eligibility to be replaced by old frames.
-func (p *gamePipeline) invalidateReads(kinds ...analysisKind) {
-	for _, kind := range kinds {
-		p.barriers[kind] = p.frame.id + 1
-		p.state[kind] = observation{}
-	}
-}
-
 func (p *gamePipeline) pickupSent(a gameAction, now time.Time) {
 	if a.bauble {
 		p.baubleTarget = nil
@@ -198,11 +191,13 @@ func (p *gamePipeline) pickupSent(a gameAction, now time.Time) {
 
 func (p *gamePipeline) inputFailed(done actionResult, now time.Time) error {
 	if done.action.kind == handleGildRedistribution {
+		p.invalidateReads(gildRedistributionAnalysis)
 		p.gildMove.interrupt()
 		p.reportGildMove("input interrupted; checking current distribution")
 		return nil
 	}
 	if done.action.kind == handleTranscension || done.action.kind == handleSummon {
+		p.invalidateReads(transcensionAnalysis)
 		p.prestige.interrupt()
 		p.prestige.report("input failed; fresh receipt required: " + done.err.Error())
 		return nil
@@ -225,6 +220,7 @@ func (p *gamePipeline) inputFailed(done actionResult, now time.Time) error {
 	}
 	if errors.Is(done.err, errInputContext) {
 		p.ancient.fail("native window context changed during input")
+		p.invalidateReads(ancientAnalysis)
 		p.ancient.interrupt()
 		return nil
 	}

@@ -48,10 +48,6 @@ func TestRelicEquipmentThroughSharedQueue(t *testing.T) {
 	if err := p.acceptRelicSave(&ancientcalc.RelicPreview{Snapshot: relicEquipmentFixture()}, now); err != nil {
 		t.Fatal(err)
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	p.readers.window = func() string { return "game" }
 	act := func(step relicStep) {
 		t.Helper()
@@ -72,11 +68,11 @@ func TestRelicEquipmentThroughSharedQueue(t *testing.T) {
 		t.Helper()
 		screen = loadTestImage(t, path)
 		now = now.Add(time.Second)
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[relicAnalysis]:
+		case job := <-p.reads.jobs[relicAnalysis]:
 			if err := p.accept(ctx, p.analyze(ctx, relicAnalysis, job), now); err != nil {
 				t.Fatal(err)
 			}
@@ -299,14 +295,10 @@ func TestRelicEquipmentInitialSavePrecedesStartupAndCachedAncients(t *testing.T)
 	screen = loadTestImage(t, "../../testdata/relic-inventory.png")
 	c.heroes, c.relics, c.bounds = false, true, screen.Bounds()
 	p.relic.step, p.relic.lastInput = relicInspect, p.frame.id
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(ctx, now.Add(2*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[relicAnalysis]) != 1 || len(jobs[heroAnalysis]) != 0 {
+	if len(p.reads.jobs[relicAnalysis]) != 1 || len(p.reads.jobs[heroAnalysis]) != 0 {
 		t.Fatal("startup took capture ownership from relics")
 	}
 	// Outcome export also owns input/read scheduling before unfinished startup.
@@ -320,10 +312,10 @@ func TestRelicEquipmentInitialSavePrecedesStartupAndCachedAncients(t *testing.T)
 		t.Fatal("cached Ancient plan blocked batch outcome export", a, ok)
 	}
 	p.export.step, p.export.jobFrame, p.export.deadline = exportReadFile, 0, now.Add(time.Minute)
-	if err := p.capture(ctx, now.Add(4*time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(4*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[exportAnalysis]) != 1 {
+	if len(p.reads.jobs[exportAnalysis]) != 1 {
 		t.Fatal("startup blocked fresh outcome read")
 	}
 }
@@ -410,17 +402,13 @@ func TestRelicNotificationRequiresTwoCapturesAndReadonlyDoesNotEquip(t *testing.
 	for _, progression := range []bool{false, true} {
 		p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }}, pipelineOptions{progression: progression, export: &saveExportOptions{}, fishInterval: time.Second})
 		p.export.requested = false
-		jobs := make([]chan analysisJob, analysisCount)
-		for i := range jobs {
-			jobs[i] = make(chan analysisJob, 1)
-		}
-		if err := p.capture(context.Background(), now, jobs); err != nil {
+		if err := p.capture(context.Background(), now); err != nil {
 			t.Fatal(err)
 		}
 		if p.relic.notice {
 			t.Fatal("single notification capture triggered a visit")
 		}
-		if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+		if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		if p.relic.notice != progression {
@@ -563,15 +551,14 @@ func TestRelicDominatedJunkThroughSharedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.export.requested = false
-	jobs := mercenaryRecoveryJobs()
 	capture := func() {
 		t.Helper()
 		now = now.Add(time.Second)
-		if err := p.capture(context.Background(), now, jobs); err != nil {
+		if err := p.capture(context.Background(), now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[relicAnalysis]:
+		case job := <-p.reads.jobs[relicAnalysis]:
 			if err := p.accept(context.Background(), p.analyze(context.Background(), relicAnalysis, job), now); err != nil {
 				t.Fatal(err)
 			}
@@ -700,15 +687,11 @@ func TestRelicStartupOneJunkContinuesToHover(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.relic.step = relicInspect
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case job := <-jobs[relicAnalysis]:
+	case job := <-p.reads.jobs[relicAnalysis]:
 		if err := p.accept(ctx, p.analyze(ctx, relicAnalysis, job), now); err != nil {
 			t.Fatal(err)
 		}
@@ -774,12 +757,11 @@ func TestRelicTooltipHiddenPanelStillSchedulesRead(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }}, pipelineOptions{progression: true, fishInterval: time.Hour})
 	p.frame = gameFrame{id: 1, image: screen, at: now, context: c}
 	p.relic = relicPlanner{active: true, step: relicHover, lastInput: 1, cards: []image.Point{relicEquipmentPoint(screen, 1)}, snapshot: ancientcalc.RelicSnapshot{Items: []ancientcalc.Relic{{UID: 46, Level: "94", Rarity: 3, Bonuses: []ancientcalc.RelicBonus{{Type: 3, AncientID: 17, Level: "5.54"}}}}}, move: &ancientcalc.RelicSuggestion{UID: 46}, deadline: now.Add(time.Minute)}
-	jobs := mercenaryRecoveryJobs()
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case job := <-jobs[relicAnalysis]:
+	case job := <-p.reads.jobs[relicAnalysis]:
 		out := p.analyze(context.Background(), relicAnalysis, job)
 		if out.err != nil || out.relic.uid != 46 {
 			t.Fatalf("tooltip read failed: uid=%d error=%v", out.relic.uid, out.err)
@@ -871,8 +853,8 @@ func TestRelicEquipmentOutcomePreservesFirstRunStrategy(t *testing.T) {
 			t.Fatal("equipment outcome lost first-run identity or retained old combat/input evidence")
 		}
 		p.frame.id++
-		p.state[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Enabled: true, Zone: 132}}
-		p.ascension.observeProgress(p.state[progressionAnalysis].progression, 0, now, false)
+		p.reads.latest[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Enabled: true, Zone: 132}}
+		p.ascension.observeProgress(p.reads.latest[progressionAnalysis].progression, 0, now, false)
 		if !p.ascensionCandidate(now) || p.ascension.relicsChecked != verified {
 			t.Fatal("fresh progression could not resume first Ascension after relic equipment")
 		}
@@ -913,12 +895,8 @@ func TestRelicEquippedOnlyNotificationHoversWithoutAnalysis(t *testing.T) {
 			}
 			p.relic.sent(a, now)
 			delete(p.queue, handleRelic)
-			jobs := make([]chan analysisJob, analysisCount)
-			for i := range jobs {
-				jobs[i] = make(chan analysisJob, 1)
-			}
 			now = now.Add(time.Second)
-			if err := p.capture(context.Background(), now, jobs); err != nil {
+			if err := p.capture(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
 			p.planRelics(now)
@@ -941,7 +919,7 @@ func TestRelicEquippedOnlyNotificationHoversWithoutAnalysis(t *testing.T) {
 			}
 			screen = loadTestImage(t, "../../testdata/relic-equipped-tooltip.png")
 			now = now.Add(time.Second)
-			if err := p.capture(context.Background(), now, jobs); err != nil {
+			if err := p.capture(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
 			p.planRelics(now)
@@ -962,7 +940,7 @@ func TestRelicEquippedOnlyNotificationHoversWithoutAnalysis(t *testing.T) {
 			if p.relic.active || !p.save.relicAlertHandled || p.export.requested {
 				t.Fatal("notification did not complete on Heroes")
 			}
-			if len(jobs[relicAnalysis]) != 0 || len(jobs[exportAnalysis]) != 0 {
+			if len(p.reads.jobs[relicAnalysis]) != 0 || len(p.reads.jobs[exportAnalysis]) != 0 {
 				t.Fatal("notification-only visit scheduled unnecessary relic analysis or export")
 			}
 		})

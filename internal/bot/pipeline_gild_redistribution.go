@@ -34,7 +34,8 @@ func (p *gamePipeline) acceptGildSave(out exportResult, source gameFrame, now ti
 	}
 	p.gildMoving = false
 	p.gildRefreshDue = time.Time{}
-	p.gildJobFrame, p.nextGildRead = 0, time.Time{}
+	p.invalidateReads(gildRedistributionAnalysis)
+	p.nextGildRead = time.Time{}
 	if wasPending && out.gilds.MoveGilds == 0 && out.gilds.Target.ID != 0 {
 		p.reportGildMove("fresh save confirms all gilds on " + out.gilds.Target.Name)
 	} else if p.gildMove.reason != "" {

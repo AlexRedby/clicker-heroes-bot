@@ -18,7 +18,6 @@ import (
 // clicker reservation. Forecast workers never own input or ledger access.
 type timelapseRun struct {
 	budget          *rubyBudget
-	jobs, quickJobs chan analysisJob
 	resetZone       int
 	check           *timelapseCheck
 	nextOfferExport time.Time
@@ -129,8 +128,8 @@ func (p *gamePipeline) cancelTimelapseCheck() {
 		if t.check.waitingForPool || t.check.visit != nil {
 			p.clickers.endIdlePreparation()
 		}
-		discardWaitingJob(t.jobs)
-		discardWaitingJob(t.quickJobs)
+		discardWaitingJob(p.reads.jobs[timelapseAnalysis])
+		discardWaitingJob(p.reads.jobs[quickOfferAnalysis])
 		t.check = nil
 	}
 }
@@ -179,7 +178,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 			fmt.Println("Timelapse budget unavailable:", c.budgetErr)
 		}
 	}
-	if s.save == nil || t.jobs == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
+	if s.save == nil || p.reads.jobs[timelapseAnalysis] == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
 		return false
 	}
 	c.saveHash = s.saveHash
@@ -201,7 +200,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	o := p.options.export
 	c.save = s.save
 	t.check = c
-	replaceJob(t.jobs, analysisJob{frame: c.source, forecast: &timelapseJob{
+	replaceJob(p.reads.jobs[timelapseAnalysis], analysisJob{frame: c.source, forecast: &timelapseJob{
 		save: s.save, rate: p.metrics.returnRate.zonesPerHour(),
 		build: ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: t.preparationReserve(s.wallet, o.reserve), SkillRate: o.skillRate, Beyond8k: o.beyond8k},
 	}})
@@ -303,7 +302,7 @@ func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 	}
 	p.clickers.beginIdlePreparation(p.frame)
 	delete(p.queue, placeOwnedClicker)
-	p.state[autoClickerAnalysis] = observation{}
+	p.invalidateReads(autoClickerAnalysis)
 	p.nextClickerRead = time.Time{}
 	c.visit = &timelapseOfferVisit{preview: v, row: row, free: -1}
 	c.waitingForPool = true

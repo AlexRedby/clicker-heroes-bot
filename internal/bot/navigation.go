@@ -299,7 +299,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		}
 	case c.heroes:
 		needed = false
-	case c.outsiders && p.outsiderJobFrame != 0:
+	case c.outsiders && p.reads.pending[outsiderAnalysis] != 0:
 		needed = false
 	default:
 		needed = (p.options.heroes || p.options.progression || p.startupCheck || p.startup != noStartup || p.ancient.blocked && c.ancients) && !p.ancient.active && !p.relic.active && !p.mercenary.active && !p.export.active && !(p.export.requested && !p.startupCheck && (p.startup == noStartup || p.startup == startupSave)) && !p.ascension.active && !(c.ancients && p.ancient.plan != nil && !p.ancient.finished && !p.ancient.blocked && !p.firstAscensionRequired())

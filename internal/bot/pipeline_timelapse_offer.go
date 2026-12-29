@@ -108,7 +108,7 @@ func (p *gamePipeline) planTimelapseOffer(now time.Time) bool {
 
 func (p *gamePipeline) scheduleTimelapseOfferRead() {
 	t := p.options.timelapse
-	if t == nil || t.check == nil || t.check.visit == nil || t.jobs == nil {
+	if t == nil || t.check == nil || t.check.visit == nil || p.reads.jobs[timelapseAnalysis] == nil {
 		return
 	}
 	v := t.check.visit
@@ -136,7 +136,7 @@ func (p *gamePipeline) scheduleTimelapseOfferRead() {
 		return
 	}
 	v.job = f.id
-	replaceJob(t.jobs, job)
+	replaceJob(p.reads.jobs[timelapseAnalysis], job)
 }
 
 // The chooser worker sees only this visit's immutable inputs. It cannot
@@ -291,8 +291,8 @@ func (p *gamePipeline) timelapseOfferSent(a gameAction) {
 			v.step = readTimelapsePrice
 			// Reuse the exact Shop frame whose free asterisk was rechecked
 			// at dispatch. Never wait for this read before opening the chooser.
-			if t.quickJobs != nil && (v.preview.QuickAscension != nil || v.preview.steamReference != "") {
-				replaceJob(t.quickJobs, analysisJob{frame: a.frame})
+			if p.reads.jobs[quickOfferAnalysis] != nil && (v.preview.QuickAscension != nil || v.preview.steamReference != "") {
+				replaceJob(p.reads.jobs[quickOfferAnalysis], analysisJob{frame: a.frame})
 			}
 		}
 	}
@@ -339,7 +339,7 @@ func (p *gamePipeline) planTimelapseOfferExport(now time.Time) bool {
 		f.context.window == "" || p.fishTarget != nil || p.baubleTarget != nil {
 		return false
 	}
-	last := p.state[progressionAnalysis]
+	last := p.reads.latest[progressionAnalysis]
 	if last.progression.Zone < 1 || last.frame.context != f.context || last.frame.layout != f.layout ||
 		last.frame.at.After(now) || now.Sub(last.frame.at) > 10*time.Second ||
 		t.nextOfferZone == 0 || int64(last.progression.Zone) < t.nextOfferZone {

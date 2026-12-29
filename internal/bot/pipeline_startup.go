@@ -25,7 +25,7 @@ func (p *gamePipeline) beginStartup() {
 	p.startupExported, p.startupSkillsReady = false, false
 	p.nextUpgrades = time.Time{}
 	p.hero.startStartup()
-	p.state = [analysisCount]observation{}
+	clear(p.reads.latest[:])
 	clear(p.queue)
 	p.export.finish()
 	fmt.Println("startup: starting bounded hero skill setup")
@@ -47,7 +47,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 	}
 	// A final drag may finish at the deadline. Allow its settled capture and
 	// recognized footer one fixed grace period, never an unbounded retry.
-	pool := p.state[autoClickerAnalysis]
+	pool := p.reads.latest[autoClickerAnalysis]
 	noFooterClicker := !p.options.autoClickers || pool.frame.id != 0 && pool.clickerPool.known &&
 		(pool.clickerPool.available == 0 || pool.clickerPool.total <= 1) && autoClickerPoolStable(pool.frame.image, p.frame.image)
 	if p.startup == startupUpgrades && (p.clickers.upgrades || p.startupSkillsReady && noFooterClicker || now.After(p.startupDeadline) && !p.startupFooterGrace(now)) {
@@ -75,14 +75,14 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 		}
 		return true
 	}
-	progress := p.state[progressionAnalysis]
+	progress := p.reads.latest[progressionAnalysis]
 	if !p.options.progression || progress.progression.Known {
 		if p.startupPassive && p.startup == startupProgression && (!p.options.progression || progress.progression.Enabled) {
 			p.startup = noStartup
 			p.startupDeadline = time.Time{}
 			p.progression = progressionPlanner{}
 			p.hero.interrupt()
-			p.state = [analysisCount]observation{}
+			clear(p.reads.latest[:])
 			clear(p.queue)
 			if p.options.export != nil && !p.startupExported {
 				p.export.request(exportAllocation, "")
@@ -105,7 +105,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 			delete(p.queue, buyHeroUpgrades)
 			return true
 		}
-		out := p.state[heroAnalysis]
+		out := p.reads.latest[heroAnalysis]
 		if out.frame.id == 0 || p.hero.pending != nil || !p.hero.due(now) {
 			return true
 		}
@@ -117,7 +117,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 			p.enqueue(action, now)
 		} else {
 			p.hero.latest = heroObservation{}
-			p.state[heroAnalysis] = observation{}
+			p.reads.latest[heroAnalysis] = observation{}
 			p.hero.nextScan = now.Add(time.Second)
 		}
 	}
@@ -125,7 +125,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 }
 
 func (p *gamePipeline) startupFooterGrace(now time.Time) bool {
-	foot := p.state[heroAnalysis]
+	foot := p.reads.latest[heroAnalysis]
 	return p.startup == startupUpgrades && now.Before(p.startupDeadline.Add(2*time.Second)) &&
 		(p.hero.pending != nil && p.hero.pending.action.kind == scrollHeroes ||
 			foot.frame.id != 0 && now.Sub(foot.frame.at) < 2*time.Second && foot.upgradesKnown)
@@ -133,7 +133,7 @@ func (p *gamePipeline) startupFooterGrace(now time.Time) bool {
 
 // The footer pass buys upgrades unlocked by the bounded level sweep.
 func (p *gamePipeline) finishStartupUpgradePass(now time.Time) {
-	pool := p.state[autoClickerAnalysis]
+	pool := p.reads.latest[autoClickerAnalysis]
 	poolCurrent := pool.frame.id != 0 && pool.clickerPool.known && pool.frame.generation == p.frame.generation &&
 		pool.frame.layout == p.frame.layout && pool.frame.context == p.frame.context && autoClickerPoolStable(pool.frame.image, p.frame.image)
 	// A bulk upgrade purchase does not establish footer clicker placement.
@@ -144,9 +144,7 @@ func (p *gamePipeline) finishStartupUpgradePass(now time.Time) {
 		return
 	}
 	p.hero.interrupt()
-	p.state[heroAnalysis] = observation{}
-	p.barriers[heroAnalysis] = p.frame.id + 1
-	p.heroJobFrame = 0
+	p.invalidateReads(heroAnalysis)
 	if !p.clickers.upgrades {
 		p.clickers.noteFooterUnavailable()
 	}
@@ -154,8 +152,7 @@ func (p *gamePipeline) finishStartupUpgradePass(now time.Time) {
 	p.startup = startupProgression
 	fmt.Println("startup: waiting for progression")
 	p.startupDeadline = time.Time{}
-	p.state[progressionAnalysis] = observation{}
-	p.barriers[progressionAnalysis] = p.frame.id + 1
+	p.invalidateReads(progressionAnalysis)
 	p.nextProgression = time.Time{}
 	clear(p.queue)
 }
@@ -171,8 +168,7 @@ func (p *gamePipeline) retrySkillSetup(now time.Time) bool {
 	p.nextSkillSetup = time.Time{}
 	p.hero.startStartup()
 	p.hero.sweep.retry = 2
-	p.state[heroAnalysis] = observation{}
-	p.barriers[heroAnalysis], p.heroJobFrame = p.frame.id+1, 0
+	p.invalidateReads(heroAnalysis)
 	clear(p.queue)
 	fmt.Println("startup: revisiting incomplete skill rows after earning")
 	p.planStartup(now)
@@ -192,15 +188,14 @@ func startupAllows(kind actionKind, c gameContext) bool {
 	}
 }
 
-func (p *gamePipeline) scheduleStartupReads(now time.Time, jobs []chan analysisJob) {
+func (p *gamePipeline) scheduleStartupReads(now time.Time) {
 	c := p.frame.context
 	if bootstrapHeroes(c) {
 		if p.startup != startupProgression && p.heroReadDue(now) {
-			p.heroJobFrame = p.frame.id
-			replaceJob(jobs[heroAnalysis], analysisJob{frame: p.frame, startup: p.startup, heroBefore: p.hero.before(), sweep: p.hero.sweep})
+			p.reads.submit(heroAnalysis, analysisJob{frame: p.frame, startup: p.startup, heroBefore: p.hero.before(), sweep: p.hero.sweep})
 		}
 		if p.options.progression && !(p.options.ascension && p.ascension.firstRun) {
-			p.scheduleProgressionRead(now, jobs[progressionAnalysis], analysisJob{frame: p.frame, modeOnly: true}, 300*time.Millisecond)
+			p.scheduleProgressionRead(now, analysisJob{frame: p.frame, modeOnly: true}, 300*time.Millisecond)
 		}
 	}
 }
@@ -227,9 +222,7 @@ func (p *gamePipeline) advanceHeroStartup(out observation, now time.Time) {
 			p.startupDeadline = time.Time{}
 			fmt.Println("startup: skill setup sweep complete; seeking Buy Available Upgrades")
 		}
-		p.state[heroAnalysis] = observation{}
-		p.barriers[heroAnalysis] = p.frame.id + 1
-		p.heroJobFrame = 0
+		p.invalidateReads(heroAnalysis)
 		clear(p.queue)
 	}
 }

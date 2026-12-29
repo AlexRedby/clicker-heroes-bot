@@ -166,7 +166,7 @@ func (p *gamePipeline) outsiderSaveHash() string {
 }
 
 func (p *gamePipeline) outsiderReportCurrent() bool {
-	last := p.state[outsiderAnalysis]
+	last := p.reads.latest[outsiderAnalysis]
 	if !last.outsider.known || last.outsiderPlan.SaveHash != p.outsiderSaveHash() {
 		return false
 	}

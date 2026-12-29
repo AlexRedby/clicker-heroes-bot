@@ -29,21 +29,20 @@ func TestPipelineMercenaryRecoveryOrphanDuringStartup(t *testing.T) {
 			p.frame.context = gameContext{bounds: screen.Bounds(), window: "game"}
 			point := image.Pt(1700, 800)
 			p.fishTarget = &point
-			jobs := mercenaryRecoveryJobs()
 			now := time.Now()
-			if err := p.capture(context.Background(), now, jobs); err != nil {
+			if err := p.capture(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
 			if !p.frame.context.mercenaryDialog || p.fishTarget == nil || gameScreenVisible(p.frame.context) {
 				t.Fatalf("covered fish/context: %+v", p.frame.context)
 			}
 			select {
-			case <-jobs[fishAnalysis]:
+			case <-p.reads.jobs[fishAnalysis]:
 				t.Fatal("scanned an already known, covered fish")
 			default:
 			}
 			select {
-			case job := <-jobs[mercenaryAnalysis]:
+			case job := <-p.reads.jobs[mercenaryAnalysis]:
 				if err := p.accept(context.Background(), p.analyze(context.Background(), mercenaryAnalysis, job), now); err != nil {
 					t.Fatal(err)
 				}
@@ -57,7 +56,7 @@ func TestPipelineMercenaryRecoveryOrphanDuringStartup(t *testing.T) {
 			}
 			p.actionCompleted(actionResult{action: a, acted: true}, now)
 			now = now.Add(time.Second)
-			if err := p.capture(context.Background(), now, jobs); err != nil {
+			if err := p.capture(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
 			p.plan(now)
@@ -104,14 +103,6 @@ func TestMercenaryRecoveryDoesNotReplayAfterFocusLoss(t *testing.T) {
 	}
 }
 
-func mercenaryRecoveryJobs() []chan analysisJob {
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	return jobs
-}
-
 func TestPipelineMercenaryRecoveryRebuildsShiftedRoster(t *testing.T) {
 	if os.Getenv("REQUIRE_OCR_TESTS") == "" {
 		t.Skip("set REQUIRE_OCR_TESTS=1")
@@ -137,14 +128,13 @@ func TestPipelineMercenaryRecoveryRebuildsShiftedRoster(t *testing.T) {
 		},
 	}, pipelineOptions{mercenaries: true, fishInterval: time.Hour})
 	now := time.Now()
-	jobs := mercenaryRecoveryJobs()
 	capture := func() {
 		t.Helper()
-		if err := p.capture(context.Background(), now, jobs); err != nil {
+		if err := p.capture(context.Background(), now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[mercenaryAnalysis]:
+		case job := <-p.reads.jobs[mercenaryAnalysis]:
 			if err := p.accept(context.Background(), p.analyze(context.Background(), mercenaryAnalysis, job), now); err != nil {
 				t.Fatal(err)
 			}

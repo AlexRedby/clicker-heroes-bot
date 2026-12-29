@@ -139,20 +139,16 @@ func TestPendingTranscensionFeedExportPrecedesStartup(t *testing.T) {
 			if a, ok := p.nextAction(now); ok || clicks != 0 || ctl.Stage() != transcension.AwaitFeedReceipt {
 				t.Fatal("pending FEED allowed another action", a, ok, clicks, ctl.Stage())
 			}
-			jobs := make([]chan analysisJob, analysisCount)
-			for i := range jobs {
-				jobs[i] = make(chan analysisJob, 1)
-			}
-			if err := p.capture(ctx, time.Now(), jobs); err != nil {
+			if err := p.capture(ctx, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			if err := p.capture(ctx, time.Now(), jobs); err != nil {
+			if err := p.capture(ctx, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			if len(jobs[exportAnalysis]) != 1 || len(jobs[heroAnalysis]) != 0 || len(jobs[transcensionAnalysis]) != 0 {
-				t.Fatal("startup starved the receipt worker", len(jobs[exportAnalysis]), len(jobs[heroAnalysis]), len(jobs[transcensionAnalysis]))
+			if len(p.reads.jobs[exportAnalysis]) != 1 || len(p.reads.jobs[heroAnalysis]) != 0 || len(p.reads.jobs[transcensionAnalysis]) != 0 {
+				t.Fatal("startup starved the receipt worker", len(p.reads.jobs[exportAnalysis]), len(p.reads.jobs[heroAnalysis]), len(p.reads.jobs[transcensionAnalysis]))
 			}
-			result := p.analyze(ctx, exportAnalysis, <-jobs[exportAnalysis])
+			result := p.analyze(ctx, exportAnalysis, <-p.reads.jobs[exportAnalysis])
 			if result.err != nil || result.export.transcension == nil {
 				t.Fatal("receipt read", result.err)
 			}

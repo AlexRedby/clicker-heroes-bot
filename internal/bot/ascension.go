@@ -140,7 +140,7 @@ type ascensionPlanner struct {
 	fullCombatFailed               bool
 	relicsChecked                  bool // Advisory save check, not permission to move or salvage items.
 	step                           ascensionStep
-	lastInputFrame, jobFrame       uint64
+	lastInputFrame                 uint64
 	nextRead, nextAction, deadline time.Time
 	latest                         ascensionObservation
 	junkSalvaged                   bool
@@ -191,7 +191,6 @@ func (p *ascensionPlanner) invalidate() {
 	p.relicsChecked = false
 	p.lastObservation = time.Time{}
 	p.latest = ascensionObservation{}
-	p.jobFrame = 0
 }
 
 func (p *ascensionPlanner) observeProgress(s progressionState, wall int, now time.Time, fullCombatFailed bool) {
@@ -250,9 +249,7 @@ func (p *gamePipeline) planFirstAscension(now time.Time) bool {
 	if p.startup != noStartup || p.startupCheck {
 		p.startup, p.startupCheck = noStartup, false
 		p.hero.interrupt()
-		p.heroJobFrame = 0
-		p.state[heroAnalysis] = observation{}
-		p.barriers[heroAnalysis] = p.frame.id + 1
+		p.invalidateReads(heroAnalysis)
 		fmt.Println("first Ascension: boss 130 beaten; prioritizing Ascension over hero preparation")
 	}
 	p.progression.wantAction = false
@@ -261,7 +258,7 @@ func (p *gamePipeline) planFirstAscension(now time.Time) bool {
 			return true
 		}
 	}
-	if action, ok := p.ascension.unlock.action(); !spiral && ok && action.frame.id != 0 && action.frame.id >= p.barriers[heroAnalysis] && action.frame.context == p.frame.context && now.Sub(action.frame.at) <= heroReadMaxAge {
+	if action, ok := p.ascension.unlock.action(); !spiral && ok && action.frame.id != 0 && action.frame.id >= p.reads.minFrame[heroAnalysis] && action.frame.context == p.frame.context && now.Sub(action.frame.at) <= heroReadMaxAge {
 		action.unlock = true
 		p.enqueue(action, now)
 	} else if !spiral && (p.ascension.unlock.unavailable || p.ascension.unlock.ready) {
@@ -270,7 +267,7 @@ func (p *gamePipeline) planFirstAscension(now time.Time) bool {
 			p.enqueue(action, now)
 		}
 	}
-	progress := p.state[progressionAnalysis]
+	progress := p.reads.latest[progressionAnalysis]
 	if p.options.progression && progress.progression.Known && !progress.progression.Enabled && p.progression.pending == nil && !now.Before(p.progression.nextAttempt) {
 		p.enqueue(gameAction{kind: enableProgression, frame: progress.frame, progression: progress.progression}, now)
 	}
@@ -282,11 +279,11 @@ func (p *gamePipeline) ascensionCandidate(now time.Time) bool {
 	if p.ascension.due(now, p.options.ascensionStall) {
 		return true
 	}
-	progress := p.state[progressionAnalysis]
+	progress := p.reads.latest[progressionAnalysis]
 	return p.ascension.firstRun && !p.ascension.active && !now.Before(p.ascension.nextCheck) &&
 		!p.startupCheck && p.frame.context.heroes &&
 		progress.progression.Known && progress.progression.Zone > 130 &&
-		progress.frame.id != 0 && progress.frame.id <= p.frame.id && progress.frame.id >= p.barriers[progressionAnalysis] &&
+		progress.frame.id != 0 && progress.frame.id <= p.frame.id && progress.frame.id >= p.reads.minFrame[progressionAnalysis] &&
 		progress.frame.generation == p.generation && progress.frame.layout == p.layout && progress.frame.context == p.frame.context &&
 		!progress.frame.at.After(now) && now.Sub(progress.frame.at) <= 10*time.Second &&
 		p.ascension.lastObservation.Equal(progress.frame.at)

@@ -200,7 +200,7 @@ func TestObscuredOverlaysSuppressInput(t *testing.T) {
 			p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) {
 				return screen, nil
 			}}, pipelineReaders{context: recognizedGame}, pipelineOptions{fishInterval: time.Second})
-			if err := p.capture(t.Context(), now, mercenaryRecoveryJobs()); err != nil {
+			if err := p.capture(t.Context(), now); err != nil {
 				t.Fatal(err)
 			}
 			target := vision.Rect(screen, image.Rect(700, 240, 701, 241)).Min
@@ -221,7 +221,6 @@ func TestRubyShopRecoverySequence(t *testing.T) {
 		capture: func() (image.Image, error) { return screen, nil },
 		click:   func(pt image.Point) error { clicks = append(clicks, pt); return nil },
 	}, pipelineReaders{context: recognizedGame, window: func() string { return "game" }}, pipelineOptions{heroes: true, progression: true, skills: true, fishInterval: time.Second})
-	jobs := mercenaryRecoveryJobs()
 	target := image.Pt(100, 100)
 	var last gameAction
 	for i, step := range []struct {
@@ -239,7 +238,7 @@ func TestRubyShopRecoverySequence(t *testing.T) {
 		}
 		screen = compactCrop(raw, roi)
 		now = now.Add(2 * time.Second)
-		if err := p.capture(t.Context(), now, jobs); err != nil {
+		if err := p.capture(t.Context(), now); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {

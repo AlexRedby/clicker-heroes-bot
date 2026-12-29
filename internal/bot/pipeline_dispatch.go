@@ -265,7 +265,7 @@ func (p *gamePipeline) recheckAction(a *gameAction, now time.Time) bool {
 		}
 		p.progression.wantAction = false
 	case castSkill:
-		skills := p.state[skillAnalysis].skills
+		skills := p.reads.latest[skillAnalysis].skills
 		return p.skill.pending == nil && a.key > 0 && a.key <= len(skills) && skills[a.key-1].Known && skills[a.key-1].Ready
 	case handleMercenary:
 		if p.mercenary.pending == nil && p.mercenary.latest.frame.id == a.frame.id && mercenaryActionStable(*a, p.frame) {
@@ -273,7 +273,7 @@ func (p *gamePipeline) recheckAction(a *gameAction, now time.Time) bool {
 		}
 		if a.mercenary.scroll() && p.mercenary.pending == nil {
 			p.mercenary.roster = nil
-			p.barriers[mercenaryAnalysis] = p.frame.id
+			p.reads.minFrame[mercenaryAnalysis] = p.frame.id
 		}
 		p.expireAction(a.kind, now)
 		p.mercenary.nextScan = now

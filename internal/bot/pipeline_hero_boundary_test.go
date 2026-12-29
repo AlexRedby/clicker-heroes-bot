@@ -28,7 +28,7 @@ func TestPipelineOCRTimeoutRetriesFreshFrameOnce(t *testing.T) {
 		if kind == heroAnalysis {
 			next = p.hero.nextScan
 		}
-		if err != nil && (p.state[kind].frame.id != 0 || p.barriers[kind] <= p.frame.id) {
+		if err != nil && (p.reads.latest[kind].frame.id != 0 || p.reads.minFrame[kind] <= p.frame.id) {
 			t.Fatalf("failed %v result allowed a stale read", kind)
 		}
 		return next.Sub(now)
@@ -69,54 +69,50 @@ func TestPipelineTimeoutReschedulesSameRead(t *testing.T) {
 		pipelineReaders{context: func(image.Image) (gameContext, error) { return f.context, nil }},
 		pipelineOptions{heroes: true, progression: true, fishInterval: time.Second})
 	p.startupCheck = false
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	capture := func(now time.Time) {
 		t.Helper()
-		if err := p.capture(t.Context(), now, jobs); err != nil {
+		if err := p.capture(t.Context(), now); err != nil {
 			t.Fatal(err)
 		}
-		if len(jobs[skillAnalysis]) == 0 {
+		if len(p.reads.jobs[skillAnalysis]) == 0 {
 			t.Fatal("missing shared skill frame")
 		}
-		skill := <-jobs[skillAnalysis]
+		skill := <-p.reads.jobs[skillAnalysis]
 		if err := p.accept(t.Context(), observation{kind: skillAnalysis, frame: skill.frame}, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	now := f.at
 	capture(now)
-	if len(jobs[heroAnalysis]) == 0 || len(jobs[progressionAnalysis]) == 0 {
+	if len(p.reads.jobs[heroAnalysis]) == 0 || len(p.reads.jobs[progressionAnalysis]) == 0 {
 		t.Fatal("initial reads not scheduled")
 	}
-	hero, zone := <-jobs[heroAnalysis], <-jobs[progressionAnalysis]
+	hero, zone := <-p.reads.jobs[heroAnalysis], <-p.reads.jobs[progressionAnalysis]
 	if !hero.upgrades || zone.modeOnly {
 		t.Fatal("expected ordinary upgrade and numeric zone reads")
 	}
 	capture(now.Add(2500 * time.Millisecond))
-	if len(jobs[progressionAnalysis]) != 0 {
+	if len(p.reads.jobs[progressionAnalysis]) != 0 {
 		t.Error("queued duplicate zone OCR while the worker was busy")
 	}
 	now = now.Add(3 * time.Second)
 	for _, out := range []observation{
-		{kind: heroAnalysis, frame: hero.frame, upgrades: true, err: context.DeadlineExceeded},
-		{kind: progressionAnalysis, frame: zone.frame, err: context.DeadlineExceeded},
+		{kind: heroAnalysis, frame: hero.frame, readID: hero.readID, upgrades: true, err: context.DeadlineExceeded},
+		{kind: progressionAnalysis, frame: zone.frame, readID: zone.readID, err: context.DeadlineExceeded},
 	} {
 		if err := p.accept(t.Context(), out, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	capture(now.Add(time.Second))
-	if len(jobs[heroAnalysis]) != 0 || len(jobs[progressionAnalysis]) != 0 {
+	if len(p.reads.jobs[heroAnalysis]) != 0 || len(p.reads.jobs[progressionAnalysis]) != 0 {
 		t.Error("scheduled OCR before the retry delay")
 	}
 	capture(now.Add(2 * time.Second))
-	if len(jobs[heroAnalysis]) == 0 || len(jobs[progressionAnalysis]) == 0 {
+	if len(p.reads.jobs[heroAnalysis]) == 0 || len(p.reads.jobs[progressionAnalysis]) == 0 {
 		t.Fatal("missing fresh retry")
 	}
-	hero, zone = <-jobs[heroAnalysis], <-jobs[progressionAnalysis]
+	hero, zone = <-p.reads.jobs[heroAnalysis], <-p.reads.jobs[progressionAnalysis]
 	if !hero.upgrades || zone.modeOnly || hero.frame.id != p.frame.id || zone.frame.id != p.frame.id {
 		t.Fatalf("wrong retry job: upgrades=%v modeOnly=%v hero=%d zone=%d now=%d", hero.upgrades, zone.modeOnly, hero.frame.id, zone.frame.id, p.frame.id)
 	}
@@ -126,14 +122,14 @@ func TestPipelineTimeoutReschedulesSameRead(t *testing.T) {
 	p.controls.toggle()
 	p.reset(p.controls.snapshot())
 	capture(now.Add(3 * time.Second))
-	if len(jobs[progressionAnalysis]) != 1 {
+	if len(p.reads.jobs[progressionAnalysis]) != 1 {
 		t.Fatal("a cancelled zone read blocked the next run")
 	}
-	fresh := <-jobs[progressionAnalysis]
-	if err := p.accept(t.Context(), observation{kind: progressionAnalysis, frame: zone.frame, err: context.DeadlineExceeded}, now.Add(3*time.Second)); err != nil {
+	fresh := <-p.reads.jobs[progressionAnalysis]
+	if err := p.accept(t.Context(), observation{kind: progressionAnalysis, frame: zone.frame, readID: zone.readID, err: context.DeadlineExceeded}, now.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if fresh.frame.generation == zone.frame.generation || p.progressionJobFrame != fresh.frame.id || p.state[progressionAnalysis].err != nil {
+	if fresh.frame.generation == zone.frame.generation || p.reads.pending[progressionAnalysis] != fresh.readID || p.reads.latest[progressionAnalysis].err != nil {
 		t.Fatal("late timeout affected the new read after resume")
 	}
 }

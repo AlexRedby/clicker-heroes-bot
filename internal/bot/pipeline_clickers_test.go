@@ -17,16 +17,12 @@ func TestAutoClickerSharedPipeline(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { captures++; return screen, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }, autoClickers: func(context.Context, gameFrame) (autoClickerPool, error) {
 		return autoClickerPool{known: true, available: 3, total: 3}, nil
 	}}, pipelineOptions{heroes: true, autoClickers: true, fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
-	poolJob := <-jobs[autoClickerAnalysis]
-	heroJob := <-jobs[heroAnalysis]
-	fishJob := <-jobs[fishAnalysis]
+	poolJob := <-p.reads.jobs[autoClickerAnalysis]
+	heroJob := <-p.reads.jobs[heroAnalysis]
+	fishJob := <-p.reads.jobs[fishAnalysis]
 	if captures != 1 || poolJob.frame.image != heroJob.frame.image || poolJob.frame.id != fishJob.frame.id {
 		t.Fatal("clicker recognition did not share capture")
 	}
@@ -74,8 +70,8 @@ func TestAutoClickerFooterPriorityAndF8(t *testing.T) {
 	}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
 	p.frame, p.layout, p.startup, p.startupCheck = frame, 1, startupUpgrades, false
-	p.state[autoClickerAnalysis] = observation{frame: frame, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
-	p.state[heroAnalysis] = observation{frame: frame, startup: startupUpgrades, found: true, point: point}
+	p.reads.latest[autoClickerAnalysis] = observation{frame: frame, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
+	p.reads.latest[heroAnalysis] = observation{frame: frame, startup: startupUpgrades, found: true, point: point}
 	p.plan(now)
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerUpgrades {
@@ -121,14 +117,10 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 			}, pipelineOptions{heroes: true, autoClickers: true, progression: true, export: &saveExportOptions{}, fishInterval: time.Second})
 			p.startup, p.startupCheck, p.startupPassive = startupUpgrades, false, true
 			p.export.requested = false
-			jobs := make([]chan analysisJob, analysisCount)
-			for i := range jobs {
-				jobs[i] = make(chan analysisJob, 1)
-			}
-			if err := p.capture(ctx, now, jobs); err != nil {
+			if err := p.capture(ctx, now); err != nil {
 				t.Fatal(err)
 			}
-			poolJob, heroJob := <-jobs[autoClickerAnalysis], <-jobs[heroAnalysis]
+			poolJob, heroJob := <-p.reads.jobs[autoClickerAnalysis], <-p.reads.jobs[heroAnalysis]
 			if poolJob.frame.id != heroJob.frame.id {
 				t.Fatal("pool and footer used different frames")
 			}
@@ -159,13 +151,13 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 			} else {
 				ackAt = now.Add(6 * time.Second)
 			}
-			if err := p.capture(ctx, ackAt, jobs); err != nil {
+			if err := p.capture(ctx, ackAt); err != nil {
 				t.Fatal(err)
 			}
-			if !tc.resumeF8 && len(jobs[heroAnalysis]) != 0 {
+			if !tc.resumeF8 && len(p.reads.jobs[heroAnalysis]) != 0 {
 				t.Fatal("stale footer unexpectedly scheduled a hero read")
 			}
-			poolJob = <-jobs[autoClickerAnalysis]
+			poolJob = <-p.reads.jobs[autoClickerAnalysis]
 			if err := p.accept(ctx, p.analyze(ctx, autoClickerAnalysis, poolJob), ackAt); err != nil {
 				t.Fatal(err)
 			}
@@ -182,10 +174,10 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 					t.Fatal("stale footer action ran before a fresh footer read")
 				}
 				readAt := ackAt.Add(time.Second)
-				if err := p.capture(ctx, readAt, jobs); err != nil {
+				if err := p.capture(ctx, readAt); err != nil {
 					t.Fatal(err)
 				}
-				heroJob = <-jobs[heroAnalysis]
+				heroJob = <-p.reads.jobs[heroAnalysis]
 				if err := p.accept(ctx, p.analyze(ctx, heroAnalysis, heroJob), readAt); err != nil {
 					t.Fatal(err)
 				}
@@ -201,10 +193,10 @@ func TestAutoClickerFooterStartupHandoff(t *testing.T) {
 				t.Fatal("footer pass did not wait for progression")
 			}
 			modeAt := ackAt.Add(time.Second)
-			if err := p.capture(ctx, modeAt, jobs); err != nil {
+			if err := p.capture(ctx, modeAt); err != nil {
 				t.Fatal(err)
 			}
-			modeJob := <-jobs[progressionAnalysis]
+			modeJob := <-p.reads.jobs[progressionAnalysis]
 			if modeJob.frame.id != p.frame.id {
 				t.Fatal("progression was not read from a fresh frame")
 			}
@@ -224,31 +216,39 @@ func TestAutoClickerPlacementWaitsForFreshPool(t *testing.T) {
 	screen := image.NewRGBA(image.Rect(0, 0, 1280, 720))
 	frame := gameFrame{id: 10, at: now, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{autoClickers: true})
-	p.frame, p.clickerJobFrame = frame, frame.id
+	p.frame = frame
+	read := func() observation {
+		t.Helper()
+		if !p.reads.submit(autoClickerAnalysis, analysisJob{frame: p.frame}) {
+			t.Fatal("pool read was not scheduled")
+		}
+		job := <-p.reads.jobs[autoClickerAnalysis]
+		return observation{kind: autoClickerAnalysis, frame: job.frame, readID: job.readID, clickerPool: autoClickerPool{known: true, total: 1}}
+	}
+	before := read()
 	cmd := autoClickerCommand{frame: frame, pool: autoClickerPool{known: true, available: 1, total: 1}, target: autoClickerMonster, point: image.Pt(960, 360)}
 	p.clickers.sent(cmd, now)
 	p.actionCompleted(actionResult{action: gameAction{kind: placeOwnedClicker, frame: frame, point: cmd.point, clicker: cmd}, acted: true}, now)
 
-	observe := func() {
+	observe := func(out observation) {
 		t.Helper()
-		out := observation{kind: autoClickerAnalysis, frame: p.frame, clickerPool: autoClickerPool{known: true, total: 1}}
 		if err := p.accept(t.Context(), out, p.frame.at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	observe()
-	if p.clickerJobFrame != 0 || p.state[autoClickerAnalysis].frame.id != 0 || p.clickers.lastPoolFrame.id != 0 || !p.nextClickerRead.IsZero() {
+	observe(before)
+	if p.reads.pending[autoClickerAnalysis] != 0 || p.reads.latest[autoClickerAnalysis].frame.id != 0 || p.clickers.lastPoolFrame.id != 0 || !p.nextClickerRead.IsZero() {
 		t.Errorf("pre-placement result affected the pool or the next check: frame=%d, next=%v", p.clickers.lastPoolFrame.id, p.nextClickerRead)
 	}
 	p.frame.id++
 	p.frame.at = p.clickers.afterAt.Add(-time.Millisecond)
-	observe()
+	observe(read())
 	if p.clickers.pending == nil || p.nextClickerRead.After(p.frame.at.Add(time.Second)) {
 		t.Errorf("an unsettled frame delayed placement confirmation: pending=%v, next=%v", p.clickers.pending != nil, p.nextClickerRead)
 	}
 	p.frame.id++
 	p.frame.at = now.Add(time.Second)
-	observe()
+	observe(read())
 	if p.clickers.pending != nil || p.nextClickerRead != p.frame.at.Add(5*time.Minute) {
 		t.Fatal("fresh empty pool did not confirm the last placement and resume periodic checks")
 	}
@@ -352,7 +352,7 @@ func TestStartupBulkWaitsForFooterPool(t *testing.T) {
 			p.frame, p.layout, p.generation = f, f.layout, f.generation
 			p.startup, p.startupCheck, p.startupPassive = startupUpgrades, false, true
 			footer := observation{frame: f, startup: startupUpgrades, found: true, upgradesKnown: true, point: point}
-			p.state[heroAnalysis] = footer
+			p.reads.latest[heroAnalysis] = footer
 			p.plan(now)
 			a, ok := p.nextAction(now)
 			if !ok || a.kind != buyHeroUpgrades {
@@ -369,7 +369,7 @@ func TestStartupBulkWaitsForFooterPool(t *testing.T) {
 				draw.Draw(s, autoClickerCountRegion(s), image.NewUniform(color.Black), image.Point{}, draw.Src)
 				poolFrame.image = s
 			}
-			p.state[autoClickerAnalysis] = observation{frame: poolFrame, clickerPool: tc.pool}
+			p.reads.latest[autoClickerAnalysis] = observation{frame: poolFrame, clickerPool: tc.pool}
 			p.actionCompleted(actionResult{action: a, acted: true}, now)
 			if !tc.hold {
 				if p.startup != startupProgression {
@@ -385,7 +385,7 @@ func TestStartupBulkWaitsForFooterPool(t *testing.T) {
 				f.id++
 				f.at = now.Add(time.Duration(i) * time.Second)
 				p.frame, footer.frame = f, f
-				p.state[heroAnalysis] = footer
+				p.reads.latest[heroAnalysis] = footer
 				p.plan(f.at)
 				if a, ok := p.nextAction(f.at); ok && a.kind != clickMonster || p.startupDeadline != deadline || p.startup != startupUpgrades {
 					t.Fatal("waiting pool repeated upgrade input or changed deadline")
@@ -403,8 +403,8 @@ func TestStartupBulkWaitsForFooterPool(t *testing.T) {
 				}
 				return
 			}
-			p.state[autoClickerAnalysis] = observation{frame: f, clickerPool: pool}
-			p.state[heroAnalysis] = footer
+			p.reads.latest[autoClickerAnalysis] = observation{frame: f, clickerPool: pool}
+			p.reads.latest[heroAnalysis] = footer
 			p.plan(f.at)
 			a, ok = p.nextAction(f.at)
 			if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerUpgrades || a.point != point {
@@ -431,8 +431,8 @@ func TestAutoClickerFooterPendingAfterMonsterFailure(t *testing.T) {
 	}, pipelineOptions{heroes: true, autoClickers: true})
 	p.frame, p.startup, p.startupCheck = f, startupUpgrades, false
 	p.clickers.blocked = true
-	p.state[autoClickerAnalysis] = observation{frame: f, clickerPool: pool}
-	p.state[heroAnalysis] = observation{frame: f, startup: startupUpgrades, found: true, upgradesKnown: true, point: point}
+	p.reads.latest[autoClickerAnalysis] = observation{frame: f, clickerPool: pool}
+	p.reads.latest[heroAnalysis] = observation{frame: f, startup: startupUpgrades, found: true, upgradesKnown: true, point: point}
 	p.plan(now)
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerUpgrades {
@@ -440,15 +440,11 @@ func TestAutoClickerFooterPendingAfterMonsterFailure(t *testing.T) {
 	}
 	p.clickers.sent(a.clicker, now)
 	p.actionCompleted(actionResult{action: a, acted: true}, now)
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	readAt := now.Add(time.Second)
-	if err := p.capture(context.Background(), readAt, jobs); err != nil {
+	if err := p.capture(context.Background(), readAt); err != nil {
 		t.Fatal(err)
 	}
-	job := <-jobs[autoClickerAnalysis]
+	job := <-p.reads.jobs[autoClickerAnalysis]
 	if err := p.accept(context.Background(), p.analyze(context.Background(), autoClickerAnalysis, job), readAt); err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +477,7 @@ func TestAutoClickerVisibleFooterBeforeHeroSetup(t *testing.T) {
 	if out.err != nil || !out.found || out.clickerPool.available != 2 {
 		t.Fatalf("shared pool/footer read: %+v", out)
 	}
-	p.state[autoClickerAnalysis] = out
+	p.reads.latest[autoClickerAnalysis] = out
 	p.planAutoClickers(now)
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerUpgrades {
@@ -507,7 +503,7 @@ func TestAutoClickerVisibleFooterBeforeHeroSetup(t *testing.T) {
 	}
 	p.clickers.upgrades, p.clickers.footerAttempted = true, true
 	out.found, out.clickerPool.available = false, 1
-	p.state[autoClickerAnalysis] = out
+	p.reads.latest[autoClickerAnalysis] = out
 	p.planAutoClickers(now)
 	a, ok = p.nextAction(now)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerMonster {
@@ -564,7 +560,7 @@ func TestAutoClickerPlanningRejectsStalePoolContext(t *testing.T) {
 		p.frame = f
 		before := f
 		mutation(&before)
-		p.state[autoClickerAnalysis] = observation{frame: before, clickerPool: autoClickerPool{known: true, available: 3, total: 3}}
+		p.reads.latest[autoClickerAnalysis] = observation{frame: before, clickerPool: autoClickerPool{known: true, available: 3, total: 3}}
 		p.planAutoClickers(f.at)
 		if _, exists := p.queue[placeOwnedClicker]; exists {
 			t.Fatal("pool OCR from another frame context authorized placement")

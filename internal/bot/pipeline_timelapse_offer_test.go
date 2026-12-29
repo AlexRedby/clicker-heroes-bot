@@ -126,16 +126,16 @@ func TestTimelapseOfferChooserReplay(t *testing.T) {
 				preview.State.RunHighestFinished = nil
 			}
 			visit := &timelapseOfferVisit{preview: &preview, row: preview.Forecast.Rows[0], free: 1, step: readTimelapsePrice}
-			tl := &timelapseRun{jobs: make(chan analysisJob, 1), check: &timelapseCheck{
+			tl := &timelapseRun{check: &timelapseCheck{
 				source: f, save: save, wallet: preview.State, deadline: now.Add(12 * time.Second), visit: visit,
 			}}
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: tl})
 			p.frame = f
 			p.scheduleTimelapseOfferRead()
-			if len(tl.jobs) != 1 {
+			if len(p.reads.jobs[timelapseAnalysis]) != 1 {
 				t.Fatal("missing scheduled chooser read")
 			}
-			job := <-tl.jobs
+			job := <-p.reads.jobs[timelapseAnalysis]
 			if tc == "optional timeout" {
 				job.chooser.deadline = now
 			}
@@ -183,8 +183,7 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	now := time.Now()
 	var screen image.Image
 	var clicks []image.Point
-	jobs := mercenaryRecoveryJobs()
-	tl := &timelapseRun{jobs: jobs[timelapseAnalysis], quickJobs: jobs[quickOfferAnalysis]}
+	tl := &timelapseRun{}
 	p := newGamePipeline(&pauseControl{}, heroInput{
 		capture: func() (image.Image, error) { return screen, nil },
 		click:   func(point image.Point) error { clicks = append(clicks, point); return nil },
@@ -201,7 +200,7 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 		}
 		screen = compactCrop(raw, roi)
 		now = time.Now()
-		if err := p.capture(t.Context(), now, jobs); err != nil {
+		if err := p.capture(t.Context(), now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -222,7 +221,7 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	accept := func(kind analysisKind) observation {
 		t.Helper()
 		select {
-		case job := <-jobs[kind]:
+		case job := <-p.reads.jobs[kind]:
 			out := p.analyze(t.Context(), kind, job)
 			if out.err != nil {
 				t.Fatal(out.err)
@@ -271,7 +270,7 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	if acted, err := p.execute(t.Context(), attempt); acted || err != nil || len(clicks) != 2 {
 		t.Fatalf("paid duration dispatch: acted=%v, err=%v, clicks=%v", acted, err, clicks)
 	}
-	if len(tl.jobs) != 1 || len(tl.quickJobs) != 1 {
+	if len(p.reads.jobs[timelapseAnalysis]) != 1 || len(p.reads.jobs[quickOfferAnalysis]) != 1 {
 		t.Fatal("optional Shop read was lost or delayed the duration request")
 	}
 	if out := accept(quickOfferAnalysis); out.rubyShop.QuickAscensionReward != "4.250e13" || out.rubyShop.QuickAscensionPrice != 500 {
@@ -424,11 +423,11 @@ func TestTimelapseOfferExportIsIsolated(t *testing.T) {
 	f := testPipelineFrame()
 	f.at = now
 	f.context.heroes, f.context.window = true, "game"
-	opt := &timelapseRun{jobs: make(chan analysisJob, 1), nextOfferExport: now, nextOfferZone: 41}
+	opt := &timelapseRun{nextOfferExport: now, nextOfferZone: 41}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: opt, export: &saveExportOptions{}})
 	p.export.requested = false
 	p.frame, p.layout, p.generation = f, f.layout, f.generation
-	p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Zone: 41}}
+	p.reads.latest[progressionAnalysis] = observation{frame: f, progression: progressionState{Zone: 41}}
 	if !p.planTimelapseOfferExport(now) || p.export.purpose != exportOffer || !p.export.requested || p.export.reason == "" {
 		t.Fatal("fresh proposal did not request a scoped export")
 	}
@@ -443,7 +442,7 @@ func TestTimelapseOfferExportIsIsolated(t *testing.T) {
 	}}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if opt.check == nil || len(opt.jobs) != 1 || p.ancient.plan != nil || p.export.requested || p.startup != noStartup || p.save.ascension != nil || p.save.relics != nil {
+	if opt.check == nil || len(p.reads.jobs[timelapseAnalysis]) != 1 || p.ancient.plan != nil || p.export.requested || p.startup != noStartup || p.save.ascension != nil || p.save.relics != nil {
 		t.Fatal("offer-only export leaked into normal gameplay")
 	}
 }
@@ -456,15 +455,15 @@ func TestQuickOfferReadIsOptionalDuringChooserTransition(t *testing.T) {
 			wallet.Build = timelapse.SteamBuild
 			preview := &timelapsePreview{Strategy: timelapse.Strategy{State: wallet}, steamReference: "1000"}
 			v := &timelapseOfferVisit{preview: preview, row: timelapse.Row{Hours: 8}, step: openTimelapseChooser}
-			tl := &timelapseRun{quickJobs: make(chan analysisJob, 1),
+			tl := &timelapseRun{
 				check: &timelapseCheck{source: base, wallet: wallet, deadline: base.at.Add(time.Minute), visit: v}}
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: tl})
 			p.frame = base
 			p.timelapseOfferSent(gameAction{frame: base, offer: openTimelapseChooser})
-			if len(tl.quickJobs) != 1 || v.step != readTimelapsePrice || v.after != base.id {
+			if len(p.reads.jobs[quickOfferAnalysis]) != 1 || v.step != readTimelapsePrice || v.after != base.id {
 				t.Fatal("opening the chooser did not schedule an independent Shop read")
 			}
-			job := <-tl.quickJobs
+			job := <-p.reads.jobs[quickOfferAnalysis]
 			if job.frame.image != base.image {
 				t.Fatal("expected reuse of the verified Shop frame")
 			}

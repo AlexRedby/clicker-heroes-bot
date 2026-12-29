@@ -22,7 +22,7 @@ func (p *gamePipeline) delayedHeroReadCurrent(a gameAction, now time.Time) bool 
 		return p.firstAscensionRequired()
 	}
 	// Do not extend the lifetime of a quick read stuck in the input queue.
-	read := p.state[heroAnalysis]
+	read := p.reads.latest[heroAnalysis]
 	return read.frame.id == a.frame.id && read.err == nil && age-read.elapsed <= actionMaxAge
 }
 
@@ -74,10 +74,10 @@ func (p *gamePipeline) heroPurchaseStable(a gameAction) bool {
 }
 
 func (p *gamePipeline) heroReadDue(now time.Time) bool {
-	return p.heroJobFrame == 0 && p.hero.due(now) && (p.hero.latest.frame.id == 0 || p.hero.pending != nil)
+	return p.reads.pending[heroAnalysis] == 0 && p.hero.due(now) && (p.hero.latest.frame.id == 0 || p.hero.pending != nil)
 }
 
-func (p *gamePipeline) scheduleHeroRead(now time.Time, jobs []chan analysisJob) {
+func (p *gamePipeline) scheduleHeroRead(now time.Time) {
 	if !p.options.heroes || !p.frame.context.heroes || !p.heroReadDue(now) {
 		return
 	}
@@ -87,25 +87,23 @@ func (p *gamePipeline) scheduleHeroRead(now time.Time, jobs []chan analysisJob) 
 		return
 	}
 
-	last := &p.state[heroAnalysis]
+	last := &p.reads.latest[heroAnalysis]
 	footerRetry := last.upgrades && last.hero.startupScroll.Y != 0 &&
 		p.hero.scrollFailures < 3 && now.Before(p.nextUpgrades)
 	footerDue := pending == nil && (!p.clickers.upgrades || !p.clickerFooterUntil.IsZero()) && !now.Before(p.nextUpgrades)
 	upgrades := firstRun && unlock.ready || footerRetry || pending != nil && pending.action.hero.startup || footerDue
-	if upgrades && pending == nil && !footerRetry {
+	job := analysisJob{frame: p.frame, heroBefore: p.hero.before(), upgrades: upgrades}
+	if p.reads.submit(heroAnalysis, job) && upgrades && pending == nil && !footerRetry {
 		p.nextUpgrades = now.Add(30 * time.Second)
 	}
-	p.heroJobFrame = p.frame.id
-	replaceJob(jobs[heroAnalysis], analysisJob{frame: p.frame, heroBefore: p.hero.before(), upgrades: upgrades})
 }
 
-func (p *gamePipeline) scheduleUnlockRead(now time.Time, jobs []chan analysisJob) {
+func (p *gamePipeline) scheduleUnlockRead(now time.Time) {
 	c := p.frame.context
-	if p.firstAscensionRequired() && c.heroes && p.hero.pending == nil && p.heroJobFrame == 0 && !now.Before(p.ascension.nextUnlockRead) {
+	if p.firstAscensionRequired() && c.heroes && p.hero.pending == nil && p.reads.pending[heroAnalysis] == 0 && !now.Before(p.ascension.nextUnlockRead) {
 		_, spiral, err := ascensionControl(p.frame.image, ascensionSpiral)
-		if err == nil && !spiral {
-			p.heroJobFrame = p.frame.id
-			replaceJob(jobs[heroAnalysis], analysisJob{frame: p.frame, unlock: true, unlockFromTop: p.ascension.unlock.fromTop})
+		job := analysisJob{frame: p.frame, unlock: true, unlockFromTop: p.ascension.unlock.fromTop}
+		if err == nil && !spiral && p.reads.submit(heroAnalysis, job) {
 			p.ascension.nextUnlockRead = now.Add(5 * time.Second)
 		}
 	}
@@ -137,8 +135,8 @@ func (p *gamePipeline) acceptHeroRead(out observation, now time.Time) {
 		p.nextUpgrades = time.Time{}
 		return
 	}
-	p.state[heroAnalysis] = out
-	p.hero.observe(out.hero, p.state[fishAnalysis], now)
+	p.reads.latest[heroAnalysis] = out
+	p.hero.observe(out.hero, p.reads.latest[fishAnalysis], now)
 	if out.upgrades {
 		if p.hero.pending != nil || p.hero.latest.frame.id != out.frame.id {
 			if p.hero.pending == nil && p.hero.scrollFailures >= 3 {
@@ -194,7 +192,6 @@ func (p *gamePipeline) heroActionSent(a gameAction, now time.Time) {
 	if a.unlock {
 		p.ascension.unlock.hero = heroObservation{}
 		p.ascension.nextUnlockRead = now.Add(500 * time.Millisecond)
-		p.heroJobFrame = 0
 		p.invalidateReads(heroAnalysis)
 		fmt.Printf("first Ascension: preparing Amenhotep at (%d, %d)\n", a.point.X, a.point.Y)
 		return

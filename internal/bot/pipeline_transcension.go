@@ -19,7 +19,6 @@ type prestigePipeline struct {
 	latest              gameFrame
 	outsider            outsiderObservation
 	confirmation        transcensionObservation
-	jobFrame            uint64
 	nextRead, nextCheck time.Time
 	message             string
 	exportsWithoutInput int
@@ -47,7 +46,7 @@ func (t *prestigePipeline) interrupt() {
 	if t.controller != nil {
 		t.controller.Interrupt()
 	}
-	t.jobFrame, t.nextRead = 0, time.Time{}
+	t.nextRead = time.Time{}
 	t.outsider, t.confirmation = outsiderObservation{}, transcensionObservation{}
 }
 func (t *prestigePipeline) close() {
@@ -123,7 +122,8 @@ func (p *gamePipeline) acceptPrestigeSave(ctx context.Context, out exportResult,
 		p.skill.reset()
 		p.progression = progressionPlanner{}
 		p.gildMove, p.gildMoving, p.gildRefreshDue = gildRedistribution{}, false, time.Time{}
-		p.gildJobFrame, p.nextGildRead = 0, time.Time{}
+		p.invalidateReads(gildRedistributionAnalysis)
+		p.nextGildRead = time.Time{}
 		p.hero.interrupt()
 		p.resetClickers()
 		t.report("reset confirmed by fresh save; restoring Outsiders")

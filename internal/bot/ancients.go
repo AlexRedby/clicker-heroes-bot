@@ -254,7 +254,6 @@ type ancientPlanner struct {
 	quantity                                                                           string
 	failure, waiting                                                                   string
 	deadline, nextRead, nextAction                                                     time.Time
-	jobFrame                                                                           uint64
 }
 
 // The installed game orders owned Ancients alphabetically (confirmed by the user).
@@ -410,7 +409,6 @@ func (p *ancientPlanner) interrupt() {
 	p.active = false
 	p.pending = nil
 	p.latest = ancientObservation{}
-	p.jobFrame = 0
 }
 func (step ancientStep) String() string {
 	return [...]string{"visit Ancients", "scroll list", "open quantity", "type quantity", "click OK", "return to Heroes"}[step]
@@ -779,7 +777,6 @@ func (p *ancientPlanner) sent(a gameAction, now time.Time) {
 	}
 	p.pending = &a
 	p.latest = ancientObservation{}
-	p.jobFrame = 0
 	p.nextRead = now.Add(200 * time.Millisecond)
 	if _, scrolling := listScrollAction(a); scrolling {
 		p.nextRead = now.Add(listScrollSettle)

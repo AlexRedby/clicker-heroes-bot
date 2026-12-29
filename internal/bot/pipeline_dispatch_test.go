@@ -23,7 +23,7 @@ func TestSkillExpiryIndependentOfPickups(t *testing.T) {
 			p.frame.context.heroes = true
 			p.frame.id = 10
 			p.layout = p.frame.layout
-			p.state[fishAnalysis].elapsed = tc.detection
+			p.reads.latest[fishAnalysis].elapsed = tc.detection
 			// A delayed read is still the newest skill result. All other
 			// observations are current and the tab has not changed.
 			accept := func(id uint64, age time.Duration) {
@@ -133,11 +133,9 @@ func TestExpiredAscensionConfirmationRequestsFreshRead(t *testing.T) {
 	if _, ok := p.nextAction(now); ok {
 		t.Fatal("sent a stale confirmation")
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	jobs[ascensionAnalysis] = make(chan analysisJob, 1)
-	p.scheduleTransactionReads(now, jobs)
+	p.scheduleTransactionReads(now)
 	select {
-	case job := <-jobs[ascensionAnalysis]:
+	case job := <-p.reads.jobs[ascensionAnalysis]:
 		if job.frame.id != p.frame.id || p.ascension.latest.frame.id != 0 || p.ascension.step != confirmAscension {
 			t.Fatal("lost the transaction or reused an expired observation")
 		}
@@ -148,21 +146,27 @@ func TestExpiredAscensionConfirmationRequestsFreshRead(t *testing.T) {
 
 func TestPipelineLateReadKeepsReplacementSlot(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
-	old := testPipelineFrame()
-	p.frame = old
-	p.frame.id++
-	p.frame.layout++
+	p.frame = testPipelineFrame()
 	p.layout = p.frame.layout
-	p.heroJobFrame = p.frame.id
-	p.ascension.jobFrame = p.frame.id
-	if err := p.accept(t.Context(), observation{kind: heroAnalysis, frame: old}, time.Now()); err != nil {
+	submit := func(kind analysisKind) observation {
+		t.Helper()
+		if !p.reads.submit(kind, analysisJob{frame: p.frame}) {
+			t.Fatal("read blocked", kind)
+		}
+		job := <-p.reads.jobs[kind]
+		return observation{kind: kind, readID: job.readID, frame: job.frame}
+	}
+	old := submit(heroAnalysis)
+	p.invalidateReads(heroAnalysis)
+	p.frame.id++
+	fresh, other := submit(heroAnalysis), submit(ascensionAnalysis)
+	if err := p.accept(t.Context(), old, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if p.heroJobFrame != p.frame.id || p.hero.latest.frame.id != 0 {
+	if p.reads.pending[heroAnalysis] != fresh.readID || p.hero.latest.frame.id != 0 {
 		t.Fatal("old result replaced the current hero scan")
 	}
-	p.finishRead(heroAnalysis, p.frame.id)
-	if p.heroJobFrame != 0 || p.ascension.jobFrame != p.frame.id {
+	if !p.reads.finish(&fresh, p.generation, p.layout) || p.reads.pending[heroAnalysis] != 0 || p.reads.pending[ascensionAnalysis] != other.readID {
 		t.Fatal("completion must release only the matching reader")
 	}
 }

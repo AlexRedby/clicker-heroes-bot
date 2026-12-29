@@ -100,18 +100,14 @@ func testInitialExport(t *testing.T, pauseAfterSave bool) {
 		}
 		return nil
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
 	for i := 0; i < 24 && !p.startupExported; i++ {
 		now = now.Add(time.Second)
 		p.nextCapture = time.Time{}
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
-		for kind, ch := range jobs {
+		for kind, ch := range p.reads.jobs {
 			if analysisKind(kind) != fishAnalysis && analysisKind(kind) != exportAnalysis && len(ch) != 0 {
 				t.Fatal("setup ran before fresh initial export", kind)
 			}
@@ -141,7 +137,7 @@ func testInitialExport(t *testing.T, pauseAfterSave bool) {
 			}
 		}
 		select {
-		case job := <-jobs[exportAnalysis]:
+		case job := <-p.reads.jobs[exportAnalysis]:
 			if job.export.purpose != exportInitial {
 				t.Fatal("initial purpose lost")
 			}
@@ -294,11 +290,7 @@ func TestAncientHandoffWindowChanges(t *testing.T) {
 				p.export.before = exportSnapshot{}
 			}
 			p.ancient.plan = &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}}
-			jobs := make([]chan analysisJob, analysisCount)
-			for i := range jobs {
-				jobs[i] = make(chan analysisJob, 1)
-			}
-			if err := p.capture(t.Context(), f.at, jobs); err != nil {
+			if err := p.capture(t.Context(), f.at); err != nil {
 				t.Fatal(err)
 			}
 			if (p.ancient.plan == nil) != tc.revoked || p.ancient.refresh != tc.revoked {
@@ -491,7 +483,7 @@ func TestSavedReadySetupUsesOnlyOptionalFreeFooterClicker(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p.state[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: available, total: 3}}
+			p.reads.latest[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: available, total: 3}}
 			p.plan(f.at)
 			if _, ok := p.queue[buyHeroUpgrades]; ok {
 				t.Fatal("saved purchased upgrades caused a bulk purchase")

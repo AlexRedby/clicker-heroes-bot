@@ -73,15 +73,11 @@ func TestCaptureFailureDiscardsPendingAndLatePickups(t *testing.T) {
 	if p.frame.context.known || len(p.queue) != 0 || p.fishTarget != nil || p.baubleTarget != nil || p.nextCapture != failed.Add(time.Second) {
 		t.Fatal("failed capture left a pending action or a missing retry delay")
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := p.nextCapture
-	if err := p.capture(t.Context(), now, jobs); err != nil {
+	if err := p.capture(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[fishAnalysis]) != 1 {
+	if len(p.reads.jobs[fishAnalysis]) != 1 {
 		t.Fatal("no scan of fresh frame")
 	}
 	out := observation{kind: fishAnalysis, frame: frame, found: true, point: fish, bauble: &bauble}
@@ -91,7 +87,7 @@ func TestCaptureFailureDiscardsPendingAndLatePickups(t *testing.T) {
 	if _, ok := p.nextAction(now); ok || p.fishTarget != nil || p.baubleTarget != nil {
 		t.Fatal("late pickup result restored a stale click")
 	}
-	out.frame = (<-jobs[fishAnalysis]).frame
+	out.frame = (<-p.reads.jobs[fishAnalysis]).frame
 	if err := p.accept(t.Context(), out, now); err != nil {
 		t.Fatal(err)
 	}

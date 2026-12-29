@@ -38,7 +38,7 @@ func (p *gamePipeline) planAutoClickers(now time.Time) {
 	if !p.options.autoClickers || !bootstrapHeroes(p.frame.context) || p.export.active || p.ancient.active || p.ascension.active {
 		return
 	}
-	out := p.state[autoClickerAnalysis]
+	out := p.reads.latest[autoClickerAnalysis]
 	if out.frame.id == 0 || !out.clickerPool.known || out.clickerPool.available == 0 || !autoClickerPoolFrameStable(out.frame, p.frame) {
 		return
 	}
@@ -46,7 +46,7 @@ func (p *gamePipeline) planAutoClickers(now time.Time) {
 		p.clickers.noteFooterUnavailable()
 		p.clickerFooterUntil = time.Time{}
 	}
-	hero := p.state[heroAnalysis]
+	hero := p.reads.latest[heroAnalysis]
 	if out.found && heroUpgradeButtonStable(out.frame.image, p.frame.image, out.point) {
 		hero = observation{frame: out.frame, point: out.point, found: true, upgrades: true}
 	}
@@ -63,16 +63,17 @@ func (p *gamePipeline) planAutoClickers(now time.Time) {
 	}
 }
 
-func (p *gamePipeline) scheduleClickerRead(now time.Time, jobs []chan analysisJob) {
+func (p *gamePipeline) scheduleClickerRead(now time.Time) {
 	if !p.options.autoClickers || p.readers.autoClickers == nil || p.relic.active || p.startup == startupSave {
 		return
 	}
-	if p.clickerJobFrame != 0 || now.Before(p.nextClickerRead) || !bootstrapHeroes(p.frame.context) {
+	if now.Before(p.nextClickerRead) || !bootstrapHeroes(p.frame.context) {
 		return
 	}
-	p.clickerJobFrame = p.frame.id
 	upgrades := p.options.heroes && !p.clickers.upgrades && !p.clickers.footerAttempted
-	replaceJob(jobs[autoClickerAnalysis], analysisJob{frame: p.frame, upgrades: upgrades})
+	if !p.reads.submit(autoClickerAnalysis, analysisJob{frame: p.frame, upgrades: upgrades}) {
+		return
+	}
 	interval := 5 * time.Second
 	if p.clickers.pending != nil {
 		interval = 300 * time.Millisecond
@@ -126,15 +127,13 @@ func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
 				// before falling back to an ordinary upgrade click.
 				delete(p.queue, buyHeroUpgrades)
 				p.hero.latest = heroObservation{}
-				p.state[heroAnalysis] = observation{}
-				p.barriers[heroAnalysis] = p.frame.id + 1
-				p.heroJobFrame = 0
+				p.invalidateReads(heroAnalysis)
 				p.hero.nextScan = now
 			}
 		}
 	}
 	p.observeFooterClicker(out)
-	p.state[autoClickerAnalysis] = out
+	p.reads.latest[autoClickerAnalysis] = out
 	p.checkTimelapsePool(out, now)
 	if p.clickers.pending == nil && out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked) {
 		p.nextClickerRead = now.Add(clickerRecheckInterval)

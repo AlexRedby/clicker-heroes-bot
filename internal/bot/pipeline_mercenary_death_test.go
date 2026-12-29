@@ -31,18 +31,14 @@ func TestPipelineMercenaryDeathKeepsLivingPlan(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) {
 		return current, nil
 	}}, readers, pipelineOptions{mercenaries: true, fishInterval: time.Hour})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
 	capture := func() {
 		t.Helper()
-		if err := p.capture(context.Background(), now, jobs); err != nil {
+		if err := p.capture(context.Background(), now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[mercenaryAnalysis]:
+		case job := <-p.reads.jobs[mercenaryAnalysis]:
 			if err := p.accept(context.Background(), p.analyze(context.Background(), mercenaryAnalysis, job), now); err != nil {
 				t.Fatal(err)
 			}

@@ -19,8 +19,8 @@ func firstAscensionPipeline(now time.Time) *gamePipeline {
 	p.frame.id, p.frame.generation, p.frame.at = 10, p.generation, now
 	p.frame.context.heroes = true
 	p.ascension.firstRun = true
-	p.state[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Enabled: true, Zone: 131}}
-	p.ascension.observeProgress(p.state[progressionAnalysis].progression, 0, now, false)
+	p.reads.latest[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Enabled: true, Zone: 131}}
+	p.ascension.observeProgress(p.reads.latest[progressionAnalysis].progression, 0, now, false)
 	return p
 }
 
@@ -64,19 +64,19 @@ func TestAscensionFirstRunCandidate(t *testing.T) {
 		want   bool
 	}{
 		{"zone 131 while progressing", func(*gamePipeline) {}, true},
-		{"zone 130 boss not yet beaten", func(p *gamePipeline) { p.state[progressionAnalysis].progression.Zone = 130 }, false},
-		{"zone 149", func(p *gamePipeline) { p.state[progressionAnalysis].progression.Zone = 149 }, true},
-		{"zone 129", func(p *gamePipeline) { p.state[progressionAnalysis].progression.Zone = 129 }, false},
+		{"zone 130 boss not yet beaten", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].progression.Zone = 130 }, false},
+		{"zone 149", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].progression.Zone = 149 }, true},
+		{"zone 129", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].progression.Zone = 129 }, false},
 		{"later or unknown run", func(p *gamePipeline) { p.ascension.firstRun = false }, false},
-		{"unknown progression", func(p *gamePipeline) { p.state[progressionAnalysis].progression.Known = false }, false},
-		{"missing frame", func(p *gamePipeline) { p.state[progressionAnalysis].frame.id = 0 }, false},
-		{"future frame", func(p *gamePipeline) { p.state[progressionAnalysis].frame.id = p.frame.id + 1 }, false},
-		{"barrier", func(p *gamePipeline) { p.barriers[progressionAnalysis] = p.frame.id + 1 }, false},
-		{"stale", func(p *gamePipeline) { p.state[progressionAnalysis].frame.at = now.Add(-11 * time.Second) }, false},
-		{"future time", func(p *gamePipeline) { p.state[progressionAnalysis].frame.at = now.Add(time.Second) }, false},
-		{"old generation", func(p *gamePipeline) { p.state[progressionAnalysis].frame.generation-- }, false},
-		{"old layout", func(p *gamePipeline) { p.state[progressionAnalysis].frame.layout-- }, false},
-		{"old context", func(p *gamePipeline) { p.state[progressionAnalysis].frame.context.heroes = false }, false},
+		{"unknown progression", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].progression.Known = false }, false},
+		{"missing frame", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.id = 0 }, false},
+		{"future frame", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.id = p.frame.id + 1 }, false},
+		{"barrier", func(p *gamePipeline) { p.reads.minFrame[progressionAnalysis] = p.frame.id + 1 }, false},
+		{"stale", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.at = now.Add(-11 * time.Second) }, false},
+		{"future time", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.at = now.Add(time.Second) }, false},
+		{"old generation", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.generation-- }, false},
+		{"old layout", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.layout-- }, false},
+		{"old context", func(p *gamePipeline) { p.reads.latest[progressionAnalysis].frame.context.heroes = false }, false},
 		{"unreadable newest progression", func(p *gamePipeline) { p.ascension.invalidate() }, false},
 		{"retry backoff", func(p *gamePipeline) { p.ascension.nextCheck = now.Add(time.Minute) }, false},
 		{"active reset", func(p *gamePipeline) { p.ascension.active = true }, false},
@@ -126,8 +126,8 @@ func TestAscensionFirstRunPauseAndResetEvidence(t *testing.T) {
 	}
 	p.frame.id++
 	p.frame.generation, p.frame.layout = p.generation, p.layout
-	p.state[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Enabled: true, Zone: 131}}
-	p.ascension.observeProgress(p.state[progressionAnalysis].progression, 0, now, false)
+	p.reads.latest[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Enabled: true, Zone: 131}}
+	p.ascension.observeProgress(p.reads.latest[progressionAnalysis].progression, 0, now, false)
 	if !p.ascensionCandidate(now) {
 		t.Fatal("fresh post-F8 progression did not resume first-run policy")
 	}
@@ -155,13 +155,12 @@ func TestAscensionFirstRunSharedAnalysisAndInputGate(t *testing.T) {
 			p.readers.window = func() string { return "game" }
 			p.options.progression = true
 			p.frame.image, p.frame.context = screen, c
-			p.state[progressionAnalysis].frame = p.frame
+			p.reads.latest[progressionAnalysis].frame = p.frame
 			p.save.ascension = &ancientcalc.AscensionState{PendingHeroSouls: reward}
-			jobs := mercenaryRecoveryJobs()
-			if err := p.capture(context.Background(), now, jobs); err != nil {
+			if err := p.capture(context.Background(), now); err != nil {
 				t.Fatal(err)
 			}
-			if len(jobs[ascensionAnalysis]) != 0 {
+			if len(p.reads.jobs[ascensionAnalysis]) != 0 {
 				t.Fatal("first-run candidate scheduled obsolete soul OCR")
 			}
 			p.queue[buyHero] = gameAction{kind: buyHero, frame: p.frame}
@@ -211,7 +210,7 @@ func TestAscensionFirstRunOwnedDialogRetriesThenConfirms(t *testing.T) {
 	p.controls.generation = p.generation
 	p.frame.image = loadTestImage(t, "../../testdata/hero-panel-max.png")
 	p.frame.context.bounds = p.frame.image.Bounds()
-	p.state[progressionAnalysis].frame = p.frame
+	p.reads.latest[progressionAnalysis].frame = p.frame
 	p.ascension.relicsChecked = true
 	p.options.ascensionCapital = 99
 	p.startup = startupHeroes
@@ -244,14 +243,13 @@ func TestAscensionFirstRunOwnedDialogRetriesThenConfirms(t *testing.T) {
 		}
 		return readAscensionObservation(ctx, f)
 	}
-	jobs := mercenaryRecoveryJobs()
 	for attempt := 1; attempt <= 2; attempt++ {
 		at := now.Add(time.Duration(attempt) * time.Second)
-		if err := p.capture(context.Background(), at, jobs); err != nil {
+		if err := p.capture(context.Background(), at); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[ascensionAnalysis]:
+		case job := <-p.reads.jobs[ascensionAnalysis]:
 			if err := p.accept(context.Background(), p.analyze(context.Background(), ascensionAnalysis, job), at); err != nil {
 				t.Fatal(err)
 			}
@@ -280,11 +278,11 @@ func TestAscensionFirstRunOwnedDialogRetriesThenConfirms(t *testing.T) {
 	screen = loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
 	t.Chdir(t.TempDir())
 	at := now.Add(3 * time.Second)
-	if err := p.capture(context.Background(), at, jobs); err != nil {
+	if err := p.capture(context.Background(), at); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case job := <-jobs[ascensionAnalysis]:
+	case job := <-p.reads.jobs[ascensionAnalysis]:
 		if err := p.accept(context.Background(), p.analyze(context.Background(), ascensionAnalysis, job), at); err != nil {
 			t.Fatal(err)
 		}
@@ -332,7 +330,7 @@ func TestFirstAscensionPreemptsIncompleteStartup(t *testing.T) {
 			p := firstAscensionPipeline(now)
 			p.frame.image = loadTestImage(t, "../../testdata/hero-panel-max.png")
 			p.frame.context.bounds = p.frame.image.Bounds()
-			p.state[progressionAnalysis].frame = p.frame
+			p.reads.latest[progressionAnalysis].frame = p.frame
 			p.startup = phase
 			p.ascension.relicsChecked = true
 			p.progression.wantAction = true
@@ -360,7 +358,7 @@ func TestFirstAscensionObservesZoneDuringStartup(t *testing.T) {
 	p.frame.image = screen
 	p.frame.context.bounds = screen.Bounds()
 	p.ascension.highestZone = 0
-	p.state[progressionAnalysis] = observation{}
+	p.reads.latest[progressionAnalysis] = observation{}
 	p.startup = startupHeroes
 	p.options.progression = true
 	p.input.capture = func() (image.Image, error) { return screen, nil }
@@ -371,12 +369,11 @@ func TestFirstAscensionObservesZoneDuringStartup(t *testing.T) {
 		}
 		return progressionState{Known: true, Enabled: true}, nil
 	}
-	jobs := mercenaryRecoveryJobs()
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case job := <-jobs[progressionAnalysis]:
+	case job := <-p.reads.jobs[progressionAnalysis]:
 		if !job.zoneOnly || job.frame.id != p.frame.id {
 			t.Fatal("startup lost the shared-frame zone read")
 		}
@@ -400,7 +397,7 @@ func TestFirstAscensionWaitsForSubmittedInputThenOpensWithoutReward(t *testing.T
 	p := firstAscensionPipeline(now)
 	p.frame.image = loadTestImage(t, "../../testdata/hero-panel-max.png")
 	p.frame.context.bounds = p.frame.image.Bounds()
-	p.state[progressionAnalysis].frame = p.frame
+	p.reads.latest[progressionAnalysis].frame = p.frame
 	p.options.progression = true
 	p.startup = startupHeroes
 	p.hero.pending = &heroAttempt{}
@@ -421,7 +418,7 @@ func TestFirstAscensionUnlockKeepsNeededFooter(t *testing.T) {
 	p := firstAscensionPipeline(now)
 	p.frame.image = loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
 	p.frame.context.bounds = p.frame.image.Bounds()
-	p.state[progressionAnalysis].frame = p.frame
+	p.reads.latest[progressionAnalysis].frame = p.frame
 	p.ascension.unlock.ready = true
 	p.queue[buyHeroUpgrades] = gameAction{kind: buyHeroUpgrades, frame: p.frame}
 	p.queue[castSkill] = gameAction{kind: castSkill, frame: p.frame}

@@ -25,14 +25,13 @@ func TestPipelineRelicJunkSalvageAndResumeAscension(t *testing.T) {
 	p.ascension = ascensionPlanner{active: true, step: openAscension, deadline: now.Add(20 * time.Second)}
 	point := image.Pt(2000, 300)
 	p.fishTarget = &point
-	jobs := mercenaryRecoveryJobs()
 	capture := func() {
 		t.Helper()
-		if err := p.capture(context.Background(), now, jobs); err != nil {
+		if err := p.capture(context.Background(), now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[ascensionAnalysis]:
+		case job := <-p.reads.jobs[ascensionAnalysis]:
 			if err := p.accept(context.Background(), p.analyze(context.Background(), ascensionAnalysis, job), now); err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +52,7 @@ func TestPipelineRelicJunkSalvageAndResumeAscension(t *testing.T) {
 		t.Fatalf("wrong native junk context: %+v", p.frame.context)
 	}
 	select {
-	case <-jobs[fishAnalysis]:
+	case <-p.reads.jobs[fishAnalysis]:
 		t.Fatal("covered cached fish was scanned")
 	default:
 	}
@@ -106,12 +105,11 @@ func TestPipelineRelicJunkOrphanNoBeforeStartup(t *testing.T) {
 		context: recognizedGame, window: func() string { return "game" }, ascension: readAscensionObservation,
 	}, pipelineOptions{heroes: true, ascension: true, fishInterval: time.Hour})
 	now := time.Now()
-	jobs := mercenaryRecoveryJobs()
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case job := <-jobs[ascensionAnalysis]:
+	case job := <-p.reads.jobs[ascensionAnalysis]:
 		if err := p.accept(context.Background(), p.analyze(context.Background(), ascensionAnalysis, job), now); err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +124,7 @@ func TestPipelineRelicJunkOrphanNoBeforeStartup(t *testing.T) {
 	p.actionCompleted(actionResult{action: a, acted: true}, now)
 	current = heroes
 	now = now.Add(time.Second)
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
 	if p.ascension.active || p.startupCheck || p.startup != startupHeroes {

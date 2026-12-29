@@ -142,7 +142,7 @@ func TestAchievementPriorityRevokedOnResetAndWindowChange(t *testing.T) {
 				if test.ownedExport {
 					p.export.active, p.export.step, p.export.window = true, exportRestoreGame, "game"
 				}
-				if err := p.capture(context.Background(), time.Now(), mercenaryRecoveryJobs()); err != nil {
+				if err := p.capture(context.Background(), time.Now()); err != nil {
 					t.Fatal(err)
 				}
 			}

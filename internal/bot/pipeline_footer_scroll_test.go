@@ -50,18 +50,14 @@ func TestOrdinaryFooterScrollAcknowledgement(t *testing.T) {
 		context: func(image.Image) (gameContext, error) { return f.context, nil }, heroes: noStartupOCR(t),
 	}, pipelineOptions{heroes: true, fishInterval: time.Second})
 	p.frame, p.layout, p.startupCheck = f, f.layout, false
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	read := func(now time.Time) observation {
 		t.Helper()
 		p.nextCapture = time.Time{}
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[heroAnalysis]:
+		case job := <-p.reads.jobs[heroAnalysis]:
 			if !job.upgrades {
 				t.Fatal("footer scroll acknowledgement switched to hero OCR")
 			}
@@ -192,12 +188,12 @@ func TestStaleOccupiedFooterDoesNotSkipPurchase(t *testing.T) {
 	out := p.analyze(t.Context(), heroAnalysis, analysisJob{frame: f, startup: startupUpgrades})
 	p.frame.id++
 	p.frame.image = loadTestImage(t, "../../testdata/hero-startup-zero.png")
-	p.state[autoClickerAnalysis] = observation{frame: p.frame, clickerPool: autoClickerPool{known: true, total: 3}}
+	p.reads.latest[autoClickerAnalysis] = observation{frame: p.frame, clickerPool: autoClickerPool{known: true, total: 3}}
 	if err := p.accept(t.Context(), out, f.at); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(f.at)
-	if p.startup != startupUpgrades || p.clickers.upgrades || p.state[heroAnalysis].frame.id != 0 {
+	if p.startup != startupUpgrades || p.clickers.upgrades || p.reads.latest[heroAnalysis].frame.id != 0 {
 		t.Fatal("stale occupancy skipped a newly available upgrade")
 	}
 	out = p.analyze(t.Context(), heroAnalysis, analysisJob{frame: p.frame, startup: startupUpgrades})
@@ -278,7 +274,7 @@ func TestStartupFooterDeadlineWaitsForSettledScroll(t *testing.T) {
 	thumb, _, _ := heroScrollbarThumb(f.image)
 	a := gameAction{kind: scrollHeroes, frame: f, point: thumb, hero: heroObservation{frame: f, startup: true}}
 	p.hero.sent(a, p.startupDeadline.Add(-200*time.Millisecond))
-	p.state[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
+	p.reads.latest[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
 	p.plan(p.startupDeadline.Add(time.Millisecond))
 	if p.startup != startupUpgrades || p.hero.pending == nil || p.clickers.footerAttempted {
 		t.Fatal("deadline skipped the settled footer capture or released its last clicker")
@@ -310,7 +306,7 @@ func TestStartupFooterDeadlineWaitsForSettledScroll(t *testing.T) {
 	if err := p.accept(ctx, out, f.at); err != nil {
 		t.Fatal(err)
 	}
-	p.state[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
+	p.reads.latest[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
 	p.plan(f.at)
 	a, ok := p.nextAction(f.at)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerUpgrades || p.startup != startupUpgrades {
@@ -320,7 +316,7 @@ func TestStartupFooterDeadlineWaitsForSettledScroll(t *testing.T) {
 	f.id++
 	f.at = p.startupDeadline.Add(2*time.Second + time.Millisecond)
 	p.frame = f
-	p.state[heroAnalysis].frame = f
+	p.reads.latest[heroAnalysis].frame = f
 	p.plan(f.at)
 	if p.startup != startupProgression || p.hero.pending != nil || len(p.queue) != 0 {
 		t.Fatal("footer grace was not bounded")
@@ -334,18 +330,14 @@ func TestOrdinaryFooterNoMotionRetainsReadAndBoundsRetry(t *testing.T) {
 		context: func(image.Image) (gameContext, error) { return f.context, nil }, heroes: noStartupOCR(t),
 	}, pipelineOptions{heroes: true, fishInterval: time.Second})
 	p.frame, p.layout, p.startupCheck = f, f.layout, false
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	read := func(now time.Time) {
 		t.Helper()
 		p.nextCapture = time.Time{}
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 		select {
-		case job := <-jobs[heroAnalysis]:
+		case job := <-p.reads.jobs[heroAnalysis]:
 			if !job.upgrades {
 				t.Fatal("no-motion footer retry switched to numeric hero OCR")
 			}

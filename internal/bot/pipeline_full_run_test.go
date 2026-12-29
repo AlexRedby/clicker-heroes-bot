@@ -45,14 +45,10 @@ func TestProgressionCycleResumesAllWorkers(t *testing.T) {
 		hero: heroObservation{frame: p.frame, startup: true, startupComplete: true, passiveReady: true}}, now); err != nil {
 		t.Fatal(err)
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	take := func(kind analysisKind) analysisJob {
 		t.Helper()
 		select {
-		case job := <-jobs[kind]:
+		case job := <-p.reads.jobs[kind]:
 			return job
 		default:
 			t.Fatalf("worker %d not scheduled (startup=%d, export=%t, ancient=%t)", kind, p.startup, p.export.requested, p.ancient.active)
@@ -63,7 +59,7 @@ func TestProgressionCycleResumesAllWorkers(t *testing.T) {
 		t.Helper()
 		now = now.Add(time.Second)
 		p.nextCapture = time.Time{}
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,7 +134,7 @@ func TestProgressionCycleResumesAllWorkers(t *testing.T) {
 	// A subsequent observed combat wall can still schedule a reset assessment.
 	p.ascension = ascensionPlanner{highestZone: 5, wallZone: 5, fullCombatFailed: true, lastObservation: now.Add(time.Second), lastProgress: now}
 	capture()
-	if len(jobs[ascensionAnalysis]) != 0 {
+	if len(p.reads.jobs[ascensionAnalysis]) != 0 {
 		t.Fatal("combat wall scheduled obsolete soul OCR")
 	}
 	p.planAscension(now)

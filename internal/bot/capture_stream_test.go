@@ -87,13 +87,9 @@ func TestPostInputGateAndStreamTransitions(t *testing.T) {
 		context: func(img image.Image) (gameContext, error) { return gameContext{known: true, bounds: img.Bounds()}, nil },
 		window:  func() string { return g.Scene.Window },
 	}, pipelineOptions{windowed: true, fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	capture := func() {
 		t.Helper()
-		if err := p.capture(t.Context(), now, jobs); err != nil {
+		if err := p.capture(t.Context(), now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,8 +237,7 @@ func TestPrimaryDisplayFrameCarriesSourceTimeAndInvalidatesLateInput(t *testing.
 			return gameContext{known: true, bounds: img.Bounds()}, nil
 		},
 	}, pipelineOptions{fishInterval: time.Second})
-	jobs := mercenaryRecoveryJobs()
-	if err := p.capture(t.Context(), now, jobs); err != nil {
+	if err := p.capture(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
 	if p.frame.at != shot.taken || p.frame.context.geometry != geometry || p.metrics.sourceAge.Snapshot().Count != 1 {
@@ -253,7 +248,7 @@ func TestPrimaryDisplayFrameCarriesSourceTimeAndInvalidatesLateInput(t *testing.
 	}
 	p.fishTarget = &image.Point{X: 20, Y: 20}
 	shot.geometry.Epoch++
-	if err := p.capture(t.Context(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(t.Context(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if p.fishTarget != nil {
@@ -296,8 +291,7 @@ func TestPrimaryDisplayFocusBarrierAndMidCaptureSwitch(t *testing.T) {
 			return gameContext{}, nil
 		},
 	}, pipelineOptions{fishInterval: time.Second})
-	jobs := mercenaryRecoveryJobs()
-	capture := func() error { return p.capture(t.Context(), time.Now(), jobs) }
+	capture := func() error { return p.capture(t.Context(), time.Now()) }
 	if err := capture(); err != nil || p.frame.context.window != "game A" || barriers != 1 {
 		t.Fatal("missing initial focus barrier", err, barriers)
 	}

@@ -35,8 +35,8 @@ func TestAutoClickerDisabledFooterPlacement(t *testing.T) {
 	f := gameFrame{id: 1, at: now, image: disabled, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
 	p.frame, p.startup, p.startupCheck = f, startupUpgrades, false
-	p.state[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
-	p.state[heroAnalysis] = observation{frame: f, startup: startupUpgrades, upgradesKnown: true, point: located}
+	p.reads.latest[autoClickerAnalysis] = observation{frame: f, clickerPool: autoClickerPool{known: true, available: 1, total: 3}}
+	p.reads.latest[heroAnalysis] = observation{frame: f, startup: startupUpgrades, upgradesKnown: true, point: located}
 	p.plan(now)
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != placeOwnedClicker || a.clicker.target != autoClickerUpgrades || p.startup != startupUpgrades {

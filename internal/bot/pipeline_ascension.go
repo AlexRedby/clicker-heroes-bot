@@ -121,8 +121,8 @@ func (p *gamePipeline) ascensionReady(now time.Time) bool {
 	if !p.options.ascension || !p.frame.context.heroes || p.gild.active || p.mercenary.active || p.mercenary.pending != nil || p.hero.pending != nil || p.skill.pending != nil || p.progression.pending != nil || p.progression.wantAction || !p.ascensionCandidate(now) {
 		return false
 	}
-	progress := p.state[progressionAnalysis]
-	if progress.frame.id == 0 || progress.frame.id < p.barriers[progressionAnalysis] || now.Sub(progress.frame.at) > 10*time.Second {
+	progress := p.reads.latest[progressionAnalysis]
+	if progress.frame.id == 0 || progress.frame.id < p.reads.minFrame[progressionAnalysis] || now.Sub(progress.frame.at) > 10*time.Second {
 		return false
 	}
 	if p.ascension.firstRun {

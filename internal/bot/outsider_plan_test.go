@@ -131,15 +131,11 @@ func TestOutsiderPlanJobOwnsSourceAndNeverEnqueuesInput(t *testing.T) {
 			return out, nil
 		},
 	}, pipelineOptions{outsiderBase: source, fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
-	job := <-jobs[outsiderAnalysis]
+	job := <-p.reads.jobs[outsiderAnalysis]
 	if job.outsiderBase != source || job.frame.image != p.frame.image {
 		t.Fatal("job does not own the observed frame/source")
 	}
@@ -147,19 +143,19 @@ func TestOutsiderPlanJobOwnsSourceAndNeverEnqueuesInput(t *testing.T) {
 	newSource := *source
 	newSource.SaveHash = "new-export"
 	p.outsiderBase = &newSource
-	if err := p.accept(context.Background(), out, now); err != nil || p.state[outsiderAnalysis].outsiderPlan.Plans != nil || len(p.queue) != 0 {
+	if err := p.accept(context.Background(), out, now); err != nil || p.reads.latest[outsiderAnalysis].outsiderPlan.Plans != nil || len(p.queue) != 0 {
 		t.Fatal("old save plan survived source replacement", err)
 	}
-	if err := p.capture(context.Background(), now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	job = <-jobs[outsiderAnalysis]
-	if err := p.accept(context.Background(), p.analyze(context.Background(), outsiderAnalysis, job), now); err != nil || p.state[outsiderAnalysis].outsiderPlan.Plans == nil || len(p.queue) != 0 {
+	job = <-p.reads.jobs[outsiderAnalysis]
+	if err := p.accept(context.Background(), p.analyze(context.Background(), outsiderAnalysis, job), now); err != nil || p.reads.latest[outsiderAnalysis].outsiderPlan.Plans == nil || len(p.queue) != 0 {
 		t.Fatal("read-only plan was not accepted or created input", err)
 	}
 	p.controls.toggle()
 	p.reset(p.controls.snapshot())
-	if p.state[outsiderAnalysis].outsiderPlan.Plans != nil {
+	if p.reads.latest[outsiderAnalysis].outsiderPlan.Plans != nil {
 		t.Fatal("F8 retained the UI plan")
 	}
 }

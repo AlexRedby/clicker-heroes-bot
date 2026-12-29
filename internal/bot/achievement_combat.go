@@ -14,8 +14,8 @@ func (p *gamePipeline) achievementMonsterClicked(a gameAction, now time.Time) {
 		return
 	}
 	fresh := func(kind analysisKind) bool {
-		o := p.state[kind]
-		return o.err == nil && o.frame.id != 0 && o.frame.id >= p.barriers[kind] &&
+		o := p.reads.latest[kind]
+		return o.err == nil && o.frame.id != 0 && o.frame.id >= p.reads.minFrame[kind] &&
 			o.frame.generation == p.generation && o.frame.layout == p.layout &&
 			o.frame.context == p.frame.context && now.Sub(o.frame.at) <= 3*time.Second
 	}
@@ -23,7 +23,7 @@ func (p *gamePipeline) achievementMonsterClicked(a gameAction, now time.Time) {
 	case "totalClicks":
 		// The confirmed ordinary monster input is the only control needed.
 	case "totalBossKills", "highestFinishedZone", "transcendentHighestFinishedZone":
-		progress := p.state[progressionAnalysis].progression
+		progress := p.reads.latest[progressionAnalysis].progression
 		if !fresh(progressionAnalysis) || !progress.Known || !progress.Enabled || progress.Zone <= 0 ||
 			p.nextProgression.After(now.Add(3*time.Second)) {
 			return
@@ -40,7 +40,7 @@ func (p *gamePipeline) achievementMonsterClicked(a gameAction, now time.Time) {
 	case "totalHeroLevels":
 		// Help earn gold during the runner's saving interval. Do not spend it,
 		// change the selected row or interfere with a purchase confirmation.
-		h := p.state[heroAnalysis].hero
+		h := p.reads.latest[heroAnalysis].hero
 		if !p.hero.enabled || !fresh(heroAnalysis) || h.startup || !h.bottom || !h.x1 ||
 			!h.found || !h.owned || h.level <= 0 || h.nextPrice <= h.gold ||
 			!saveForNextHero(h.gold, h.nextPrice) || !now.Before(p.hero.nextScan) {

@@ -117,7 +117,7 @@ func (p *gamePipeline) consumeExport(ctx context.Context, result exportResult, f
 			return true, nil
 		}
 		clear(p.queue)
-		p.state = [analysisCount]observation{}
+		clear(p.reads.latest[:])
 		p.ascension.invalidate()
 		// This records an advisory check, never live relic readiness.
 		p.ascension.relicsChecked = true
@@ -151,7 +151,7 @@ func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bo
 	}
 	p.export.finish()
 	clear(p.queue)
-	p.state = [analysisCount]observation{}
+	clear(p.reads.latest[:])
 	fmt.Println("save export: fresh plan ready")
 	return true, nil
 }
@@ -171,7 +171,7 @@ func (p *gamePipeline) prestigeConsumesExport(purpose exportPurpose) bool {
 	}
 }
 
-func (p *gamePipeline) scheduleExport(ctx context.Context, jobs []chan analysisJob) {
+func (p *gamePipeline) scheduleExport(ctx context.Context) {
 	e, c := &p.export, p.frame.context
 	if !e.active || e.step != exportReadFile || e.jobFrame != 0 || c.window != e.window || !c.known || c.saveMenu {
 		return
@@ -191,7 +191,7 @@ func (p *gamePipeline) scheduleExport(ctx context.Context, jobs []chan analysisJ
 		holdAncients:      p.prestige.holdAncients(),
 		restoreAllocation: p.prestige.stage() != transcension.Ordinary,
 	}
-	replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: job})
+	replaceJob(p.reads.jobs[exportAnalysis], analysisJob{frame: p.frame, export: job})
 }
 
 func (p *gamePipeline) saveFocusHandoff(old, c gameContext) bool {

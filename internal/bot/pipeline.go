@@ -73,14 +73,12 @@ type gamePipeline struct {
 
 	frame              gameFrame
 	generation, layout uint64
-	state              [analysisCount]observation
-	barriers           [analysisCount]uint64
+	reads              pipelineReads
 	nextCapture        time.Time
 	focusFallback      bool
 	navigation         gameNavigation
 
 	queue         map[actionKind]gameAction
-	busy          bool
 	awaitingFrame bool
 	settleUntil   time.Time
 
@@ -98,25 +96,20 @@ type gamePipeline struct {
 	startupDeadline                     time.Time
 	nextUpgrades, nextSkillSetup        time.Time
 
-	hero                heroRunner
-	heroJobFrame        uint64
-	skill               skillPlanner
-	progression         progressionPlanner
-	progressionJobs     chan analysisJob
-	progressionJobFrame uint64
-	nextProgression     time.Time
-	nextMonster         time.Time
-	monsterSize         image.Point
+	hero            heroRunner
+	skill           skillPlanner
+	progression     progressionPlanner
+	nextProgression time.Time
+	nextMonster     time.Time
+	monsterSize     image.Point
 
 	clickers            autoClickerPlanner
-	clickerJobFrame     uint64
 	nextClickerRead     time.Time
 	nextClickerRecovery time.Time
 	clickerFooterUntil  time.Time
 
-	mercenary         mercenaryPlanner
-	mercenaryJobFrame uint64
-	nextMercenary     time.Time
+	mercenary     mercenaryPlanner
+	nextMercenary time.Time
 
 	export    saveExporter
 	save      saveSnapshot
@@ -124,17 +117,15 @@ type gamePipeline struct {
 	ancient   ancientPlanner
 	prestige  prestigePipeline
 
-	relic            relicPlanner
-	relicMessage     string
-	outsiderMessage  string
-	outsiderBase     *ancientcalc.TranscensionPreview
-	outsiderJobFrame uint64
-	nextOutsider     time.Time
+	relic           relicPlanner
+	relicMessage    string
+	outsiderMessage string
+	outsiderBase    *ancientcalc.TranscensionPreview
+	nextOutsider    time.Time
 
 	gild            gildCollector
 	gildMove        gildRedistribution
 	gildMoving      bool
-	gildJobFrame    uint64
 	nextGildRead    time.Time
 	gildMoveMessage string
 	gildRefreshDue  time.Time
@@ -147,6 +138,7 @@ func newGamePipeline(controls *pauseControl, input heroInput, readers pipelineRe
 		queue:       make(map[actionKind]gameAction),
 		diagnostics: make(diagnosticQueue, 1),
 	}
+	p.reads.init(options.timelapse != nil)
 	p.hero.diagnostics = p.diagnostics
 	p.resetClickers()
 	p.ancient.plan = options.ancientPlan
@@ -204,6 +196,7 @@ func (p *gamePipeline) interruptPanels() {
 	relicWindow := p.relic.window
 	p.ancient.interrupt()
 	p.export.suspend()
+	discardWaitingJob(p.reads.jobs[exportAnalysis])
 	p.navigation.nextAction = time.Time{}
 	p.relic.interrupt()
 	if relicExport {
@@ -212,7 +205,7 @@ func (p *gamePipeline) interruptPanels() {
 		p.relic = relicPlanner{active: true, step: relicAcquire, window: relicWindow, deadline: time.Now().Add(90 * time.Second)}
 	}
 	p.invalidateScreen()
-	p.barriers = [analysisCount]uint64{fishAnalysis: p.barriers[fishAnalysis]}
+	p.reads.minFrame = [analysisCount]uint64{fishAnalysis: p.reads.minFrame[fishAnalysis]}
 	p.startupDeadline = time.Time{}
 	if p.startup != noStartup {
 		p.hero.enabled, p.hero.failures = p.options.heroes, 0
@@ -246,36 +239,30 @@ func (p *gamePipeline) run(ctx context.Context) error {
 	}()
 	wg.Go(p.diagnostics.run)
 	results := make(chan observation, 8)
-	jobs := make([]chan analysisJob, analysisCount)
 	for kind := analysisKind(0); kind < analysisCount; kind++ {
-		if (kind == timelapseAnalysis || kind == quickOfferAnalysis) && p.options.timelapse == nil {
-			continue
+		if jobs := p.reads.jobs[kind]; jobs != nil {
+			wg.Go(func() { p.analyzeFrames(workerCtx, kind, jobs, results) })
 		}
-		jobs[kind] = make(chan analysisJob, 1)
-		switch kind {
-		case timelapseAnalysis:
-			p.options.timelapse.jobs = jobs[kind]
-		case quickOfferAnalysis:
-			p.options.timelapse.quickJobs = jobs[kind]
-		}
-		wg.Go(func() { p.analyzeFrames(workerCtx, kind, jobs[kind], results) })
 	}
 	actions := make(chan gameAction)
 	actionDone := make(chan actionResult, 1)
 	wg.Go(func() { p.runInput(workerCtx, actions, actionDone) })
 	timer := time.NewTicker(25 * time.Millisecond)
 	defer timer.Stop()
+	// While input is in flight, workers can finish but only its acknowledgement
+	// can change the planners. Resume observations before another dispatch.
+	var ready <-chan observation = results
 	for {
 		timerPoll := false
 		select {
 		case <-ctx.Done():
 			return nil
-		case out := <-results:
+		case out := <-ready:
 			if err := p.accept(ctx, out, time.Now()); err != nil {
 				return err
 			}
 		case done := <-actionDone:
-			p.busy = false
+			ready = results
 			p.requirePostInputFrame(done)
 			p.rememberCompletedSave(done)
 			if done.err != nil {
@@ -285,7 +272,14 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				continue
 			}
 			p.acknowledgeInput(ctx, done, time.Now())
+			// A repeated click may take longer than its own interval. Give
+			// a completed read or a new capture the next turn.
+			continue
 		case <-timer.C:
+			if ready == nil {
+				p.metrics.waitReasons.Record(waitInputBusy)
+				continue
+			}
 			timerPoll = true
 			generation := p.controls.snapshot()
 			if generation != p.generation {
@@ -296,8 +290,8 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				continue
 			}
 			now := time.Now()
-			if !p.busy && !now.Before(p.nextCapture) && !now.Before(p.settleUntil) {
-				if err := p.capture(ctx, now, jobs); err != nil {
+			if !now.Before(p.nextCapture) && !now.Before(p.settleUntil) {
+				if err := p.capture(ctx, now); err != nil {
 					if p.controls.valid(ctx, generation) {
 						p.navigation.report(err.Error() + "; retrying capture")
 					}
@@ -306,16 +300,14 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				}
 			}
 		}
-		if timerPoll && p.busy {
-			p.metrics.waitReasons.Record(waitInputBusy)
-		} else if !p.busy && p.controls.valid(ctx, p.generation) {
+		if p.controls.valid(ctx, p.generation) {
 			now := time.Now()
 			p.plan(now)
 			if action, ok := p.nextAction(now); ok {
 				if action.kind == placeOwnedClicker {
 					p.clickers.sent(action.clicker, now)
 				}
-				p.busy = true
+				ready = nil
 				p.metrics.queueTime += now.Sub(action.queuedAt)
 				select {
 				case actions <- action:
@@ -409,12 +401,12 @@ func (p *gamePipeline) plan(now time.Time) {
 		return
 	}
 	if p.options.skills {
-		if key := p.skill.nextKey(p.state[skillAnalysis].skills, p.state[skillAnalysis].frame.id, now); key > 0 {
-			p.enqueue(gameAction{kind: castSkill, frame: p.state[skillAnalysis].frame, key: key, skills: p.state[skillAnalysis].skills}, now)
+		if key := p.skill.nextKey(p.reads.latest[skillAnalysis].skills, p.reads.latest[skillAnalysis].frame.id, now); key > 0 {
+			p.enqueue(gameAction{kind: castSkill, frame: p.reads.latest[skillAnalysis].frame, key: key, skills: p.reads.latest[skillAnalysis].skills}, now)
 		}
 	}
 	if p.options.progression && p.progression.wantAction && p.progression.pending == nil && now.After(p.progression.nextAttempt) {
-		p.enqueue(gameAction{kind: enableProgression, frame: p.state[progressionAnalysis].frame, progression: p.state[progressionAnalysis].progression}, now)
+		p.enqueue(gameAction{kind: enableProgression, frame: p.reads.latest[progressionAnalysis].frame, progression: p.reads.latest[progressionAnalysis].progression}, now)
 	}
 	if p.options.heroes && p.frame.context.heroes && !p.mercenary.active && p.mercenary.pending == nil {
 		if action, ok := p.hero.action(now); ok {

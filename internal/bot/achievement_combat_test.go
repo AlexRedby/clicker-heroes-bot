@@ -152,7 +152,7 @@ func TestAchievementCombatEvidence(t *testing.T) {
 		if tc.stale {
 			o.frame.at = frame.at.Add(-4 * time.Second)
 		}
-		p.state[progressionAnalysis] = o
+		p.reads.latest[progressionAnalysis] = o
 		if ordinaryAssist(t, p) != tc.want {
 			t.Fatalf("unexpected combat rate: %+v", tc)
 		}
@@ -174,7 +174,7 @@ func TestAchievementHeroAssistsOnlyWhileSaving(t *testing.T) {
 			h.gold = h.nextPrice - 0.5
 		}
 		p.hero.observe(h, observation{}, p.frame.at)
-		p.state[heroAnalysis] = observation{frame: p.frame, hero: h}
+		p.reads.latest[heroAnalysis] = observation{frame: p.frame, hero: h}
 		if ordinaryAssist(t, p) != saving || len(p.queue) != 0 {
 			t.Fatal("hero assist bypassed normal saving policy")
 		}

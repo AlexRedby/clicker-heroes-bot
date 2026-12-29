@@ -17,15 +17,15 @@ func TestStartupProgressionAndCombatDoNotWaitForHeroOCR(t *testing.T) {
 			p.frame, p.layout = f, f.layout
 			p.beginStartup()
 			p.startup = phase
-			p.state[heroAnalysis] = observation{err: errors.New("hero OCR pending")}
-			p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Known: true, Enabled: false}}
+			p.reads.latest[heroAnalysis] = observation{err: errors.New("hero OCR pending")}
+			p.reads.latest[progressionAnalysis] = observation{frame: f, progression: progressionState{Known: true, Enabled: false}}
 			p.planStartup(now)
 			if _, ok := p.queue[enableProgression]; !ok {
 				t.Fatal("startup waited for passive DPS before enabling progression")
 			}
 			// Once progression has been handled, otherwise idle startup helps earn gold.
 			delete(p.queue, enableProgression)
-			p.state[progressionAnalysis].progression.Enabled = true
+			p.reads.latest[progressionAnalysis].progression.Enabled = true
 			p.planStartup(now)
 			seed, ok := p.queue[clickMonster]
 			if !ok || seed.point != image.Pt(75, 50) || !p.nextMonster.Equal(now.Add(100*time.Millisecond)) {
@@ -80,7 +80,7 @@ func TestStartupProgressionReadinessDoesNotFinishHeroSetup(t *testing.T) {
 	p.frame, p.layout = f, f.layout
 	p.beginStartup()
 	p.startup = startupProgression
-	p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Known: true, Enabled: true}}
+	p.reads.latest[progressionAnalysis] = observation{frame: f, progression: progressionState{Known: true, Enabled: true}}
 	p.planStartup(f.at)
 	if p.startup != startupProgression {
 		t.Fatal("enabled progression completed startup without a passive hero")

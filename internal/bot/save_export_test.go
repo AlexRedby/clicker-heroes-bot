@@ -106,21 +106,17 @@ func TestSaveMenuRecognitionAndExclusiveExport(t *testing.T) {
 		}
 		return nil
 	}
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	now := time.Now()
 	for i := 0; i < 10 && p.ancient.plan == nil; i++ {
 		now = now.Add(time.Second)
-		if err := p.capture(context.Background(), now, jobs); err != nil {
+		if err := p.capture(context.Background(), now); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
 			p.ascension = ascensionPlanner{highestZone: 110, wallZone: 110, fullCombatFailed: true, lastObservation: now, lastProgress: now}
 		}
 		// Fish remains active; unrelated analyzers wait for this transaction.
-		for kind, ch := range jobs {
+		for kind, ch := range p.reads.jobs {
 			if analysisKind(kind) != exportAnalysis && analysisKind(kind) != fishAnalysis && len(ch) > 0 {
 				t.Fatalf("background job %d", kind)
 			}
@@ -138,7 +134,7 @@ func TestSaveMenuRecognitionAndExclusiveExport(t *testing.T) {
 			p.actionCompleted(actionResult{action: a, acted: true}, now)
 		}
 		select {
-		case job := <-jobs[exportAnalysis]:
+		case job := <-p.reads.jobs[exportAnalysis]:
 			out := p.analyze(context.Background(), exportAnalysis, job)
 			if err := p.accept(context.Background(), out, now); err != nil {
 				t.Fatal(err)
@@ -256,7 +252,7 @@ func TestExportRejectedReceiptPreservesFile(t *testing.T) {
 			result := exportResult{at: f.at, file: &exportFile{path: path, data: data, info: info}}
 			switch kind {
 			case "offer":
-				p.options.timelapse = &timelapseRun{jobs: make(chan analysisJob, 1)}
+				p.options.timelapse = &timelapseRun{}
 				p.export.purpose = exportOffer
 				result.forecast = &timelapseSource{err: errors.New("unavailable wallet")}
 			case "gilds":
@@ -328,20 +324,18 @@ func TestExportScreenChangeRevokesReadSlot(t *testing.T) {
 				window: p.frame.context.window, before: exportSnapshot{}, deadline: now.Add(30 * time.Second),
 			}
 			defer p.export.finish()
-			jobs := make([]chan analysisJob, analysisCount)
-			jobs[exportAnalysis] = make(chan analysisJob, 1)
-			p.scheduleExport(t.Context(), jobs)
-			if len(jobs[exportAnalysis]) != 1 {
+			p.scheduleExport(t.Context())
+			if len(p.reads.jobs[exportAnalysis]) != 1 {
 				t.Fatal("read was not scheduled")
 			}
-			job := <-jobs[exportAnalysis]
+			job := <-p.reads.jobs[exportAnalysis]
 			if state == "queued" {
-				jobs[exportAnalysis] <- job
+				p.reads.jobs[exportAnalysis] <- job
 			}
 			changed := p.frame.context
 			changed.heroes, changed.ancients = false, true
-			p.changeScreen(changed, now, jobs)
-			if len(jobs[exportAnalysis]) != 0 || !errors.Is(job.export.ctx.Err(), context.Canceled) {
+			p.changeScreen(changed, now)
+			if len(p.reads.jobs[exportAnalysis]) != 0 || !errors.Is(job.export.ctx.Err(), context.Canceled) {
 				t.Fatal("layout change left a stale save reader alive")
 			}
 			if p.export.jobFrame != 0 || p.export.active || !p.export.requested || p.export.purpose != exportRelics {
@@ -351,11 +345,11 @@ func TestExportScreenChangeRevokesReadSlot(t *testing.T) {
 			p.frame.context, p.frame.layout = changed, p.layout
 			p.frame.id++
 			p.export.active, p.export.step, p.export.deadline = true, exportReadFile, now.Add(30*time.Second)
-			p.scheduleExport(t.Context(), jobs)
+			p.scheduleExport(t.Context())
 			if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: job.frame, err: context.Canceled}, now); err != nil {
 				t.Fatal(err)
 			}
-			if !p.export.active || p.export.jobFrame != p.frame.id || len(jobs[exportAnalysis]) != 1 {
+			if !p.export.active || p.export.jobFrame != p.frame.id || len(p.reads.jobs[exportAnalysis]) != 1 {
 				t.Fatal("late cancellation revoked the replacement")
 			}
 		})
@@ -483,8 +477,8 @@ func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {
 	oldPlan := &ancientPlan{}
 	p.ancient = ancientPlanner{plan: oldPlan, finished: true}
 	p.ascension = ascensionPlanner{highestZone: 110, wallZone: 110, fullCombatFailed: true, lastObservation: now, lastProgress: now}
-	p.state[fishAnalysis] = observation{frame: frame}
-	p.state[progressionAnalysis] = observation{frame: frame}
+	p.reads.latest[fishAnalysis] = observation{frame: frame}
+	p.reads.latest[progressionAnalysis] = observation{frame: frame}
 	p.plan(now)
 	if !p.export.requested || p.export.purpose != exportRelics || !p.export.active || len(p.queue) != 1 || p.queue[handleExport].export == nil {
 		t.Fatalf("Ascension did not request read-only Save: %+v", p.export)
@@ -502,14 +496,14 @@ func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {
 	if p.controls.isPaused() || p.export.requested || !p.ascension.relicsChecked || p.ancient.plan != oldPlan || !p.ancient.finished || p.options.ascensionCapital != 62 {
 		t.Fatal("read-only export changed Ancient spending or failed to finish")
 	}
-	if p.ascension.latest.frame.id != 0 || p.state[progressionAnalysis].frame.id != 0 || len(p.queue) != 0 || p.ascensionReady(now) || p.save.ascension != facts || !p.save.ascensionCurrent(110) {
+	if p.ascension.latest.frame.id != 0 || p.reads.latest[progressionAnalysis].frame.id != 0 || len(p.queue) != 0 || p.ascensionReady(now) || p.save.ascension != facts || !p.save.ascensionCurrent(110) {
 		t.Fatal("pre-export combat survived or fresh save facts were lost")
 	}
 	// Fresh combat/fish observations allow the reset with the accepted save,
 	// without re-exporting the same inventory on every planning iteration.
 	p.ascension.observeProgress(progressionState{Known: true, Zone: 109}, 110, now, true)
-	p.state[fishAnalysis] = observation{frame: p.frame}
-	p.state[progressionAnalysis] = observation{frame: p.frame}
+	p.reads.latest[fishAnalysis] = observation{frame: p.frame}
+	p.reads.latest[progressionAnalysis] = observation{frame: p.frame}
 	p.plan(now)
 	if p.export.requested || p.queue[handleAscension].kind != handleAscension {
 		t.Fatal("fresh combat did not resume Ascension with the accepted save")

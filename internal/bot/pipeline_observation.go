@@ -9,9 +9,12 @@ import (
 )
 
 func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Time) error {
-	p.finishRead(out.kind, out.frame.id)
 	p.metrics.counts[out.kind]++
 	p.metrics.elapsed[out.kind] += out.elapsed
+	if !p.reads.finish(&out, p.generation, p.layout) {
+		p.metrics.dropped++
+		return nil
+	}
 	var file *exportFile
 	accepted, err := p.controls.runClick(ctx, out.frame.generation, func() error {
 		if out.kind == exportAnalysis {
@@ -94,7 +97,10 @@ func (p *gamePipeline) readDuringExport(kind analysisKind) bool {
 
 func (p *gamePipeline) observationCurrent(out observation) bool {
 	f, kind := out.frame, out.kind
-	if f.id < p.barriers[kind] || f.id <= p.state[kind].frame.id {
+	last := &p.reads.latest[kind]
+	// A numeric read can complete after the quick mode check on the same frame.
+	moreDetail := kind == progressionAnalysis && last.modeOnly && !out.modeOnly
+	if f.id < last.frame.id || f.id == last.frame.id && !moreDetail {
 		return false
 	}
 	c := p.frame.context
@@ -119,9 +125,9 @@ func (p *gamePipeline) observationCurrent(out observation) bool {
 // A timeout may be transient CPU contention. Retry once on a newer frame.
 // A successful observation or a layout reset clears the previous error.
 func (p *gamePipeline) readRetryDelay(out observation) time.Duration {
-	previous := p.state[out.kind].err
-	p.state[out.kind] = observation{err: out.err}
-	p.barriers[out.kind] = max(p.frame.id, out.frame.id) + 1
+	previous := p.reads.latest[out.kind].err
+	p.reads.invalidate(out.kind, max(p.frame.id, out.frame.id)+1)
+	p.reads.latest[out.kind].err = out.err
 	if previous == nil && errors.Is(out.err, context.DeadlineExceeded) {
 		return 2 * time.Second
 	}
@@ -143,7 +149,7 @@ func (p *gamePipeline) applyGameplayRead(ctx context.Context, out observation, n
 		if out.err != nil {
 			return out.err
 		}
-		p.state[out.kind] = out
+		p.reads.latest[out.kind] = out
 		if out.kind == fishAnalysis {
 			p.observePickups(out)
 		} else {
@@ -173,7 +179,7 @@ func (p *gamePipeline) acceptMercenaryRead(out observation, now time.Time) {
 		out.mercenary = mercenaryObservation{frame: out.frame, selected: -1}
 		fmt.Printf("mercenary panel unreadable: %v\n", out.err)
 	}
-	p.state[mercenaryAnalysis] = out
+	p.reads.latest[mercenaryAnalysis] = out
 	c := out.frame.context
 	if out.err == nil && p.save.mercenaryWindow != "" && p.save.mercenaryWindow == c.window {
 		if c.mercenaries && !c.questDialog && !c.mercenaryDialog && out.mercenary.readable {
@@ -207,7 +213,7 @@ func (p *gamePipeline) acceptOutsiderRead(ctx context.Context, out observation) 
 	} else {
 		message += "\n" + out.outsiderPlan.String()
 	}
-	p.state[out.kind] = out
+	p.reads.latest[out.kind] = out
 	if message != p.outsiderMessage {
 		fmt.Println(message)
 		p.outsiderMessage = message

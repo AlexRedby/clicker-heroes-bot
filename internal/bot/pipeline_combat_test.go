@@ -30,7 +30,7 @@ func TestMonsterAssistUsesOrdinaryProgressionQueue(t *testing.T) {
 			case "input":
 				p.hero.pending = &heroAttempt{}
 			}
-			p.state[heroAnalysis] = out
+			p.reads.latest[heroAnalysis] = out
 			p.planMonsterAssist(f.at)
 			a, ok := p.nextAction(f.at)
 			want := state == "unknown" || state == "unreadable" || state == "unavailable"
@@ -46,17 +46,13 @@ func TestStartupSparseProgressionSharesHeroCapture(t *testing.T) {
 	now := time.Now()
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return s, nil }}, pipelineReaders{context: recognizedGame, progression: readProgressionState}, pipelineOptions{heroes: true, progression: true, fishInterval: time.Second})
 	p.startupCheck, p.startup = false, startupHeroes
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
-	if err := p.capture(context.Background(), now, jobs); err != nil {
+	if err := p.capture(context.Background(), now); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[progressionAnalysis]) != 1 || len(jobs[heroAnalysis]) != 1 {
+	if len(p.reads.jobs[progressionAnalysis]) != 1 || len(p.reads.jobs[heroAnalysis]) != 1 {
 		t.Fatal("progression waited for the first hero read")
 	}
-	progressJob, heroJob := <-jobs[progressionAnalysis], <-jobs[heroAnalysis]
+	progressJob, heroJob := <-p.reads.jobs[progressionAnalysis], <-p.reads.jobs[heroAnalysis]
 	if progressJob.frame.image != heroJob.frame.image || !progressJob.modeOnly {
 		t.Fatal("progression did not reuse the hero capture")
 	}

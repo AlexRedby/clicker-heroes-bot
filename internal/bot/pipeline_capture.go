@@ -126,7 +126,7 @@ func gameScreenVisible(c gameContext) bool {
 func (p *gamePipeline) clearPickups() {
 	p.fishTarget, p.baubleTarget = nil, nil
 	p.metrics.response.fishSource = time.Time{}
-	p.barriers[fishAnalysis] = max(p.barriers[fishAnalysis], p.frame.id+1)
+	p.invalidateReads(fishAnalysis)
 	p.nextFish = time.Time{}
 }
 
@@ -134,6 +134,7 @@ func (p *gamePipeline) captureFailed(now time.Time) {
 	p.treeActive = false
 	p.awaitingFrame = true
 	clear(p.queue)
+	p.reads.resetScreen()
 	p.layout++
 	p.frame.layout = p.layout
 	c := p.frame.context
@@ -144,7 +145,7 @@ func (p *gamePipeline) captureFailed(now time.Time) {
 	p.nextCapture = now.Add(time.Second)
 }
 
-func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan analysisJob) error {
+func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 	start := time.Now()
 	image, err := p.input.capture()
 	captureElapsed := time.Since(start)
@@ -236,7 +237,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		}
 	}
 	_, err = p.controls.runClick(ctx, p.generation, func() error {
-		p.changeScreen(c, now, jobs)
+		p.changeScreen(c, now)
 		p.frame = gameFrame{p.frame.id + 1, p.generation, p.layout, taken, image, c}
 		p.awaitingFrame = false
 		p.mercenary.captured(p.frame, now)
@@ -245,13 +246,13 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		}
 		// Slow capture must not consume its own interval and immediately repeat.
 		p.nextCapture = now.Add(time.Since(start) + min(250*time.Millisecond, p.options.fishInterval))
-		p.scheduleReads(ctx, now, jobs)
+		p.scheduleReads(ctx, now)
 		return nil
 	})
 	return err
 }
 
-func (p *gamePipeline) changeScreen(c gameContext, now time.Time, jobs []chan analysisJob) {
+func (p *gamePipeline) changeScreen(c gameContext, now time.Time) {
 	old := p.frame.context
 	if c == old {
 		return
@@ -295,34 +296,23 @@ func (p *gamePipeline) changeScreen(c gameContext, now time.Time, jobs []chan an
 	} else if !p.ascension.active {
 		p.ascension.invalidate()
 	}
-	p.ascension.jobFrame = 0
-	p.relic.jobFrame = 0
 	p.relic.latest = relicObservation{}
-	p.ancient.jobFrame = 0
-	p.prestige.jobFrame, p.prestige.nextRead = 0, time.Time{}
+	p.prestige.nextRead = time.Time{}
 	// A waiting job can disappear below without returning a receipt. Revoke
 	// both queued and running reads before discarding their screen.
 	if p.export.active && p.export.step == exportReadFile && p.export.jobFrame != 0 {
 		p.rejectExportRead(errExportScreenChanged, now)
 	}
+	discardWaitingJob(p.reads.jobs[exportAnalysis])
 	p.invalidateScreen()
-	for kind, ch := range jobs {
-		// This optional read belongs to the preceding Shop frame.
-		if analysisKind(kind) == quickOfferAnalysis && !geometryChanged {
-			continue
-		}
-		discardWaitingJob(ch)
-	}
 }
 
 func (p *gamePipeline) invalidateScreen() {
 	p.layout++
 	clear(p.queue)
-	p.state = [analysisCount]observation{}
+	p.reads.resetScreen()
 	p.hero.interrupt()
-	p.heroJobFrame, p.progressionJobFrame, p.clickerJobFrame = 0, 0, 0
-	p.outsiderJobFrame, p.mercenaryJobFrame = 0, 0
-	p.gildJobFrame, p.nextGildRead = 0, time.Time{}
+	p.nextGildRead = time.Time{}
 	p.nextOutsider, p.nextMercenary = time.Time{}, time.Time{}
 	p.outsiderMessage = ""
 	p.skill.interrupt()

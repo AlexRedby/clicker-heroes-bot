@@ -313,13 +313,9 @@ func TestStartupFinishesOpenGildBeforeExport(t *testing.T) {
 		gilds: true, heroes: true, progression: true, gildInterval: time.Minute,
 		export: &saveExportOptions{dir: t.TempDir()},
 	})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	for _, name := range []string{"chest", "reward", "roster", "hud"} {
 		screen = gildFixture(t, name)
-		if err := p.capture(t.Context(), now, jobs); err != nil {
+		if err := p.capture(t.Context(), now); err != nil {
 			t.Fatal(name, err)
 		}
 		p.plan(now)
@@ -350,12 +346,8 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 	}, pipelineReaders{context: recognizedGame}, pipelineOptions{gilds: true, gildInterval: 5 * time.Minute, heroes: true, skills: true, progression: true, monster: true, fishInterval: time.Second})
 	p.startupCheck = false // This test begins after initial hero setup.
 	p.nextUpgrades = time.Now().Add(time.Hour)
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	drain := func() {
-		for _, ch := range jobs {
+		for _, ch := range p.reads.jobs {
 			for len(ch) > 0 {
 				<-ch
 			}
@@ -365,14 +357,14 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 	for i, name := range []string{"hud", "chest-first-zone", "reward", "roster"} {
 		img = exportFixture(t, "gild-"+name+".png", 1280)
 		now = now.Add(2 * time.Second)
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
 			stale = p.frame
 			drain()
 		} else {
-			for _, ch := range jobs {
+			for _, ch := range p.reads.jobs {
 				if len(ch) != 0 {
 					t.Fatal("modal scheduled background analysis")
 				}
@@ -403,7 +395,7 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 			if acted, _ := p.execute(ctx, a); acted {
 				t.Fatal("stale gift clicked after resume")
 			}
-			if err := p.capture(ctx, now, jobs); err != nil {
+			if err := p.capture(ctx, now); err != nil {
 				t.Fatal(err)
 			}
 			p.plan(now)
@@ -419,14 +411,14 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 		p.actionCompleted(actionResult{action: a, acted: true}, now)
 		if name == "roster" {
 			img = gildFixture(t, "hud")
-			if err := p.capture(ctx, now.Add(200*time.Millisecond), jobs); err != nil {
+			if err := p.capture(ctx, now.Add(200*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
 			p.plan(now.Add(200 * time.Millisecond))
 			if !p.gild.active {
 				t.Fatal("transaction ended before the post-click settling interval")
 			}
-			for kind, ch := range jobs {
+			for kind, ch := range p.reads.jobs {
 				if analysisKind(kind) != fishAnalysis && len(ch) != 0 {
 					t.Fatal("background recognition ran during modal settling")
 				}
@@ -438,7 +430,7 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 	}
 	img = gildFixture(t, "hud")
 	now = now.Add(2 * time.Second)
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(now)
@@ -450,16 +442,16 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 	}
 	drain()
 	now = now.Add(300 * time.Millisecond)
-	if err := p.capture(ctx, now, jobs); err != nil {
+	if err := p.capture(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs[skillAnalysis]) != 1 || len(jobs[heroAnalysis]) != 1 {
+	if len(p.reads.jobs[skillAnalysis]) != 1 || len(p.reads.jobs[heroAnalysis]) != 1 {
 		t.Fatal("background analysis did not resume")
 	}
 	// Disabling collection still isolates a manually opened gild modal.
 	p.options.gilds = false
 	img = gildFixture(t, "reward")
-	if err := p.capture(ctx, now.Add(time.Second), jobs); err != nil {
+	if err := p.capture(ctx, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	p.plan(now.Add(time.Second))

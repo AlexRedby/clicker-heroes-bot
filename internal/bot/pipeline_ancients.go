@@ -65,9 +65,9 @@ func (p *gamePipeline) ancientActionSent(a gameAction, now time.Time) {
 		p.gildRefreshDue = now
 	}
 	p.ancient.sent(a, now)
-	p.barriers[ancientAnalysis] = p.frame.id + 1
+	p.invalidateReads(ancientAnalysis)
 	clear(p.queue)
-	p.state = [analysisCount]observation{fishAnalysis: p.state[fishAnalysis]}
+	p.reads.latest = [analysisCount]observation{fishAnalysis: p.reads.latest[fishAnalysis]}
 	p.hero.interrupt()
 	p.skill.interrupt()
 	p.mercenary.interrupt()

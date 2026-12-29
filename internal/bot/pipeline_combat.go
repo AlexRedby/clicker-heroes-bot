@@ -48,7 +48,7 @@ func (p *gamePipeline) acceptSkillRead(out observation, now time.Time) {
 		p.diagnostics.screenshot(path, out.frame.image)
 	}
 	if p.options.progression && !(p.options.ascension && p.ascension.firstRun) && p.progression.pending == nil {
-		p.scheduleProgressionRead(now, p.progressionJobs, analysisJob{frame: out.frame, skills: out.skills}, 2*time.Second)
+		p.scheduleProgressionRead(now, analysisJob{frame: out.frame, skills: out.skills}, 2*time.Second)
 	}
 }
 
@@ -70,7 +70,7 @@ func (p *gamePipeline) acceptProgressionRead(out observation, now time.Time) {
 		p.ascension.firstRun = false
 		p.skill.reset()
 	}
-	p.state[progressionAnalysis] = out
+	p.reads.latest[progressionAnalysis] = out
 	if out.progression.Known && out.progression.Zone > p.save.highestZone {
 		p.save.rewardDirty = true
 		p.save.highestZone = out.progression.Zone

@@ -77,15 +77,11 @@ func TestClickmasPresentsAfterTree(t *testing.T) {
 		capture: func() (image.Image, error) { return screen, nil },
 		click:   func(pt image.Point) error { hits = append(hits, pt); return nil },
 	}, pipelineReaders{context: recognizedGame}, pipelineOptions{fishInterval: time.Second})
-	jobs := make([]chan analysisJob, analysisCount)
-	for i := range jobs {
-		jobs[i] = make(chan analysisJob, 1)
-	}
 	frame := func(name string, wait time.Duration) (gameAction, bool) {
 		t.Helper()
 		now = now.Add(wait)
 		screen = clickmasScreen(t, name, 1280)
-		if err := p.capture(ctx, now, jobs); err != nil {
+		if err := p.capture(ctx, now); err != nil {
 			t.Fatal(err)
 		}
 		p.plan(now)

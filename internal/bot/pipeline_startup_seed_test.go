@@ -21,14 +21,14 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 			p.beginStartup()
 			p.startup = startupHeroes
 			out := observation{kind: heroAnalysis, frame: f, startup: startupHeroes, hero: heroObservation{frame: f, startup: true, x1: true}}
-			p.state[heroAnalysis] = out
+			p.reads.latest[heroAnalysis] = out
 			switch name {
 			case "unknown":
-				p.state[heroAnalysis] = observation{}
+				p.reads.latest[heroAnalysis] = observation{}
 			case "affordable":
 				out.found = true
 				out.hero.found = true
-				p.state[heroAnalysis] = out
+				p.reads.latest[heroAnalysis] = out
 				p.enqueue(gameAction{kind: buyHero, frame: f}, now)
 			case "passive":
 				p.startupPassive = true
@@ -36,7 +36,7 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 				p.hero.pending = &heroAttempt{action: gameAction{kind: buyHero, frame: f}}
 			case "scroll":
 				out.hero.startupScroll = image.Pt(1, 2)
-				p.state[heroAnalysis] = out
+				p.reads.latest[heroAnalysis] = out
 				p.enqueue(gameAction{kind: scrollHeroes, frame: f}, now)
 			case "quantity":
 				p.enqueue(gameAction{kind: selectQuantity, frame: f}, now)
@@ -47,11 +47,11 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "layout":
-				p.state[heroAnalysis].frame.layout++
-				p.state[heroAnalysis].hero.frame.layout++
+				p.reads.latest[heroAnalysis].frame.layout++
+				p.reads.latest[heroAnalysis].hero.frame.layout++
 			case "generation":
-				p.state[heroAnalysis].frame.generation++
-				p.state[heroAnalysis].hero.frame.generation++
+				p.reads.latest[heroAnalysis].frame.generation++
+				p.reads.latest[heroAnalysis].hero.frame.generation++
 			case "menu":
 				p.frame.context.saveMenu = true
 			}
