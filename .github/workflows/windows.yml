@@ -63,7 +63,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           go test -count=1 -v -timeout=2m ./internal/rubybudget 2>&1 | Tee-Object -Variable report
           $status = $LASTEXITCODE
-          foreach ($name in 'TestLedgerSurvivesProcessInterruption', 'TestWindowsReplaceStateFileCreatesAndOverwrites', 'TestUnsupportedPlatformFailsClosedAndZeroPreviewReopens') {
+          foreach ($name in 'TestLedgerSurvivesProcessInterruption', 'TestWindowsNewLedgerFilesArePrivate', 'TestWindowsProtectStateFileRemovesBroadAccess', 'TestWindowsReplaceStateFileCreatesAndOverwrites', 'TestUnsupportedPlatformFailsClosedAndZeroPreviewReopens') {
             if ($report -match "^--- PASS: $name ") {
               Write-Output "::notice title=Ruby ledger::$name passed"
             } else {
@@ -72,9 +72,12 @@ jobs:
             }
           }
           if ($status -ne 0) {
+            $detail = ''
             foreach ($line in $report) {
-              if ($line -match '^\s*--- FAIL:|^\s*\S+\.go:\d+:|^panic:') {
-                Write-Output "::error title=Ruby ledger::$line"
+              if ($line -match '^\s*\S+\.go:\d+:') { $detail = $line }
+              if ($line -match '^\s*--- FAIL:|^panic:') {
+                Write-Output "::error title=Ruby ledger::$line $detail"
+                $detail = ''
               }
             }
           }

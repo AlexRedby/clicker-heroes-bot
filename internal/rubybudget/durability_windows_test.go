@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -85,22 +86,34 @@ func checkPrivateState(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := windows.OpenCurrentProcessToken()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer token.Close()
-	user, err := token.GetTokenUser()
-	if err != nil {
+	owner, _, err := descriptor.Owner()
+	if err != nil || owner == nil || !owner.Equals(user.User.Sid) {
+		t.Fatalf("expected the current user as owner: %v", err)
+	}
+	// The OS may record inheritance bookkeeping flags when replacing a DACL.
+	// Check the protected bit and the actual grants independently of SDDL text.
+	control, _, err := descriptor.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		t.Fatalf("unprotected ledger DACL (control=%#x): %v", control, err)
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil || acl == nil || acl.AceCount != 1 {
+		t.Fatalf("expected exactly one ledger access entry: %v", err)
+	}
+	var ace *windows.ACCESS_ALLOWED_ACE
+	if err := windows.GetAce(acl, 0, &ace); err != nil {
 		t.Fatal(err)
 	}
-	sid := user.User.Sid.String()
-	expected, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;;FA;;;" + sid + ")")
-	if err != nil {
-		t.Fatal(err)
+	const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != 0 || ace.Mask != fileAllAccess {
+		t.Fatalf("unexpected ledger access entry: type=%d flags=%#x mask=%#x", ace.Header.AceType, ace.Header.AceFlags, ace.Mask)
 	}
-	if descriptor.String() != expected.String() {
-		t.Fatal("expected current-user ownership and a private, protected DACL")
+	if !(*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid) {
+		t.Fatal("ledger access granted to another principal")
 	}
 }
 
