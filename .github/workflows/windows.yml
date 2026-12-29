@@ -57,6 +57,14 @@ jobs:
               Write-Output "::notice title=Capture diagnostics::$line"
             }
           }
+          if ($status -ne 0) {
+            $failed = $report -match '^\s*--- FAIL:|^fatal error:|^panic:|^Exception |^exit status |^FAIL\b'
+            $lastTest = $report -match '^=== RUN\s+' | Select-Object -Last 1
+            $detail = (@($lastTest) + @($failed | Select-Object -First 8) + @($report | Select-Object -Last 3)) |
+              Where-Object { $_ } | Select-Object -Unique
+            $summary = ($detail -join ' | ').Replace('%', '%25')
+            Write-Output "::error title=Capture test exit $($status)::$($summary.Substring(0, [Math]::Min(1500, $summary.Length)))"
+          }
           exit $status
       - name: Test private state files and ruby ledger recovery
         run: |
