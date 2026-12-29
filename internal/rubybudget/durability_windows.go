@@ -5,6 +5,7 @@ package rubybudget
 import (
 	"errors"
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -15,6 +16,36 @@ import (
 func durabilityAvailable() bool                 { return false }
 func checkStateFileMode(info os.FileInfo) error { return nil }
 func syncDirectory(path string) error           { return nil }
+
+// The default creator owner can be a group on Windows. Set the user and
+// protected ACL at CREATE_NEW so no inherited access is needed or accepted.
+func stateFileSecurity() (*windows.SECURITY_DESCRIPTOR, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	sid := user.User.Sid.String()
+	return windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;;FA;;;" + sid + ")")
+}
+
+func createStateFile(name string) (*os.File, error) {
+	descriptor, err := stateFileSecurity()
+	if err != nil {
+		return nil, err
+	}
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	attrs := windows.SecurityAttributes{SecurityDescriptor: descriptor}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &attrs, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "create", Path: name, Err: err}
+	}
+	return os.NewFile(uintptr(handle), name), nil
+}
 
 // protectStateFile replaces inherited access with a protected current-user DACL.
 // The security handle must refer to the same file that the caller opened.
@@ -29,12 +60,7 @@ func protectStateFile(file *os.File) error {
 	if !original.Mode().IsRegular() {
 		return errors.New("ruby budget state must be a regular file")
 	}
-	token, err := windows.OpenCurrentProcessToken()
-	if err != nil {
-		return err
-	}
-	defer token.Close()
-	user, err := token.GetTokenUser()
+	descriptor, err := stateFileSecurity()
 	if err != nil {
 		return err
 	}
@@ -65,12 +91,12 @@ func protectStateFile(file *os.File) error {
 	if err != nil {
 		return err
 	}
-	if owner == nil || !owner.Equals(user.User.Sid) {
-		return errors.New("ruby budget state belongs to another Windows user")
-	}
-	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	expected, _, err := descriptor.Owner()
 	if err != nil {
 		return err
+	}
+	if owner == nil || !owner.Equals(expected) {
+		return errors.New("ruby budget state belongs to another Windows user")
 	}
 	acl, _, err := descriptor.DACL()
 	if err != nil {

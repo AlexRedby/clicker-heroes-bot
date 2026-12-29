@@ -224,7 +224,7 @@ func Open(cfg Config) (*Ledger, error) {
 	} else if statErr != nil && !os.IsNotExist(statErr) {
 		return nil, statErr
 	}
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	lf, err := createStateFile(lockPath)
 	newLock := err == nil
 	if os.IsExist(err) {
 		lf, err = os.OpenFile(lockPath, os.O_RDWR, 0600)
@@ -473,7 +473,7 @@ func (l *Ledger) persist() error {
 	}
 	b = append(b, '\n')
 	dir := filepath.Dir(l.cfg.Path)
-	f, err := os.CreateTemp(dir, ".rubybudget-*")
+	f, err := createStateFile(filepath.Join(dir, ".rubybudget-"+rand.Text()))
 	if err != nil {
 		return err
 	}

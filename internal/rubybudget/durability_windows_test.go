@@ -10,12 +10,55 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWindowsNewLedgerFilesArePrivate(t *testing.T) {
+	cfg := testConfig(t, 0, 0, 1)
+	l, err := Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if err := l.BindRun(cfg.ProfileID, "0/1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{cfg.Path, cfg.Path + ".lock"} {
+		checkPrivateState(t, path)
+	}
+}
+
+func TestWindowsExistingForeignOwnerRejected(t *testing.T) {
+	// Elevated accounts can create group-owned files by default.
+	f, err := os.CreateTemp(t.TempDir(), "default-owner-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := windows.GetNamedSecurityInfo(f.Name(), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := d.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.Equals(user.User.Sid) {
+		t.Skip("default owner is already the current user")
+	}
+	if err := protectOpenedFile(f); err == nil {
+		t.Fatal("accepted a ledger owned by a different principal")
+	}
+}
+
 func TestWindowsProtectStateFileRemovesBroadAccess(t *testing.T) {
-	file, err := os.CreateTemp(t.TempDir(), "state-*")
+	file, err := createStateFile(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer file.Close()
+	checkPrivateState(t, file.Name())
 	// Start with an explicit grant to Everyone, so the test proves replacement.
 	broad, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;WD)")
 	if err != nil {
@@ -33,7 +76,12 @@ func TestWindowsProtectStateFileRemovesBroadAccess(t *testing.T) {
 	if err := protectStateFile(file); err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := windows.GetNamedSecurityInfo(file.Name(), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	checkPrivateState(t, file.Name())
+}
+
+func checkPrivateState(t *testing.T, path string) {
+	t.Helper()
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,12 +94,13 @@ func TestWindowsProtectStateFileRemovesBroadAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	sid := user.User.Sid.String()
+	expected, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;;FA;;;" + sid + ")")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if descriptor.String() != expected.String() {
-		t.Fatalf("unexpected protected DACL: got %q, want %q", descriptor.String(), expected.String())
+		t.Fatal("expected current-user ownership and a private, protected DACL")
 	}
 }
 
