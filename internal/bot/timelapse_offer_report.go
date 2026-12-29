@@ -26,7 +26,7 @@ func (v *timelapsePreview) writeHeroRequirements(b *strings.Builder) {
 	}
 }
 
-func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObservation, free int, budgetStatus string) string {
+func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObservation, budgetStatus string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Timelapse %dh offer preview", row.Hours)
 	price := ui.TimelapsePrices[row.Hours]
@@ -41,6 +41,9 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 		}
 	} else {
 		b.WriteString(", displayed price unavailable")
+	}
+	if price > 0 && !shopWalletKnown {
+		b.WriteString(", current ruby balance unavailable")
 	}
 	if shopWalletKnown && uint64(ui.Rubies) != v.State.Rubies {
 		fmt.Fprintf(&b, ", ruby balance mismatch (shop %d, save %d)", ui.Rubies, v.State.Rubies)
@@ -65,7 +68,9 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 		activeTime := time.Duration(e.SecondsSaved * float64(time.Second)).Round(time.Second)
 		fmt.Fprintf(&b, ", equivalent to about %s at the measured Active speed", activeTime)
 	}
-	if free >= 0 {
+	free := -1
+	if ui.Clickers != nil {
+		free = ui.Clickers.Free
 		fmt.Fprintf(&b, ". Auto Clickers %d free / %d owned", free, v.State.AutoClickers)
 		if n := v.Nogardnit; n != nil {
 			if multiplier := n.WithFree(free); multiplier != "" {
@@ -78,6 +83,7 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 		if int64(free) < v.State.AutoClickers {
 			b.WriteString(", forecast assumes the entire pool is free")
 		}
+		v.writeNogardnitComparison(&b, row.Hours)
 	} else {
 		fmt.Fprintf(&b, ". Auto Clickers %d owned, free count unavailable", v.State.AutoClickers)
 	}
@@ -149,6 +155,25 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 	}
 	b.WriteByte('.')
 	return b.String()
+}
+
+func (v *timelapsePreview) writeNogardnitComparison(b *strings.Builder, hours int) {
+	p := v.NogardnitPreview
+	if p == nil || p.Unavailable != "" || len(p.Offers) != 1 || p.Offers[0].Hours != hours {
+		return
+	}
+	offer := p.Offers[0]
+	fmt.Fprintf(b, ". Saved setup from zone %d projects +%d zones without Nogardnit and +%d with all clickers free", p.StartZone, offer.NoBonusZones, offer.AllFreeZones)
+	if p.Observed.Free > 0 && p.Observed.Free < p.Observed.Owned {
+		fmt.Fprintf(b, ", +%d with %d currently free", offer.ObservedPoolZones, p.Observed.Free)
+	}
+	if partial := offer.DistinctPartial; partial != nil {
+		if partial.Free != p.Observed.Free {
+			fmt.Fprintf(b, ", +%d with %d free", partial.Zones, partial.Free)
+		}
+	} else if p.Observed.Owned > 1 {
+		b.WriteString(", no distinct gain with a partial assignment")
+	}
 }
 
 func (v *timelapsePreview) writeGildEstimate(b *strings.Builder, reported []string) {

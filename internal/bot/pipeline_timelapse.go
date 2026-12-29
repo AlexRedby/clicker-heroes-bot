@@ -67,6 +67,7 @@ type timelapseCheck struct {
 	source               gameFrame
 	exportedAt, deadline time.Time
 	saveHash             string
+	offerData            []byte // Shared only for this check, never cached with the saved state.
 	wallet               ancientcalc.TimelapseState
 	limits               rubybudget.Snapshot
 	budgetErr            error
@@ -196,6 +197,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		t.nextOfferExport = now.Add(time.Minute)
 	}
 	o := p.options.export
+	c.offerData = s.data
 	t.check = c
 	replaceJob(t.jobs, analysisJob{frame: c.source, forecast: &timelapseJob{
 		data: s.data, rate: p.metrics.returnRate.zonesPerHour(),

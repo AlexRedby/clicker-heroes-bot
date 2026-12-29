@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -116,6 +115,7 @@ func (p *gamePipeline) scheduleTimelapseOfferRead() {
 	if v.job != 0 || f.id <= v.after {
 		return
 	}
+	job := analysisJob{frame: f}
 	switch v.step {
 	case verifyOfferZone:
 		if !bootstrapHeroes(f.context) || !gameScreenVisible(f.context) {
@@ -126,20 +126,51 @@ func (p *gamePipeline) scheduleTimelapseOfferRead() {
 		if !ok || ui.Dialog != "timelapse" || ui.Close != f.context.overlayClose {
 			return
 		}
+		state := v.preview.State
+		job.chooser = &timelapseChooserRead{hours: v.row.Hours, rubies: state.Rubies, owned: state.AutoClickers, deadline: t.check.deadline}
+		if v.preview.Nogardnit != nil && (state.Build != timelapse.SteamBuild || state.RunHighestFinished != nil) {
+			job.chooser.data = t.check.offerData
+		}
 	default:
 		return
 	}
 	v.job = f.id
-	replaceJob(t.jobs, analysisJob{frame: f, offer: v.step})
+	replaceJob(t.jobs, job)
+}
+
+// The chooser worker sees only this visit's immutable inputs. It cannot
+// update the plan or extend the visit to finish an optional estimate.
+type timelapseChooserRead struct {
+	hours    int
+	data     []byte
+	rubies   uint64
+	owned    int64
+	deadline time.Time
 }
 
 func readTimelapseOffer(ctx context.Context, job analysisJob, out *observation) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if job.offer == verifyOfferZone {
+	q := job.chooser
+	if q == nil {
 		out.offerZone, out.err = readProgressionZone(ctx, job.frame.image)
-	} else {
-		out.rubyShop, out.err = readRubyShop(ctx, job.frame.image)
+		return
+	}
+	out.rubyShop, out.err = readRubyShop(ctx, job.frame.image)
+	ui := &out.rubyShop
+	if out.err != nil || ui.Dialog != "timelapse" || q.owned == 0 || uint64(ui.Rubies) != q.rubies {
+		return
+	}
+	// Keep the price even when the dimmed counter or the model is unavailable.
+	limit := time.Now().Add(time.Second)
+	if end := q.deadline.Add(-250 * time.Millisecond); end.Before(limit) {
+		limit = end
+	}
+	optional, stop := context.WithDeadline(ctx, limit)
+	defer stop()
+	ui.Clickers = observedTimelapsePool(optional, job.frame.image)
+	if ui.Clickers != nil && int64(ui.Clickers.Owned) == q.owned && len(q.data) != 0 {
+		out.nogardnit = timelapse.PreviewNogardnit(optional, q.data, *ui.Clickers, map[int]int{q.hours: ui.TimelapsePrices[q.hours]})
 	}
 }
 
@@ -184,7 +215,7 @@ func (p *gamePipeline) acceptTimelapseOffer(out observation, now time.Time) {
 		if out.rubyShop.Dialog != "timelapse" {
 			p.finishTimelapseOffer(rubyShopObservation{}, "duration chooser changed")
 		} else {
-			p.finishTimelapseOffer(out.rubyShop, "")
+			p.finishTimelapseOffer(v.chooserObservation(out, p.frame), "")
 		}
 		return
 	}
@@ -217,16 +248,35 @@ func (p *gamePipeline) timelapseOfferActionCurrent(a gameAction, now time.Time) 
 // A newer HUD frame can arrive while OCR runs. Compare the same zone label
 // before using its reading to open the store.
 func sameOfferZone(before, after image.Image) bool {
-	if before == nil || after == nil || before.Bounds() != after.Bounds() {
-		return false
+	return before != nil && sameGameText(before, after, progressionZoneRegion(before), -150)
+}
+
+// A late frame can invalidate the wallet or pool independently of the price.
+// Only a contradictory count invalidates the separate pre-Shop Hybrid check.
+func (v *timelapseOfferVisit) chooserObservation(out observation, current gameFrame) rubyShopObservation {
+	ui := out.rubyShop
+	before, after := out.frame.image, current.image
+	newer := current.id != out.frame.id
+	if newer && (before == nil || !sameGameText(before, after, vision.Rect(before, chooserWalletRegion), -230)) {
+		ui.Rubies = -1
 	}
-	r := progressionZoneRegion(before)
-	a, err := gameTextMask(before, r, -150)
-	if err != nil {
-		return false
+	if ui.Rubies < 0 || uint64(ui.Rubies) != v.preview.State.Rubies {
+		ui.Clickers = nil
+		return ui
 	}
-	b, err := gameTextMask(after, r, -150)
-	return err == nil && bytes.Equal(a.Pix, b.Pix)
+	pool := ui.Clickers
+	if pool == nil {
+		return ui
+	}
+	if int64(pool.Owned) != v.preview.State.AutoClickers || newer && !sameGameText(before, after, autoClickerCountRegion(before), dimmedPoolThreshold) {
+		v.free, ui.Clickers = -1, nil
+		return ui
+	}
+	if pool.Free != v.free {
+		v.free = -1
+	}
+	v.preview.NogardnitPreview = out.nogardnit
+	return ui
 }
 
 func (p *gamePipeline) timelapseOfferSent(a gameAction) {
@@ -256,7 +306,7 @@ func (p *gamePipeline) finishTimelapseOffer(ui rubyShopObservation, reason strin
 	v := c.visit
 	status := ""
 	v.preview.HybridPreparation = nil
-	if price := ui.TimelapsePrices[v.row.Hours]; reason == "" && ui.Dialog == "timelapse" && price > 0 && uint64(ui.Rubies) == c.wallet.Rubies {
+	if price := ui.TimelapsePrices[v.row.Hours]; reason == "" && ui.Dialog == "timelapse" && price > 0 && ui.Rubies >= 0 && uint64(ui.Rubies) == c.wallet.Rubies {
 		status = c.budgetStatus(uint64(price))
 		var pool *timelapse.ClickerPool
 		if v.free >= 0 {
@@ -273,7 +323,7 @@ func (p *gamePipeline) finishTimelapseOffer(ui rubyShopObservation, reason strin
 	if reason != "" {
 		fmt.Println("Timelapse offer check ended:", reason)
 	}
-	fmt.Println(timelapseOfferReport(v.preview, v.row, ui, v.free, status))
+	fmt.Println(timelapseOfferReport(v.preview, v.row, ui, status))
 	p.cancelTimelapseCheck()
 	// The shared overlay recovery closes any recognized shop or chooser.
 }

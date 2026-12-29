@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -39,12 +38,14 @@ func readAutoClickerPool(ctx context.Context, frame gameFrame) (autoClickerPool,
 	return readPoolCount(ctx, frame.image, -180)
 }
 
+const dimmedPoolThreshold = -110
+
 // A duration chooser dims the HUD. A missing count does not invalidate its prices.
 func readTimelapsePool(ctx context.Context, screen image.Image) autoClickerPool {
 	if screen == nil || ctx.Err() != nil {
 		return autoClickerPool{}
 	}
-	pool, err := readPoolCount(ctx, screen, -110)
+	pool, err := readPoolCount(ctx, screen, dimmedPoolThreshold)
 	if err != nil || ctx.Err() != nil {
 		return autoClickerPool{}
 	}
@@ -260,17 +261,7 @@ func autoClickerPoolFrameStable(before, current gameFrame) bool {
 
 // Reconcile pool OCR with a newer shared footer/capture frame without another OCR call.
 func autoClickerPoolStable(before, after image.Image) bool {
-	if before == nil || after == nil || before.Bounds() != after.Bounds() {
-		return false
-	}
-	// Use the OCR mask here too; animated light scenery is not part of the count.
-	r := autoClickerCountRegion(before)
-	a, err := gameTextMask(before, r, -180)
-	if err != nil {
-		return false
-	}
-	b, err := gameTextMask(after, r, -180)
-	return err == nil && bytes.IndexByte(a.Pix, 255) >= 0 && bytes.Equal(a.Pix, b.Pix)
+	return before != nil && sameGameText(before, after, autoClickerCountRegion(before), -180)
 }
 
 // Official 6144: footer mouse-up (39010) uses C to call Add...Button (28424),

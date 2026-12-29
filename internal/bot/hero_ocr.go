@@ -118,6 +118,23 @@ func scaleTextCrop(screen image.Image, crop image.Rectangle, size image.Point) i
 	return scaled
 }
 
+// Compare the OCR masks so animated scenery outside the digits does not count.
+func sameGameText(before, after image.Image, region image.Rectangle, threshold int) bool {
+	if before == nil || after == nil || before.Bounds() != after.Bounds() {
+		return false
+	}
+	// When OCR scales in color before masking, even a dim pixel can affect a digit.
+	if before.Bounds().Dx() < 1280 {
+		return bytes.Equal(compactCrop(before, region).Pix, compactCrop(after, region).Pix)
+	}
+	a, err := gameTextMask(before, region, threshold)
+	if err != nil || bytes.IndexByte(a.Pix, 255) < 0 {
+		return false
+	}
+	b, err := gameTextMask(after, region, threshold)
+	return err == nil && bytes.Equal(a.Pix, b.Pix)
+}
+
 func gameTextMask(screen image.Image, region image.Rectangle, whiteThreshold int) (*image.Gray, error) {
 	if screen == nil {
 		return nil, fmt.Errorf("nil OCR screen")

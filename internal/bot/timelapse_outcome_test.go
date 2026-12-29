@@ -43,8 +43,9 @@ func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls
 	return []byte(base64.StdEncoding.EncodeToString(raw))
 }
 
-func TestSteamHeroRequirementsPreviewAndLiveReports(t *testing.T) {
-	encoded := offerTestExport(t, timelapse.SteamBuild, 700, 40, 4, "1000")
+func steamOfferSave(t *testing.T, rubies int) []byte {
+	t.Helper()
+	encoded := offerTestExport(t, timelapse.SteamBuild, rubies, 40, 4, "1000")
 	raw, err := base64.StdEncoding.DecodeString(string(encoded))
 	if err != nil {
 		t.Fatal(err)
@@ -55,12 +56,19 @@ func TestSteamHeroRequirementsPreviewAndLiveReports(t *testing.T) {
 	}
 	save["stats"].(map[string]any)["currentAscension"].(map[string]any)["heroSoulsStart"] = "1e400"
 	save["highestFinishedZone"] = 40
+	// Cid alone deals no passive damage during a Timelapse.
+	treebeast := save["heroCollection"].(map[string]any)["heroes"].(map[string]any)["2"].(map[string]any)
+	treebeast["level"], treebeast["locked"] = 5, false
 	raw, err = json.Marshal(save)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return []byte(base64.StdEncoding.EncodeToString(raw))
+}
+
+func TestSteamHeroRequirementsPreviewAndLiveReports(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "steam.txt")
-	data := []byte(base64.StdEncoding.EncodeToString(raw))
+	data := steamOfferSave(t, 700)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +89,7 @@ func TestSteamHeroRequirementsPreviewAndLiveReports(t *testing.T) {
 	check := timelapseCheck{wallet: v.State}
 	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 700, TimelapsePrices: map[int]int{row.Hours: row.Rubies}}
 	v.planPreparation(ui, &timelapse.ClickerPool{Free: 3, Owned: 3}, nil)
-	for _, msg := range []string{check.summary(&v, row), timelapseOfferReport(&v, row, ui, 3, "")} {
+	for _, msg := range []string{check.summary(&v, row), timelapseOfferReport(&v, row, ui, "")} {
 		if !strings.Contains(msg, "reference only") || !strings.Contains(msg, h.Levels[0].Name+" level 0") || !strings.Contains(msg, "(locked)") ||
 			!strings.Contains(msg, fmt.Sprint(h.Upgrades)) || strings.Contains(msg, "move_gilds") || strings.Contains(msg, "summon_all") {
 			t.Error(msg)

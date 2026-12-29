@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/transcension"
 	"clicker-heroes-bot/internal/vision"
 	"clicker-heroes-bot/internal/windowcapture"
@@ -86,7 +87,7 @@ type gameFrame struct {
 	context                gameContext
 }
 type analysisJob struct {
-	offer         offerStep
+	chooser       *timelapseChooserRead
 	forecast      *timelapseJob
 	frame         gameFrame
 	queuedAt      time.Time
@@ -109,6 +110,7 @@ type analysisJob struct {
 type observation struct {
 	offerZone     int
 	rubyShop      rubyShopObservation
+	nogardnit     *timelapse.NogardnitPreview
 	bauble        *image.Point
 	forecast      *timelapsePreview
 	unlock        bool

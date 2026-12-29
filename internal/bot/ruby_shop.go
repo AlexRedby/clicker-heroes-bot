@@ -90,10 +90,12 @@ type shopTextLine struct {
 	compactWidth, compactThreshold int
 }
 
+var chooserWalletRegion = image.Rect(661, 143, 751, 171)
+
 func shopTextLines(chooser, compact bool) ([]shopTextLine, string) {
 	const text = "0123456789. Hero Souls Timelapse Quick Ascension"
 	if chooser {
-		rows := []shopTextLine{{image.Rect(661, 143, 751, 171), 2560, -230}}
+		rows := []shopTextLine{{chooserWalletRegion, 2560, -230}}
 		for i := range timelapse.Offers() {
 			y := 110 * i
 			rows = append(rows, shopTextLine{image.Rect(517, 217+y, 625, 257+y), 2560, -230},

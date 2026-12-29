@@ -8,14 +8,170 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 
 	xdraw "golang.org/x/image/draw"
 )
+
+func TestTimelapseOfferChooserEvidence(t *testing.T) {
+	hud := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	wallet, counter := vision.Rect(hud, chooserWalletRegion), autoClickerCountRegion(hud)
+	for _, region := range []image.Rectangle{wallet, counter} {
+		draw.Draw(hud, region.Inset(5), image.White, image.Point{}, draw.Src)
+	}
+	row := timelapse.Row{Hours: 8, Rubies: 100}
+	count := timelapse.ClickerPool{Free: 1, Owned: 3}
+	estimate := &timelapse.NogardnitPreview{StartZone: 41, Observed: count, Offers: []timelapse.NogardnitProjection{{
+		Hours: 8, Rubies: 90, NoBonusZones: 151, ObservedPoolZones: 153, AllFreeZones: 156, DistinctPartial: &timelapse.PartialPool{Free: 1, Zones: 153},
+	}}}
+	for _, tc := range []string{"new count", "hidden", "changed counter", "changed balance", "changed balance without counter", "no distinct gain", "unavailable"} {
+		t.Run(tc, func(t *testing.T) {
+			visit := timelapseOfferVisit{preview: &timelapsePreview{}, free: 3}
+			visit.preview.State.Rubies, visit.preview.State.AutoClickers = 700, 3
+			ui := rubyShopObservation{Dialog: "timelapse", TimelapsePrices: map[int]int{8: 90}, Rubies: 700, Clickers: &count}
+			after := compactCrop(hud, hud.Bounds())
+			projection := *estimate
+			switch tc {
+			case "hidden":
+				ui.Clickers = nil
+			case "changed counter":
+				draw.Draw(after, counter, image.Black, image.Point{}, draw.Src)
+			case "changed balance", "changed balance without counter":
+				if tc == "changed balance without counter" {
+					ui.Clickers = nil
+				}
+				draw.Draw(after, wallet, image.Black, image.Point{}, draw.Src)
+			case "no distinct gain":
+				projection.Offers = []timelapse.NogardnitProjection{{Hours: 8, Rubies: 90, NoBonusZones: 151, ObservedPoolZones: 151, AllFreeZones: 152}}
+			case "unavailable":
+				projection.Unavailable = "saved damage unavailable"
+			}
+			out := observation{frame: gameFrame{id: 1, image: hud}, rubyShop: ui, nogardnit: &projection}
+			got := visit.chooserObservation(out, gameFrame{id: 2, image: after})
+			report := timelapseOfferReport(visit.preview, row, got, "")
+			if !strings.Contains(report, "displayed price 90 rubies") {
+				t.Fatal(report)
+			}
+			switch tc {
+			case "new count":
+				if visit.free != -1 || !strings.Contains(report, "1 free / 3 owned") || !strings.Contains(report, "from zone 41") ||
+					strings.Count(report, "+153") != 1 || !strings.Contains(report, "+151 zones without Nogardnit and +156") {
+					t.Fatal(report)
+				}
+			case "hidden":
+				if visit.free != 3 || got.Clickers != nil || visit.preview.NogardnitPreview != nil {
+					t.Fatal(report)
+				}
+			case "changed counter":
+				if visit.free != -1 || got.Rubies != 700 || got.Clickers != nil || visit.preview.NogardnitPreview != nil {
+					t.Fatal(report)
+				}
+			case "changed balance", "changed balance without counter":
+				if got.Rubies >= 0 || got.Clickers != nil || strings.Contains(report, "both balances cover") || !strings.Contains(report, "current ruby balance unavailable") {
+					t.Fatal(report)
+				}
+			case "no distinct gain":
+				if !strings.Contains(report, "no distinct gain") {
+					t.Fatal(report)
+				}
+			case "unavailable":
+				if strings.Contains(report, "no distinct gain") || strings.Contains(report, "Saved setup") {
+					t.Fatal(report)
+				}
+			}
+		})
+	}
+}
+
+func TestTimelapseOfferChooserReplay(t *testing.T) {
+	dir := os.Getenv("RUBY_DIALOG_FIXTURES")
+	if dir == "" {
+		t.Skip("local Ruby Shop frames unavailable")
+	}
+	requireAncientOCR(t)
+	screen, err := readPreviewScreenshot(filepath.Join(dir, "tl-offer.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := viewportContext(screen)
+	ctx.window = "game"
+	base := gameFrame{id: 10, context: ctx, image: screen}
+	data := steamOfferSave(t, 5233)
+	original, err := calculateTimelapsePreview(t.Context(), data, ancientcalc.BuildOptions{Reserve: "50%"}, 0)
+	if err != nil || len(original.Forecast.Rows) == 0 || original.Forecast.Rows[0].Hours == 0 {
+		t.Fatal(err, original.Forecast.Rows)
+	}
+	for _, tc := range []string{"match", "changed clickers", "changed wallet", "covered", "wrong wallet", "wrong total", "no run zone", "optional timeout"} {
+		t.Run(tc, func(t *testing.T) {
+			preview := original
+			f := base
+			now := time.Now()
+			switch tc {
+			case "covered":
+				covered := compactCrop(screen, screen.Bounds())
+				draw.Draw(covered, autoClickerCountRegion(screen), image.Black, image.Point{}, draw.Src)
+				f.image = covered
+			case "wrong wallet":
+				preview.State.Rubies++
+			case "wrong total":
+				preview.State.AutoClickers++
+			case "no run zone":
+				preview.State.RunHighestFinished = nil
+			}
+			visit := &timelapseOfferVisit{preview: &preview, row: preview.Forecast.Rows[0], free: 1, step: readTimelapsePrice}
+			tl := &timelapseRun{jobs: make(chan analysisJob, 1), check: &timelapseCheck{
+				source: f, offerData: data, wallet: preview.State, deadline: now.Add(12 * time.Second), visit: visit,
+			}}
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: tl})
+			p.frame = f
+			p.scheduleTimelapseOfferRead()
+			if len(tl.jobs) != 1 {
+				t.Fatal("missing scheduled chooser read")
+			}
+			job := <-tl.jobs
+			if tc == "optional timeout" {
+				job.chooser.deadline = now
+			}
+			out := p.analyze(t.Context(), timelapseAnalysis, job)
+			if out.err != nil || out.rubyShop.TimelapsePrices[8] != 100 || out.rubyShop.Rubies != 5233 {
+				t.Fatal("lost chooser prices", out.rubyShop, out.err)
+			}
+			p.frame.id++
+			if tc == "changed clickers" || tc == "changed wallet" {
+				region := autoClickerCountRegion(screen)
+				if tc == "changed wallet" {
+					region = vision.Rect(screen, chooserWalletRegion)
+				}
+				changed := compactCrop(screen, screen.Bounds())
+				draw.Draw(changed, region, image.Black, image.Point{}, draw.Src)
+				p.frame.image = changed
+			}
+			p.acceptTimelapseOffer(out, time.Now())
+			if tl.check != nil || p.export.requested || len(p.queue) != 0 || p.controls.isPaused() {
+				t.Fatal("comparison retained the visit or requested input")
+			}
+			got := preview.NogardnitPreview
+			if tc != "match" {
+				if got != nil {
+					t.Fatal("reported stale or incomplete evidence", got)
+				}
+				return
+			}
+			if got == nil || got.Unavailable != "" || got.StartZone != 41 || got.Observed != (timelapse.ClickerPool{Free: 3, Owned: 3}) || len(got.Offers) != 1 || got.Offers[0].Hours != visit.row.Hours {
+				t.Fatal("expected the chooser count and saved run zone", got)
+			}
+			if offer := got.Offers[0]; offer.Rubies != out.rubyShop.TimelapsePrices[offer.Hours] {
+				t.Fatal("forecast price used instead of the observed price", offer)
+			}
+		})
+	}
+}
 
 func TestTimelapseOfferNativeReplay(t *testing.T) {
 	dir := os.Getenv("CH_OFFER_SCREEN_DIR")

@@ -32,12 +32,12 @@ func TestTimelapseOfferReport(t *testing.T) {
 	preview.State.Ancients = map[string]string{"32": "1"}
 	preview.State.Outsiders = map[string]string{"1": "0"}
 	preview.Nogardnit = timelapse.EstimateNogardnit(preview.State)
-	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 205, TimelapsePrices: map[int]int{8: 100, 24: 220}}
+	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 205, Clickers: &timelapse.ClickerPool{Free: 1, Owned: 3}, TimelapsePrices: map[int]int{8: 100, 24: 220}}
 	summary := new(timelapseCheck).summary(preview, row)
 	if !strings.Contains(summary, "conditional comparison +80 zones (saved hero levels and purchased upgrades)") {
 		t.Error(summary)
 	}
-	got := timelapseOfferReport(preview, row, ui, 1, "no allowance")
+	got := timelapseOfferReport(preview, row, ui, "no allowance")
 	for _, want := range []string{
 		"Timelapse 24h offer preview", "displayed price 220 rubies (no allowance)", "forecast used 200 rubies",
 		"ruby balance mismatch (shop 205, save 210)", "insufficient rubies in save and shop",
@@ -68,7 +68,7 @@ func TestTimelapseReportsSeparateIdealAndSavedLevelEstimates(t *testing.T) {
 	reports := func() []string {
 		return []string{
 			new(timelapseCheck).summary(preview, row),
-			timelapseOfferReport(preview, row, rubyShopObservation{}, -1, ""),
+			timelapseOfferReport(preview, row, rubyShopObservation{}, ""),
 		}
 	}
 	for _, got := range reports() {
@@ -99,7 +99,7 @@ func TestTimelapseOfferReportMissingPriceAndActiveSpeed(t *testing.T) {
 		},
 	}}
 	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 60, TimelapsePrices: map[int]int{24: 200}}
-	got := timelapseOfferReport(preview, row, ui, -1, "within limits")
+	got := timelapseOfferReport(preview, row, ui, "within limits")
 	for _, want := range []string{
 		"displayed price unavailable", "23000 zones", "2 owned, free count unavailable", "same-export shared-frame Auto Clicker evidence required",
 		"measured Active return speed required", "unsupported hero catalog for this build",
