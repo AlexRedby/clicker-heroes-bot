@@ -2,15 +2,12 @@ package bot
 
 import (
 	"context"
-	"crypto/sha256"
-	"errors"
 	"fmt"
 	"image"
 	"runtime"
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
-	"clicker-heroes-bot/internal/transcension"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -75,6 +72,7 @@ type saveExportOptions struct {
 	skillRate                float64
 	beyond8k                 bool
 }
+
 type exportStep uint8
 
 const (
@@ -95,38 +93,6 @@ type exportCommand struct {
 	window string
 	before exportSnapshot
 }
-type exportJob struct {
-	timelapse, offerOnly                 bool
-	ctx                                  context.Context
-	options                              saveExportOptions
-	before                               exportSnapshot
-	relicsOnly                           bool
-	goalsOnly, achievements, progression bool
-	initialSetup                         bool
-	prestige, prestigeOnly               bool
-	gildsOnly                            bool
-	restoreAllocation                    bool
-	generation                           uint64
-}
-type exportResult struct {
-	file                *exportFile
-	forecast            *timelapseSource
-	ascension           *ancientcalc.AscensionState
-	ascensionErr        error
-	at                  time.Time
-	transcension        *transcension.Snapshot
-	transcensionErr     error
-	achievements        *ancientcalc.AchievementState
-	achievementErr      error
-	plan                *ancientPlan
-	gilds               *ancientcalc.GildPlan
-	gildErr             error
-	prestige            *ancientcalc.TranscensionPreview
-	relics              *ancientcalc.RelicPreview
-	relicErr            error
-	startupPlan         *ancientcalc.StartupPlan
-	heroErr, ancientErr error
-}
 
 func (p *gamePipeline) reportRelics(preview *ancientcalc.RelicPreview, err error) {
 	message := relicReport(preview, err)
@@ -137,15 +103,9 @@ func (p *gamePipeline) reportRelics(preview *ancientcalc.RelicPreview, err error
 }
 
 type saveExporter struct {
-	allocationRefresh          bool
-	offerOnly                  bool
+	purpose                    exportPurpose
 	reason                     string
 	requested, active, waiting bool
-	relicsOnly                 bool
-	prestigeOnly               bool
-	gildsOnly                  bool
-	goalsOnly                  bool
-	initialSetup               bool
 	step                       exportStep
 	window                     string
 	status                     string
@@ -169,26 +129,27 @@ func (e *saveExporter) ownsFocusHandoff() bool {
 	return (e.active || e.requested && e.before != nil) && e.step >= exportWaitForExplorer && e.step < exportReadFile
 }
 
-func (e *saveExporter) interrupt() {
+func (e *saveExporter) request(purpose exportPurpose, reason string) {
+	e.finish()
+	e.requested, e.purpose, e.reason = true, purpose, reason
+}
+
+func (e *saveExporter) finish() {
 	if e.cancel != nil {
 		e.cancel()
-		e.cancel = nil
 	}
-	e.reason = ""
-	e.active, e.waiting = false, false
-	e.before = nil
-	e.lastFrame, e.jobFrame = 0, 0
+	*e = saveExporter{}
 }
+
+// Pause keeps the request and a submitted Save's focus handoff. The window
+// also identifies a completion that was already in flight when F8 arrived.
 func (e *saveExporter) suspend() {
-	step, window, before, reason := e.step, e.window, e.before, e.reason
-	e.interrupt()
-	e.reason = reason
-	if step >= exportWaitForExplorer && step < exportReadFile && before != nil {
-		e.step, e.window, e.before = exportCloseMenu, window, before
-	} else {
-		e.step = exportOpenMenu
+	pending := saveExporter{requested: e.requested, purpose: e.purpose, reason: e.reason, window: e.window}
+	if e.step >= exportWaitForExplorer && e.step < exportReadFile && e.before != nil {
+		pending.step, pending.before, pending.saveGeneration = exportCloseMenu, e.before, e.saveGeneration
 	}
-	e.deadline, e.nextAction = time.Time{}, time.Time{}
+	e.finish()
+	*e = pending
 }
 
 // Save may finish before F8, while its completion reaches the coordinator later.
@@ -201,29 +162,27 @@ func (p *gamePipeline) rememberCompletedSave(done actionResult) {
 		p.export.saveGeneration = a.frame.generation
 	}
 }
+
 func (p *gamePipeline) exportFailed(err error) {
 	p.invalidateAchievementGoals()
 	reason := fmt.Sprintf("save export failed at %s: %v", p.export.step, err)
 	if p.export.status != "" {
 		reason += " (" + p.export.status + ")"
 	}
-	if p.export.allocationRefresh {
-		p.export.interrupt()
-		p.export = saveExporter{}
+	if p.export.purpose == exportAllocationRefresh {
+		p.export.finish()
 		fmt.Println(reason + ", continuing without Ancient purchases")
 		return
 	}
-	if p.export.offerOnly {
-		p.export.interrupt()
-		p.export = saveExporter{}
+	if p.export.purpose == exportOffer {
+		p.export.finish()
 		fmt.Println(reason + "; continuing without a live Timelapse offer")
 		return
 	}
 	// A failed optional receipt must not make play depend on exporting
 	// the same unreadable save in a loop. A later shared save or F8 retries.
-	if p.export.goalsOnly && p.export.step == exportReadFile && p.options.achievements != nil {
-		p.export.interrupt()
-		p.export.requested, p.export.goalsOnly = false, false
+	if p.export.purpose == exportGoals && p.export.step == exportReadFile && p.options.achievements != nil {
+		p.export.finish()
 		p.options.achievements.dirty = false
 		fmt.Println(reason + "; continuing without achievement priorities")
 		return
@@ -234,13 +193,10 @@ func (p *gamePipeline) exportFailed(err error) {
 	fmt.Println(reason)
 	if p.frame.image != nil && p.frame.image.Bounds().Dx() >= 640 {
 		path := fmt.Sprintf("artifacts/save-export-failure-%s.png", time.Now().Format("20060102-150405.000"))
-		if err := saveImage(path, p.frame.image); err != nil {
-			fmt.Printf("save export diagnostic failed: %v\n", err)
-		} else {
-			fmt.Println("saved save export failure screenshot:", path)
-		}
+		p.diagnostics.screenshot(path, p.frame.image)
 	}
 }
+
 func (p *gamePipeline) planExport(now time.Time) bool {
 	e := &p.export
 	if p.options.export == nil || !e.requested {
@@ -254,7 +210,7 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		if e.before != nil && e.step == exportCloseMenu {
 			e.active = true
 		} else if !p.frame.context.known || (!p.frame.context.heroes && !p.frame.context.ancients && !p.frame.context.outsiders && !p.frame.context.saveMenu) {
-			if e.allocationRefresh {
+			if e.purpose == exportAllocationRefresh {
 				p.exportFailed(fmt.Errorf("game tab changed"))
 				return false
 			}
@@ -269,10 +225,10 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 		}
 		e.deadline = now.Add(20 * time.Second)
 		fmt.Printf("save export: requested for %s\n", p.exportReason())
-		p.queue = make(map[actionKind]gameAction)
-		if e.relicsOnly && p.relic.active {
+		clear(p.queue)
+		if e.purpose == exportRelics && p.relic.active {
 			fmt.Println("save export: checking relic equipment")
-		} else if e.relicsOnly {
+		} else if e.purpose == exportRelics {
 			fmt.Println("save export: checking relics before Ascension (read only)")
 		} else {
 			fmt.Println("save export: started")
@@ -352,6 +308,7 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 	p.enqueue(a, now)
 	return true
 }
+
 func (e *saveExporter) sent(a gameAction, now time.Time) {
 	e.lastFrame = a.frame.id
 	e.waiting = true
@@ -365,143 +322,4 @@ func (e *saveExporter) sent(a gameAction, now time.Time) {
 	case exportRestoreGame:
 		e.step, e.waiting = exportCloseMenu, false
 	}
-}
-func readExport(job exportJob) (exportResult, error) {
-	var last error
-	for {
-		file, err := readFreshExport(job.ctx, job.options.dir, job.before)
-		if err != nil {
-			if last != nil {
-				return exportResult{}, fmt.Errorf("fresh export could not be decoded: %v (%w)", last, err)
-			}
-			return exportResult{}, fmt.Errorf("waiting for new or changed clickerHeroSave*.txt in %q: %w", job.options.dir, err)
-		}
-		data := file.data
-		result := exportResult{at: time.Now()}
-		if job.achievements {
-			value, err := ancientcalc.ReadAchievementState(job.ctx, data)
-			result.achievementErr = err
-			if err == nil {
-				result.achievements = &value
-			} else if job.goalsOnly {
-				last = err
-				continue
-			}
-		}
-		if job.goalsOnly && !job.progression {
-			return finishExport(job, file, result)
-		}
-		if job.offerOnly {
-			return finishExport(job, file, result)
-		}
-		facts, err := ancientcalc.ReadAscensionState(job.ctx, data)
-		result.ascensionErr = err
-		if err == nil {
-			result.ascension = &facts
-		}
-		prestige := job.prestige || job.prestigeOnly || job.restoreAllocation
-		if prestige {
-			value, err := transcension.ReadSnapshot(job.ctx, data, time.Now().UTC(), job.generation)
-			result.transcensionErr = err
-			if err != nil && job.prestigeOnly {
-				last = err
-				continue
-			}
-			if err == nil {
-				result.transcension, result.prestige = &value, &value.Preview
-			}
-		}
-		if job.initialSetup {
-			value, err := ancientcalc.PlanStartup(job.ctx, data)
-			if err != nil && !errors.Is(err, ancientcalc.ErrHeroSetupUnsupported) {
-				last = err
-				continue
-			}
-			result.heroErr = err
-			if err == nil {
-				result.startupPlan = &value
-			}
-		}
-		allocate := !job.prestigeOnly
-		if job.prestigeOnly && job.restoreAllocation && result.transcension != nil {
-			missing, err := ancientcalc.MissingActiveAncients(job.ctx, result.transcension.State, job.options.skillRate, job.options.beyond8k)
-			result.ancientErr = err
-			allocate = err == nil && len(missing) == 0
-		}
-		if !job.relicsOnly && !job.goalsOnly && !job.gildsOnly && allocate {
-			value, err := calculateAncientData(job.ctx, data, file.path, job.options.reserve, job.options.skillRate, job.options.beyond8k)
-			if err != nil {
-				if !job.initialSetup && !prestige {
-					last = err
-					continue
-				}
-				result.ancientErr = err
-			} else {
-				result.plan = &value
-				if result.prestige == nil {
-					result.prestige = value.Transcension
-				}
-			}
-		}
-		if result.prestige == nil && !job.goalsOnly && !prestige {
-			// An advisory Outsider roster does not require owned Ancients and
-			// cannot block a valid relic-only export when metadata is absent.
-			value, err := ancientcalc.PreviewTranscension(job.ctx, data)
-			if job.ctx.Err() != nil {
-				return exportResult{}, job.ctx.Err()
-			}
-			if err == nil {
-				result.prestige = &value
-			}
-		}
-		if result.plan != nil {
-			result.gilds = result.plan.Gilds
-		} else {
-			value, err := ancientcalc.CalculateGilds(job.ctx, data, job.options.reserve)
-			result.gildErr = err
-			if err == nil {
-				result.gilds = &value
-			}
-		}
-		{
-			preview, err := ancientcalc.PreviewRelics(job.ctx, data)
-			if err == nil {
-				result.relics = &preview
-			} else if job.relicsOnly {
-				// The writer can pause between chunks longer than the stability window.
-				// A read-only check also waits for a complete, supported inventory.
-				last = err
-				continue
-			}
-			result.relicErr = err
-		}
-		return finishExport(job, file, result)
-	}
-}
-
-func finishExport(job exportJob, file *exportFile, result exportResult) (exportResult, error) {
-	if err := job.ctx.Err(); err != nil {
-		return exportResult{}, err
-	}
-	if job.timelapse {
-		data := file.data
-		wallet, err := ancientcalc.ReadRubyState(job.ctx, data)
-		src := &timelapseSource{wallet: wallet, err: err}
-		if job.offerOnly && err == nil {
-			src.saveHash = fmt.Sprintf("%x", sha256.Sum256(data))
-		}
-		// Transfer the existing bytes to the forecast worker only on gameplay
-		// exports. Transaction receipts still reconcile the ruby wallet.
-		if err == nil && !job.goalsOnly && !job.relicsOnly && !job.prestigeOnly && !job.restoreAllocation {
-			src.data = data
-		}
-		result.forecast = src
-	}
-	if err := job.ctx.Err(); err != nil {
-		return exportResult{}, err
-	}
-	if _, existed := job.before[file.path]; job.before != nil && !existed && file.path != "" {
-		result.file = file
-	}
-	return result, nil
 }

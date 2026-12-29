@@ -27,7 +27,7 @@ func TestPipelineAchievementGoalRefreshAndCompletion(t *testing.T) {
 	p.frame = testPipelineFrame()
 	p.frame.context.heroes = true
 	p.layout = p.frame.layout
-	if !p.export.goalsOnly || !p.export.requested || goals.priority.GoalID != 0 {
+	if p.export.purpose != exportGoals || !p.export.requested || goals.priority.GoalID != 0 {
 		t.Fatal("startup didn't request a fresh goal-only snapshot")
 	}
 	save := ancientcalc.AchievementState{ProfileID: strings.Repeat("a", 64), Build: ancientcalc.SupportedAchievementBuild, OwnershipKnown: true, Counters: map[string]ancientcalc.AchievementCounter{"total5MinuteQuests": {Known: true, Value: 249}, "rubyQuestsCompleted": {Known: true, Value: 10}}}
@@ -56,7 +56,7 @@ func TestPipelineAchievementGoalRefreshAndCompletion(t *testing.T) {
 	p.settleUntil = time.Time{} // The modeled visit has returned after input settling.
 	p.frame.id++
 	p.planAchievementRefresh()
-	if !p.export.requested || !p.export.goalsOnly || goals.priority != (achievementgoal.QuestPriority{}) {
+	if !p.export.requested || p.export.purpose != exportGoals || goals.priority != (achievementgoal.QuestPriority{}) {
 		t.Fatal("finished collection did not request one refresh and revoke stale priority")
 	}
 	save.Counters["total5MinuteQuests"] = ancientcalc.AchievementCounter{Known: true, Value: 250}
@@ -104,7 +104,7 @@ func TestAchievementOnlyExportSkipsAncientAndRelicPlanning(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), goalsOnly: true, achievements: true})
+	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), purpose: exportGoals, achievements: true})
 	if err != nil || result.achievements == nil || result.achievementErr != nil || result.plan != nil || result.relics != nil || result.prestige != nil ||
 		result.ascension != nil || result.gilds != nil || result.ascensionErr != nil || result.gildErr != nil || result.relicErr != nil {
 		t.Fatalf("goal export touched unrelated plans: %+v %v", result, err)
@@ -198,10 +198,10 @@ func TestAchievementRunUsesOnlyRequestedFeatures(t *testing.T) {
 func TestFailedAchievementReceiptResumesOrdinaryPlay(t *testing.T) {
 	p, save := combatFixture(t, 5, "totalClicks", 998, testPipelineFrame())
 	goals := p.options.achievements
-	p.export.active, p.export.requested, p.export.goalsOnly, p.export.step = true, true, true, exportReadFile
+	p.export.active, p.export.requested, p.export.purpose, p.export.step = true, true, exportGoals, exportReadFile
 	p.exportFailed(context.DeadlineExceeded)
 	p.planAchievementRefresh()
-	if goals.combat != nil || goals.dirty || p.export.requested || p.export.active || p.export.goalsOnly {
+	if goals.combat != nil || goals.dirty || p.export.requested || p.export.active || p.export.purpose == exportGoals {
 		t.Fatal("optional receipt blocked play or kept a stale preference")
 	}
 	if err := goals.acceptSnapshot(&save, nil); err != nil || goals.combat == nil {

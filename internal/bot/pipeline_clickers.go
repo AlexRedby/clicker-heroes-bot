@@ -1,9 +1,14 @@
 package bot
 
 import (
+	"fmt"
 	"image"
 	"time"
 )
+
+func (p *gamePipeline) resetClickers() {
+	p.clickers = autoClickerPlanner{footerAttempted: !p.options.heroes, diagnostics: p.diagnostics}
+}
 
 // A known footer with no click target is covered by an assigned clicker.
 // A late observation must not complete startup after the clicker moved.
@@ -53,5 +58,74 @@ func (p *gamePipeline) planAutoClickers(now time.Time) {
 	point := b.Min.Add(image.Pt(b.Dx()*3/4, b.Dy()/2))
 	if cmd, ok := p.clickers.command(p.frame, out.clickerPool, autoClickerMonster, point); ok {
 		p.enqueue(gameAction{kind: placeOwnedClicker, frame: p.frame, point: cmd.point, clicker: cmd}, now)
+	}
+}
+
+func (p *gamePipeline) scheduleClickerRead(now time.Time, jobs []chan analysisJob) {
+	if !p.options.autoClickers || p.readers.autoClickers == nil || p.relic.active || p.startup == startupSave {
+		return
+	}
+	if p.clickerJobFrame != 0 || now.Before(p.nextClickerRead) || !bootstrapHeroes(p.frame.context) {
+		return
+	}
+	p.clickerJobFrame = p.frame.id
+	upgrades := p.options.heroes && !p.clickers.upgrades && !p.clickers.footerAttempted
+	replaceJob(jobs[autoClickerAnalysis], analysisJob{frame: p.frame, upgrades: upgrades})
+	interval := 5 * time.Second
+	if p.clickers.pending != nil {
+		interval = 300 * time.Millisecond
+	}
+	p.nextClickerRead = now.Add(interval)
+}
+
+func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
+	if !p.options.autoClickers || out.frame.generation != p.generation || out.frame.layout != p.layout || !bootstrapHeroes(p.frame.context) || out.frame.id <= p.state[autoClickerAnalysis].frame.id {
+		return
+	}
+	if out.err != nil {
+		p.checkTimelapsePool(out, now)
+		fmt.Printf("Auto Clicker pool unreadable: %v; retrying later\n", out.err)
+		return
+	}
+	if !now.Before(p.nextClickerRecovery) && out.clickerPool.known {
+		p.clickers.recover(out.frame, out.clickerPool)
+		p.nextClickerRecovery = now.Add(5 * time.Minute)
+		if out.clickerPool.available > 0 && out.clickerPool.total > 1 && p.startup == noStartup && !p.startupCheck {
+			p.clickerFooterUntil = now.Add(10 * time.Second)
+			p.nextUpgrades = time.Time{}
+			if p.hero.pending == nil {
+				p.hero.latest = heroObservation{}
+				p.hero.nextScan = now
+				delete(p.queue, buyHero)
+			}
+		}
+	}
+	wasBlocked, pending, hadUpgrades := p.clickers.blocked, p.clickers.pending, p.clickers.upgrades
+	p.clickers.observe(out.frame, out.clickerPool, now)
+	if !wasBlocked && p.clickers.blocked {
+		fmt.Println("Auto Clicker placement not confirmed; leaving assignments unchanged and continuing automation")
+	}
+	if pending != nil && p.clickers.pending == nil {
+		p.nextClickerRead = time.Time{}
+		if pending.target == autoClickerUpgrades && p.startup == startupUpgrades {
+			if !hadUpgrades && p.clickers.upgrades {
+				p.finishStartupUpgradePass(now)
+			} else {
+				// A footer placement can be a native no-op. Read a fresh footer
+				// before falling back to an ordinary upgrade click.
+				delete(p.queue, buyHeroUpgrades)
+				p.hero.latest = heroObservation{}
+				p.state[heroAnalysis] = observation{}
+				p.barriers[heroAnalysis] = p.frame.id + 1
+				p.heroJobFrame = 0
+				p.hero.nextScan = now
+			}
+		}
+	}
+	p.observeFooterClicker(out)
+	p.state[autoClickerAnalysis] = out
+	p.checkTimelapsePool(out, now)
+	if out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked && p.clickers.pending == nil) {
+		p.nextClickerRead = now.Add(5 * time.Minute)
 	}
 }

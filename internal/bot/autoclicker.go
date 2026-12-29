@@ -96,6 +96,7 @@ func parseAutoClickerPool(raw string) autoClickerPool {
 // A submitted placement survives F8. An ambiguous result is never replayed.
 // The caller records sent before dispatch and creates a new planner only after a confirmed reset.
 type autoClickerPlanner struct {
+	diagnostics     diagnosticQueue
 	pending         *autoClickerCommand
 	afterAt         time.Time
 	deadline        time.Time
@@ -214,11 +215,7 @@ func (p *autoClickerPlanner) unconfirmed(frame gameFrame, pool autoClickerPool) 
 	if frame.image != nil && bootstrapHeroes(frame.context) && frame.context.window == before.window &&
 		frame.context.bounds == before.bounds && frame.context.geometry == before.geometry {
 		path := fmt.Sprintf("artifacts/auto-clicker-unconfirmed-%s.png", frame.at.Format("20060102-150405.000"))
-		if err := saveImage(path, frame.image); err != nil {
-			fmt.Printf("failed to save Auto Clicker failure frame: %v\n", err)
-		} else {
-			fmt.Printf("saved Auto Clicker failure frame: %s\n", path)
-		}
+		p.diagnostics.screenshot(path, frame.image)
 	}
 	p.pending = nil
 	if target == autoClickerUpgrades {

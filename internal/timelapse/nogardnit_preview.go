@@ -43,6 +43,11 @@ type PartialPool struct {
 // PreviewNogardnit reads one original export independently of the ideal
 // forecast, which can fail or project different heroes and spending.
 func PreviewNogardnit(ctx context.Context, exported []byte, pool ClickerPool, prices map[int]int) *NogardnitPreview {
+	return PreviewDecodedNogardnit(ctx, ancientcalc.DecodeSave(ctx, exported), pool, prices)
+}
+
+// PreviewDecodedNogardnit shares a decoded export with the other save readers.
+func PreviewDecodedNogardnit(ctx context.Context, save *ancientcalc.DecodedSave, pool ClickerPool, prices map[int]int) *NogardnitPreview {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -58,12 +63,12 @@ func PreviewNogardnit(ctx context.Context, exported []byte, pool ClickerPool, pr
 	if len(p.Offers) == 0 {
 		return nil
 	}
-	state, err := ancientcalc.ReadOfferState(ctx, exported)
+	state, err := save.ReadOfferState(ctx)
 	if err != nil {
 		return p.unavailable("saved Timelapse state unavailable")
 	}
 	p.ReferenceOnly = state.Build != QuickAscensionBuild
-	roster, err := ancientcalc.ReadOfferRoster(ctx, exported)
+	roster, err := save.ReadOfferRoster(ctx)
 	if err != nil {
 		return p.unavailable("saved hero roster unavailable")
 	}

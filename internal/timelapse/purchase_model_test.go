@@ -9,9 +9,9 @@ import (
 	"clicker-heroes-bot/internal/rubybudget"
 )
 
-// Steam's 8-hour offer has a separate prompt. Production still lacks a
-// verified end-to-end payment adapter and must never submit a shop purchase.
-const NativeRecognitionAvailable = false
+// This test-only controller models a future paid Timelapse transaction.
+// Shop visits in the application are read-only and have no payment adapter.
+const nativeRecognitionAvailable = false
 
 type Stage uint8
 
@@ -40,65 +40,44 @@ const (
 	DismissResult
 )
 
-// Preparation is a contract for the other feature owners and the main pipeline.
-// These fields must come from a fresh export and newer recognized shared frames,
-// not from the ideal forecast or an existing advisory gild plan.
-type Preparation struct {
-	ProfileID, AscensionID, Build, Scene string
+// The fixture models the additional evidence needed for a paid transaction.
+type purchasePreparation struct {
+	Preparation
+
 	// Only the saved run start and Timelapse counter can establish
 	// continuity of an offer. The visible HUD zone can move backward.
-	runID                                                         string
-	timelapses                                                    int64
-	Generation                                                    uint64
-	ExportedAt, ObservedAt                                        time.Time
-	Zone                                                          int
-	HighestZone                                                   int // Fresh highestFinishedZonePersist; QA reward uses this rather than Zone.
-	Rubies                                                        uint64
+	runID      string
+	timelapses int64
+	// Quick Ascension uses the fresh highestFinishedZonePersist.
+	HighestZone int
+
 	HybridVerified, HeroVerified, GildsVerified, UpgradesVerified bool
-	IdleMechanicsVerified                                         bool // Includes native Nogardnit behavior; no invented wait rule.
-	ClickerReservationActive                                      bool
-	FreeClickers                                                  int
-	// Pending input or an ambiguous placement without a newer reconciled pool.
-	// The Active planner's monster-only replay block is not this readiness fact.
-	ClickerPlacementUncertain bool
-	Hero                      string
-	HeroLevel                 int
+	Hero                                                          string
+	HeroLevel                                                     int
 }
 
-// PreparationFromSave binds an offer to immutable readouts from ReadOfferState.
-// The dispatch owner must still supply capture identity and actual readiness.
-func PreparationFromSave(s ancientcalc.TimelapseState, exportedAt time.Time) Preparation {
-	p := Preparation{ProfileID: s.ProfileID, AscensionID: s.AscensionID, Build: s.Build, ExportedAt: exportedAt,
-		Zone: int(s.TimelapseStart()), HighestZone: int(s.HighestZone), Rubies: s.Rubies}
+func purchasePreparationFromSave(s ancientcalc.TimelapseState, exportedAt time.Time) purchasePreparation {
+	p := purchasePreparation{
+		Preparation: Preparation{
+			ProfileID: s.ProfileID, AscensionID: s.AscensionID, Build: s.Build, ExportedAt: exportedAt,
+			Zone: int(s.TimelapseStart()), Rubies: s.Rubies,
+		},
+		HighestZone: int(s.HighestZone),
+	}
 	if s.Timelapses != nil && *s.Timelapses >= 0 && (s.Build != SteamBuild || s.RunHighestFinished != nil) {
 		p.runID, p.timelapses = s.CurrentRunID, *s.Timelapses
 	}
 	return p
 }
 
-func (p Preparation) fresh(now time.Time, maxAge time.Duration) bool {
-	if maxAge <= 0 {
-		maxAge = 30 * time.Second
-	}
-	return p.ProfileID != "" && p.AscensionID != "" && p.Scene != "" && p.Generation != 0 &&
-		!p.ExportedAt.IsZero() && !p.ObservedAt.Before(p.ExportedAt) && !p.ObservedAt.After(now) &&
-		now.Sub(p.ExportedAt) <= maxAge && now.Sub(p.ObservedAt) <= 5*time.Second
-}
-
 // The budget can see a newer save while a command is waiting for input.
-func (p Preparation) matchesWallet(s rubybudget.Snapshot) bool {
+func (p purchasePreparation) matchesWallet(s rubybudget.Snapshot) bool {
 	return s.ProfileID == p.ProfileID && (!s.Observed || s.ObservedBalance == p.Rubies)
 }
 
-type Policy struct {
-	Enabled         bool
-	ProtectedBuild  string
-	MinZones        int
-	MinZonesPerRuby float64
-	MinSavedTime    time.Duration
-	// Observed active return speed, not the calculator's ideal 8050 zones/hour.
-	ActiveZonesPerHour float64
-	MaxEvidenceAge     time.Duration
+type purchasePolicy struct {
+	Policy
+	Enabled bool
 }
 
 type NativeEvidence struct {
@@ -110,13 +89,7 @@ func (n NativeEvidence) verified(build string) bool {
 	return n.Build != "" && n.Build == build && n.OffersAndPricesVerified && n.ConfirmationAndCancelVerified && n.ResultVerified
 }
 
-type Readiness struct {
-	Ready     bool
-	Reason    string
-	SavedTime time.Duration
-}
-
-func Assess(now time.Time, policy Policy, prep Preparation, row Row) Readiness {
+func Assess(now time.Time, policy purchasePolicy, prep purchasePreparation, row Row) Readiness {
 	fail := func(reason string) Readiness { return Readiness{Reason: reason} }
 	if !policy.Enabled {
 		return fail("Timelapse disabled")
@@ -149,40 +122,7 @@ func Assess(now time.Time, policy Policy, prep Preparation, row Row) Readiness {
 	if !prep.ClickerReservationActive || prep.FreeClickers < 1 || prep.ClickerPlacementUncertain {
 		return fail("positively recognized reserved free Auto Clicker required")
 	}
-	return assessBenefit(policy, row.Zone-prep.Zone, row.Rubies, true)
-}
-
-// A preview without a measured pace can still compare zones and prices.
-func assessBenefit(policy Policy, zones, rubies int, requirePace bool) Readiness {
-	fail := func(reason string) Readiness { return Readiness{Reason: reason} }
-	minimum := policy.MinZones
-	if minimum <= 0 {
-		minimum = 20000
-	}
-	if zones <= minimum {
-		return fail("insufficient zones saved")
-	}
-	if !validFloat(policy.ActiveZonesPerHour) || policy.ActiveZonesPerHour < 0 || rubies <= 0 || !validFloat(policy.MinZonesPerRuby) || policy.MinZonesPerRuby < 0 || policy.MinSavedTime < 0 {
-		return fail("measured active return speed and valid economics required")
-	}
-	if float64(zones)/float64(rubies) < policy.MinZonesPerRuby {
-		return fail("poor zones per ruby")
-	}
-	if policy.ActiveZonesPerHour == 0 {
-		if requirePace || policy.MinSavedTime > 0 {
-			return fail("measured active return speed and valid economics required")
-		}
-		return Readiness{Ready: true}
-	}
-	seconds := float64(zones) / policy.ActiveZonesPerHour * 3600
-	if seconds > float64((24*365*time.Hour)/time.Second) {
-		return fail("unsupported active-time estimate")
-	}
-	saved := time.Duration(seconds * float64(time.Second))
-	if saved < policy.MinSavedTime {
-		return fail("insufficient active time saved")
-	}
-	return Readiness{Ready: true, SavedTime: saved}
+	return assessBenefit(policy.Policy, row.Zone-prep.Zone, row.Rubies, true)
 }
 
 // Screen is a native-reader contract; Known must only be set by a calibrated
@@ -235,11 +175,11 @@ type Controller struct {
 	openAttempts            int
 	screen                  Screen
 	stage                   Stage
-	policy                  Policy
+	policy                  purchasePolicy
 	native                  NativeEvidence
 	budget                  Budget
 	row                     Row
-	prep                    Preparation
+	prep                    purchasePreparation
 	latest                  Observation
 	outcome                 Observation
 	lastInput, minimumFrame uint64
@@ -248,12 +188,12 @@ type Controller struct {
 	returnedAt              time.Time
 	reservation             string
 	reason                  string
-	// Tests exercise future native stages without turning on production recognition.
+	// Only explicit test fixtures enable native recognition in the model.
 	recognition bool
 }
 
-func NewController(policy Policy, native NativeEvidence, budget Budget) *Controller {
-	c := &Controller{policy: policy, native: native, budget: budget, recognition: NativeRecognitionAvailable}
+func NewController(policy purchasePolicy, native NativeEvidence, budget Budget) *Controller {
+	c := &Controller{policy: policy, native: native, budget: budget, recognition: nativeRecognitionAvailable}
 	if budget != nil {
 		c.checkPending()
 	}
@@ -283,7 +223,7 @@ func (c *Controller) Reason() string { return c.reason }
 func (c *Controller) HoldsInputs() bool         { return c.reserveHeld }
 func (c *Controller) HoldsClickerReserve() bool { return c.reserveHeld }
 
-func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
+func (c *Controller) Begin(now time.Time, prep purchasePreparation, row Row) Readiness {
 	if c.HoldsInputs() {
 		return Readiness{Reason: "Timelapse transaction already active"}
 	}
@@ -476,7 +416,7 @@ func (c *Controller) Command(now time.Time) Command {
 	return cmd
 }
 
-func (c *Controller) Allowed(now time.Time, cmd Command, prep Preparation) bool {
+func (c *Controller) Allowed(now time.Time, cmd Command, prep purchasePreparation) bool {
 	if cmd.Action == NoAction || cmd != c.Command(now) || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene || prep.Build != c.prep.Build {
 		return false
 	}
@@ -503,7 +443,7 @@ func (c *Controller) Allowed(now time.Time, cmd Command, prep Preparation) bool 
 // BeforeInput reserves the debit and advances BEFORE the irreversible click.
 // If input is missed, canceled, paused or its acknowledgement is lost, never
 // replay it. No pending debit is refunded automatically from a balance delta.
-func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) error {
+func (c *Controller) BeforeInput(now time.Time, cmd Command, prep purchasePreparation) error {
 	if !c.Allowed(now, cmd, prep) {
 		if c.reserveHeld && c.stage != Uncertain && c.reservation == "" {
 			c.checkPending()
@@ -555,7 +495,7 @@ func (c *Controller) stop(reason string) {
 
 // CompletePreparation releases this controller after a newly exported result.
 // The clicker owner may then endIdlePreparation and resume ordinary Active play.
-func (c *Controller) CompletePreparation(now time.Time, prep Preparation) error {
+func (c *Controller) CompletePreparation(now time.Time, prep purchasePreparation) error {
 	if c.stage == AwaitFreshPreparation && !now.Before(c.deadline) {
 		c.stop("Timelapse outcome export timeout")
 		return errors.New(c.reason)

@@ -74,7 +74,7 @@ func TestSteamTimelapseReplay(t *testing.T) {
 	// Exercise the screens with a deliberately conservative synthetic
 	// forecast. The short recorded purchase fails the normal minimum.
 	p.ProtectedBuild, p.MinZones, p.MinZonesPerRuby, p.MinSavedTime = SteamBuild, 1, 0, 0
-	start := PreparationFromSave(before, now)
+	start := purchasePreparationFromSave(before, now)
 	start.Generation, start.Scene, start.ObservedAt = prep.Generation, prep.Scene, now
 	start.HybridVerified, start.HeroVerified, start.GildsVerified, start.UpgradesVerified = true, true, true, true
 	start.IdleMechanicsVerified, start.ClickerReservationActive, start.FreeClickers = true, true, 3
@@ -138,7 +138,7 @@ func TestSteamTimelapseReplay(t *testing.T) {
 	}
 	game := observe(GameScreen)
 	c.Observe(now, game)
-	fresh := PreparationFromSave(after, now)
+	fresh := purchasePreparationFromSave(after, now)
 	fresh.Generation, fresh.Scene = start.Generation, start.Scene
 	if c.CompletePreparation(now, fresh) == nil {
 		t.Fatal("export taken before returning to the game")
@@ -156,7 +156,7 @@ func TestSteamTimelapseReplay(t *testing.T) {
 func TestSteamTimelapseRequiresRunEvidence(t *testing.T) {
 	now := time.Now()
 	state, err := ancientcalc.ReadOfferState(t.Context(), savedSteamRoster(t, 188, false))
-	if err != nil || PreparationFromSave(state, now).runID == "" {
+	if err != nil || purchasePreparationFromSave(state, now).runID == "" {
 		t.Fatal("missing run evidence", err)
 	}
 	for _, lose := range []func(*ancientcalc.TimelapseState){
@@ -166,7 +166,7 @@ func TestSteamTimelapseRequiresRunEvidence(t *testing.T) {
 	} {
 		incomplete := state
 		lose(&incomplete)
-		if PreparationFromSave(incomplete, now).runID != "" {
+		if purchasePreparationFromSave(incomplete, now).runID != "" {
 			t.Fatal("export missing transaction evidence became eligible")
 		}
 	}

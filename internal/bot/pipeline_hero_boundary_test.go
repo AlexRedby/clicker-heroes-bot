@@ -160,9 +160,11 @@ func TestHeroUnreadableDiagnosticsUseSharedFrame(t *testing.T) {
 		t.Fatalf("diagnostics=%d captures=%d", len(p.diagnostics), captures)
 	}
 	diagnostic := <-p.diagnostics
-	if diagnostic.after.frame.id != 1 || diagnostic.after.frame.image != screen || !errors.Is(diagnostic.readError, readError) {
-		t.Fatal("diagnostic lost the analyzed frame or reason")
+	if p.hero.lastReadError != readError.Error() {
+		t.Fatal("diagnostic lost the read error")
 	}
+	// The queued writer must retain the original pixels even after more observations.
+	frame.image = image.NewRGBA(screen.Bounds())
 	accept(readError)
 	p.hero.interrupt()
 	accept(readError)
@@ -188,7 +190,7 @@ func TestHeroUnreadableDiagnosticsUseSharedFrame(t *testing.T) {
 	}
 
 	t.Chdir(t.TempDir())
-	saveHeroReadFailure(diagnostic.after.frame, diagnostic.readError)
+	diagnostic()
 	paths, err := filepath.Glob("artifacts/hero-unreadable-*.png")
 	if err != nil || len(paths) != 1 {
 		t.Fatalf("saved failure frames: %v %v", paths, err)

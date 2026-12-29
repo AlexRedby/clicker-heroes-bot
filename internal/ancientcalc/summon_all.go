@@ -81,11 +81,15 @@ func PlanSummonAll(ctx context.Context, state TranscensionState) (SummonAllPlan,
 // roster. The caller supplies the original, absolute reserve. Only a fresh
 // export can establish the actual roster and fund subsequent purchases.
 func ProjectHybridSummon(ctx context.Context, exported []byte, options BuildOptions) (SummonAllPlan, BuildPlan, error) {
+	return DecodeSave(ctx, exported).ProjectHybridSummon(ctx, options)
+}
+
+func (d *DecodedSave) ProjectHybridSummon(ctx context.Context, options BuildOptions) (SummonAllPlan, BuildPlan, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var empty BuildPlan
-	state, err := ReadTranscensionState(ctx, exported)
+	state, err := d.ReadTranscensionState(ctx)
 	if err != nil {
 		return SummonAllPlan{}, empty, err
 	}
@@ -99,7 +103,7 @@ func ProjectHybridSummon(ctx context.Context, exported []byte, options BuildOpti
 	if err != nil || wallet.Sub(wallet, cost).Cmp(reserve) < 0 {
 		return SummonAllPlan{}, empty, errors.New("Summon All would consume the protected Hero Souls")
 	}
-	save, err := decodeAncientSave(ctx, exported)
+	save, err := d.decodeAncientSave(ctx)
 	if err != nil {
 		return SummonAllPlan{}, empty, err
 	}
@@ -108,7 +112,7 @@ func ProjectHybridSummon(ctx context.Context, exported []byte, options BuildOpti
 		save.Ancients.Ancients[strconv.Itoa(missing.ID)] = ancientSaveEntry{Level: json.Number(missing.Level)}
 	}
 	options.Mode = HybridBuild
-	projected, err := allocateBuild(ctx, exported, save, options)
+	projected, err := d.allocateBuild(ctx, save, options)
 	return plan, projected, err
 }
 

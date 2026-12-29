@@ -42,7 +42,7 @@ func nativeAncientSummonAction(cmd transcension.SummonCommand, frame gameFrame) 
 		return gameAction{}, false
 	}
 	o := nativeAncientSummonObservation(frame)
-	a := gameAction{kind: handleAncient, frame: frame}
+	a := gameAction{kind: handleSummon, frame: frame, summon: cmd}
 	switch cmd.Action {
 	case transcension.OpenAncientTab:
 		if o.Screen != transcension.SummonGameScreen || !o.Known {

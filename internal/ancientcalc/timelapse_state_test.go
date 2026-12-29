@@ -85,13 +85,14 @@ func TestNonSteamSaveIgnoresSteamOnlyCounters(t *testing.T) {
 func TestOfferRunMetadataDoesNotBlockTheWalletOrForecast(t *testing.T) {
 	for _, field := range []string{`"startTime":"unknown",`, `"transcensionId":{},`, `"id":true,`} {
 		data := tlSave(strings.Replace(tlStateJSON, `"heroSoulsStart":`, field+`"heroSoulsStart":`, 1))
-		if s, err := ReadRubyState(t.Context(), data); err != nil || s.Rubies != 3303 {
+		decoded := DecodeSave(t.Context(), data)
+		if s, err := decoded.ReadRubyState(t.Context()); err != nil || s.Rubies != 3303 {
 			t.Error("wallet", field, err)
 		}
-		if s, err := ReadTimelapseState(t.Context(), data); err != nil || s.LogAscensionStartSouls <= 0 {
+		if s, err := decoded.ReadTimelapseState(t.Context()); err != nil || s.LogAscensionStartSouls <= 0 {
 			t.Error("forecast", field, err)
 		}
-		if s, err := ReadOfferState(t.Context(), data); err == nil && s.CurrentRunID != "" {
+		if s, err := decoded.ReadOfferState(t.Context()); err == nil || s.CurrentRunID != "" {
 			t.Fatal("accepted invalid run evidence")
 		}
 	}

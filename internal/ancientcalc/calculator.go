@@ -328,7 +328,14 @@ func ancientPrice(formula string, old, target, multiplier *big.Float) (*big.Floa
 
 // Calculate decodes an exported save and plans purchases for an Active build.
 func Calculate(ctx context.Context, exported []byte, reserve string, skillRate float64, beyond8k bool) (Plan, error) {
-	save, err := decodeAncientSave(ctx, exported)
+	return DecodeSave(ctx, exported).Calculate(ctx, reserve, skillRate, beyond8k)
+}
+
+func (d *DecodedSave) Calculate(ctx context.Context, reserve string, skillRate float64, beyond8k bool) (Plan, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	save, err := d.decodeAncientSave(ctx)
 	if err != nil {
 		return Plan{}, err
 	}

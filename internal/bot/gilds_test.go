@@ -325,7 +325,7 @@ func TestStartupFinishesOpenGildBeforeExport(t *testing.T) {
 		p.plan(now)
 		a, ok := p.nextAction(now)
 		if name == "hud" {
-			if p.gild.active || p.startup != startupSave || !p.export.initialSetup || !ok || a.kind != handleExport || a.export.step != exportOpenMenu {
+			if p.gild.active || p.startup != startupSave || p.export.purpose != exportInitial || !ok || a.kind != handleExport || a.export.step != exportOpenMenu {
 				t.Fatalf("the gift blocked the initial export: active=%v startup=%v action=%v ok=%v", p.gild.active, p.startup, a.kind, ok)
 			}
 			return

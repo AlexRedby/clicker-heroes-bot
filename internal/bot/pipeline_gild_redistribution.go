@@ -59,16 +59,15 @@ func (p *gamePipeline) planGildRedistribution(now time.Time) bool {
 			return false
 		}
 		if !p.gildRefreshDue.IsZero() && !now.Before(p.gildRefreshDue) {
-			p.export.requested, p.export.gildsOnly = true, true
-			p.export.relicsOnly, p.export.goalsOnly, p.export.prestigeOnly = false, false, false
-			p.queue = make(map[actionKind]gameAction)
+			p.export.request(exportGilds, "")
+			clear(p.queue)
 			return p.planExport(now)
 		}
 		if !g.active {
 			return false
 		}
 		p.gildMoving = true
-		p.queue = make(map[actionKind]gameAction)
+		clear(p.queue)
 		p.hero.interrupt()
 		p.reportGildMove(fmt.Sprintf("preparing %d gilds for %s", g.plan.MoveGilds, g.plan.Target.Name))
 	}
@@ -83,10 +82,9 @@ func (p *gamePipeline) planGildRedistribution(now time.Time) bool {
 	}
 	if cmd.action == gildRefreshSave {
 		g.submitted(cmd, now, nil)
-		p.export.requested, p.export.gildsOnly = true, true
-		p.export.relicsOnly, p.export.goalsOnly, p.export.prestigeOnly = false, false, false
+		p.export.request(exportGilds, "")
 		p.gildMoving = false
-		p.queue = make(map[actionKind]gameAction)
+		clear(p.queue)
 		return p.planExport(now)
 	}
 	a := gameAction{kind: handleGildRedistribution, frame: cmd.frame, point: cmd.point, gildMove: cmd}
@@ -101,4 +99,22 @@ func (p *gamePipeline) planGildRedistribution(now time.Time) bool {
 
 func gildActionLabel(action gildRedistributionAction) string {
 	return [...]string{"", "open roster", "scroll Heroes", "scroll roster", "Q/all transfer", "close roster", "refresh save"}[action]
+}
+
+func (p *gamePipeline) gildMoveActionStable(a gameAction) bool {
+	return p.gildMoving && p.gildMove.active && a.frame.generation == p.generation &&
+		a.frame.layout == p.layout && a.frame.context == p.frame.context &&
+		a.gildMove.saveHash == p.gildMove.plan.SaveHash && gildRedistributionCommandValid(a.gildMove, p.frame)
+}
+
+func (p *gamePipeline) acceptGildMove(out observation) {
+	if !p.gildMoving || out.frame.layout != p.layout || out.frame.generation != p.generation || out.frame.context != p.frame.context {
+		return
+	}
+	if out.err != nil {
+		p.gildMove.active, p.gildMoving = false, false
+		p.reportGildMove("controls unreadable; continuing ordinary play: " + out.err.Error())
+		return
+	}
+	p.gildMove.observe(out.gildMove)
 }

@@ -2,7 +2,10 @@ package bot
 
 import (
 	"fmt"
+	"slices"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 type startupPhase uint8
@@ -23,8 +26,8 @@ func (p *gamePipeline) beginStartup() {
 	p.nextUpgrades = time.Time{}
 	p.hero.startStartup()
 	p.state = [analysisCount]observation{}
-	p.queue = make(map[actionKind]gameAction)
-	p.export.requested = false
+	clear(p.queue)
+	p.export.finish()
 	fmt.Println("startup: starting bounded hero skill setup")
 }
 
@@ -80,8 +83,10 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 			p.progression = progressionPlanner{}
 			p.hero.interrupt()
 			p.state = [analysisCount]observation{}
-			p.queue = make(map[actionKind]gameAction)
-			p.export.requested = p.options.export != nil && !p.startupExported
+			clear(p.queue)
+			if p.options.export != nil && !p.startupExported {
+				p.export.request(exportAllocation, "")
+			}
 			fmt.Println("startup: continuing automation")
 			return true
 		}
@@ -152,7 +157,7 @@ func (p *gamePipeline) finishStartupUpgradePass(now time.Time) {
 	p.state[progressionAnalysis] = observation{}
 	p.barriers[progressionAnalysis] = p.frame.id + 1
 	p.nextProgression = time.Time{}
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 }
 
 // Incomplete skill rows must not hold the rest of automation while gold grows.
@@ -168,8 +173,97 @@ func (p *gamePipeline) retrySkillSetup(now time.Time) bool {
 	p.hero.sweep.retry = 2
 	p.state[heroAnalysis] = observation{}
 	p.barriers[heroAnalysis], p.heroJobFrame = p.frame.id+1, 0
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 	fmt.Println("startup: revisiting incomplete skill rows after earning")
 	p.planStartup(now)
+	return true
+}
+
+func startupAllows(kind actionKind, c gameContext) bool {
+	switch kind {
+	case handleRelic, handleExport, enableProgression, buyHero, buyHeroUpgrades, scrollHeroes, selectQuantity, parkPointer, visitHeroes, placeOwnedClicker, clickMonster:
+		return true
+	case handleMercenary:
+		return c.mercenaryDialog
+	case handleAscension:
+		return c.relicJunk
+	default:
+		return false
+	}
+}
+
+func (p *gamePipeline) scheduleStartupReads(now time.Time, jobs []chan analysisJob) {
+	c := p.frame.context
+	if bootstrapHeroes(c) {
+		if p.startup != startupProgression && p.heroReadDue(now) {
+			p.heroJobFrame = p.frame.id
+			replaceJob(jobs[heroAnalysis], analysisJob{frame: p.frame, startup: p.startup, heroBefore: p.hero.before(), sweep: p.hero.sweep})
+		}
+		if p.options.progression && !(p.options.ascension && p.ascension.firstRun) {
+			p.scheduleProgressionRead(now, jobs[progressionAnalysis], analysisJob{frame: p.frame, modeOnly: true}, 300*time.Millisecond)
+		}
+	}
+}
+
+func (p *gamePipeline) advanceHeroStartup(out observation, now time.Time) {
+	if p.startup != startupHeroes || out.err != nil {
+		return
+	}
+	p.startupPassive = p.startupPassive || out.hero.passiveReady
+	if out.hero.startupComplete && p.hero.pending == nil && p.hero.latest.frame.id == out.frame.id {
+		if p.hero.sweep.retry == 1 {
+			p.hero.startStartup()
+			p.hero.sweep.retry = 2
+			fmt.Println("startup: revisiting earlier unaffordable skill rows")
+		} else {
+			p.startup = startupUpgrades
+			if p.hero.sweep.needsLevels {
+				p.nextSkillSetup = now.Add(time.Minute)
+				fmt.Println("startup: incomplete skill rows deferred; continuing earning before another pass")
+			} else {
+				p.nextSkillSetup = time.Time{}
+			}
+			p.hero.interrupt()
+			p.startupDeadline = time.Time{}
+			fmt.Println("startup: skill setup sweep complete; seeking Buy Available Upgrades")
+		}
+		p.state[heroAnalysis] = observation{}
+		p.barriers[heroAnalysis] = p.frame.id + 1
+		p.heroJobFrame = 0
+		clear(p.queue)
+	}
+}
+
+func (p *gamePipeline) startFromSave(result exportResult, now time.Time) bool {
+	if result.ancientErr != nil {
+		fmt.Printf("startup: Ancient plan unavailable; continuing hero setup: %v\n", result.ancientErr)
+	}
+	p.beginStartup()
+	p.startupExported = true
+	p.ascension.relicsChecked = false // Startup never authorizes a later reset.
+	if result.heroErr != nil {
+		fmt.Printf("startup: save hero data unsupported; using bounded visual setup: %v\n", result.heroErr)
+	}
+	if setup := result.startupPlan; setup != nil {
+		if p.options.mercenaries && setup.InspectMercenaries {
+			p.save.mercenaryWindow = p.frame.context.window
+		}
+		p.startupPassive = setup.PassiveReady
+		if setup.PassiveReady && !setup.NeedsLevels {
+			p.startup = startupUpgrades
+			p.startupSkillsReady = len(setup.MissingUpgrades) == 0
+			fmt.Println("startup: saved hero levels ready; skipping hero sweep")
+		}
+	}
+	if p.options.progression && result.relics != nil && slices.ContainsFunc(result.relics.Snapshot.Items, func(item ancientcalc.Relic) bool {
+		return item.Slot < 1 || item.Slot > result.relics.Snapshot.EquipmentSlots
+	}) {
+		p.relic = relicPlanner{active: true, step: relicAcquire, deadline: now.Add(90 * time.Second), window: p.frame.context.window}
+		if err := p.acceptRelicSave(result.relics, now); err != nil {
+			p.relicFailed(err.Error(), now)
+			return false
+		}
+	}
+	fmt.Println("save export: fresh initial save ready")
 	return true
 }

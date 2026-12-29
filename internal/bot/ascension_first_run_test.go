@@ -156,7 +156,7 @@ func TestAscensionFirstRunSharedAnalysisAndInputGate(t *testing.T) {
 			p.options.progression = true
 			p.frame.image, p.frame.context = screen, c
 			p.state[progressionAnalysis].frame = p.frame
-			p.save.result.ascension = &ancientcalc.AscensionState{PendingHeroSouls: reward}
+			p.save.ascension = &ancientcalc.AscensionState{PendingHeroSouls: reward}
 			jobs := mercenaryRecoveryJobs()
 			if err := p.capture(context.Background(), now, jobs); err != nil {
 				t.Fatal(err)

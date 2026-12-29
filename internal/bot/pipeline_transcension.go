@@ -125,7 +125,7 @@ func (p *gamePipeline) acceptPrestigeSave(ctx context.Context, out exportResult,
 		p.gildMove, p.gildMoving, p.gildRefreshDue = gildRedistribution{}, false, time.Time{}
 		p.gildJobFrame, p.nextGildRead = 0, time.Time{}
 		p.hero.interrupt()
-		p.clickers = autoClickerPlanner{footerAttempted: !p.options.heroes}
+		p.resetClickers()
 		t.report("reset confirmed by fresh save; restoring Outsiders")
 	}
 	t.snapshot = s
@@ -139,22 +139,15 @@ func (p *gamePipeline) requestPrestigeExport() {
 	t := &p.prestige
 	if t.stage() != transcension.Ordinary && t.exportsWithoutInput >= 3 {
 		path := fmt.Sprintf("artifacts/transcension-stalled-%s.png", time.Now().Format("20060102-150405.000"))
-		if p.frame.image != nil {
-			if err := saveImage(path, p.frame.image); err != nil {
-				t.report("stalled diagnostic failed: " + err.Error())
-			} else {
-				fmt.Println("saved Transcension stalled screenshot:", path)
-			}
-		}
+		p.diagnostics.screenshot(path, p.frame.image)
 		p.controls.pause(fmt.Sprintf("Transcension made no input progress after 3 exports (stage=%d, last observation=%s); focus the game and press F8 to retry", t.stage(), t.message))
 		return
 	}
 	if t.stage() != transcension.Ordinary {
 		t.exportsWithoutInput++
 	}
-	p.export.requested, p.export.prestigeOnly = true, true
-	p.export.relicsOnly, p.export.goalsOnly, p.export.gildsOnly = false, false, false
-	p.queue = make(map[actionKind]gameAction)
+	p.export.request(exportPrestige, "")
+	clear(p.queue)
 }
 
 func (p *gamePipeline) prestigeFrame(frame gameFrame, ui outsiderObservation, confirmation transcensionObservation) {
@@ -197,7 +190,7 @@ func (p *gamePipeline) considerTranscension(now time.Time) bool {
 		return false
 	}
 	p.ancient = ancientPlanner{}
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 	t.report("combat wall and useful reward established; opening Outsiders")
 	return true
 }
@@ -280,12 +273,11 @@ func (p *gamePipeline) prestigeActionStable(a gameAction, now time.Time) bool {
 
 func (p *gamePipeline) unsupportedSummon(now time.Time) {
 	path := fmt.Sprintf("artifacts/transcension-summon-%s.png", now.Format("20060102-150405.000"))
-	if err := saveImage(path, p.frame.image); err != nil {
-		p.prestige.report("summon diagnostic failed: " + err.Error())
+	if p.diagnostics.screenshot(path, p.frame.image) {
+		p.controls.pause("Transcension reached an unsupported Ancient summon screen; send the saved screenshot to add its controls")
 	} else {
-		fmt.Println("saved unsupported Ancient summon screenshot:", path)
+		p.controls.pause("Transcension reached an unsupported Ancient summon screen; capture the dialog before resuming")
 	}
-	p.controls.pause("Transcension reached an unsupported Ancient summon screen; send the saved screenshot to add its controls")
 }
 
 func (p *gamePipeline) planTranscension(now time.Time) bool {
@@ -360,7 +352,6 @@ func (p *gamePipeline) planTranscension(now time.Time) bool {
 			if cmd.Action == transcension.SummonAllAncients {
 				t.report("summoning all missing Ancients for " + cmd.Offer.Cost + " Hero Souls")
 			}
-			a.kind, a.summon = handleSummon, cmd
 			p.enqueue(a, now)
 		} else if p.frame.context.ancients && (cmd.Action == transcension.OpenSummonOffers || cmd.Action == transcension.NoSummonAction) {
 			p.unsupportedSummon(now)
@@ -392,4 +383,20 @@ func (p *gamePipeline) planTranscension(now time.Time) bool {
 		}
 	}
 	return true
+}
+
+func (p *gamePipeline) summonActionStable(a gameAction, now time.Time) bool {
+	return p.prestige.summon != nil && p.prestige.summon.Allowed(now, a.summon) &&
+		nativeAncientSummonActionStable(a.summon, a, p.frame)
+}
+
+func (p *gamePipeline) acceptPrestigeFrame(out observation) {
+	if out.frame.layout != p.layout || out.frame.generation != p.generation || out.frame.context != p.frame.context {
+		return
+	}
+	if out.err != nil {
+		p.prestige.report(out.err.Error())
+		return
+	}
+	p.prestigeFrame(out.frame, out.outsider, out.confirmation)
 }

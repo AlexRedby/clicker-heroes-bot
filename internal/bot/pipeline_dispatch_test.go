@@ -1,0 +1,168 @@
+package bot
+
+import (
+	"context"
+	"image"
+	"testing"
+	"time"
+)
+
+func TestSkillExpiryIndependentOfPickups(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		interval, detection time.Duration
+	}{
+		{"normal", time.Second, 0},
+		{"infrequent", 10 * time.Second, 0},
+		{"slow", time.Second, 4 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{skills: true, fishInterval: tc.interval})
+			now := time.Now()
+			p.frame = testPipelineFrame()
+			p.frame.context.heroes = true
+			p.frame.id = 10
+			p.layout = p.frame.layout
+			p.state[fishAnalysis].elapsed = tc.detection
+			// A delayed read is still the newest skill result. All other
+			// observations are current and the tab has not changed.
+			accept := func(id uint64, age time.Duration) {
+				t.Helper()
+				f := p.frame
+				f.id, f.at = id, now.Add(-age)
+				if err := p.accept(t.Context(), observation{kind: skillAnalysis, frame: f, skills: skillsReady(1)}, now); err != nil {
+					t.Fatal(err)
+				}
+				p.plan(now)
+			}
+			accept(1, 4*time.Second)
+			if a, ok := p.nextAction(now); ok {
+				t.Fatalf("dispatched action %d from a stale skill reading", a.kind)
+			}
+			accept(2, time.Second)
+			if a, ok := p.nextAction(now); !ok || a.kind != castSkill || a.key != 1 || a.frame.id != 2 {
+				t.Fatal("fresh skill reading did not recover")
+			}
+		})
+	}
+}
+
+func TestDelayedHeroReadNeedsCurrentRow(t *testing.T) {
+	frame := startupFrame(t, "../../testdata/hero-tsuchi-x1.png")
+	readers := heroReaders{
+		gold:  func(context.Context, image.Image) (float64, error) { return 100, nil },
+		price: func(context.Context, image.Image, image.Point) (float64, error) { return 102, nil },
+		level: func(context.Context, image.Image, image.Point) (int, error) { return 100, nil },
+	}
+	hero, err := readHeroObservation(t.Context(), frame, readers, nil)
+	if err != nil || !hero.found || !hero.owned {
+		t.Fatalf("missing hero in reference row: %v", err)
+	}
+	for _, tc := range []struct {
+		name                     string
+		age, read                time.Duration
+		noRefresh, changed, want bool
+	}{
+		{name: "slow read", age: 4 * time.Second, read: 4 * time.Second, want: true},
+		{name: "slow queue", age: 4 * time.Second, read: 50 * time.Millisecond},
+		{name: "expired read", age: 6 * time.Second, read: 6 * time.Second},
+		{name: "no fresh capture", age: 4 * time.Second, read: 4 * time.Second, noRefresh: true},
+		{name: "hidden row", age: 4 * time.Second, read: 4 * time.Second, changed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := frame.at.Add(tc.age)
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
+			p.startupCheck = false
+			p.frame = frame
+			if !tc.noRefresh {
+				p.frame.at = now
+				p.frame.id++
+			}
+			if tc.changed {
+				p.frame.image = image.NewRGBA(frame.image.Bounds())
+			}
+			out := observation{kind: heroAnalysis, frame: frame, hero: hero, elapsed: tc.read}
+			if err := p.accept(t.Context(), out, now); err != nil {
+				t.Fatal(err)
+			}
+			p.plan(now)
+			a, ok := p.nextAction(now)
+			if (ok && a.kind == buyHero) != tc.want {
+				t.Fatalf("hero purchase=%t, want %t", ok && a.kind == buyHero, tc.want)
+			}
+		})
+	}
+}
+
+func TestFirstAscensionDispatchUsesUnlockDeadline(t *testing.T) {
+	f := ascensionUnlockFixture(t, "../../testdata/hero-startup-fisherman-after.png", 943, true)
+	hero := heroObservation{frame: f, button: image.Pt(f.image.Bounds().Dx()*8/100, 943), found: true, owned: true, x1: true, level: 149}
+	if !ascensionUnlockHeroStable(hero, f) {
+		t.Fatal("missing Amenhotep control")
+	}
+	for _, age := range []time.Duration{4 * time.Second, 6 * time.Second} {
+		now := f.at.Add(age)
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{ascension: true, fishInterval: 2 * time.Second})
+		p.ascension.firstRun, p.ascension.highestZone = true, 131
+		p.ascension.unlock.hero = hero
+		p.frame = f
+		p.frame.id++
+		p.frame.at = now
+		p.planFirstAscension(now)
+		a, ok := p.nextAction(now)
+		if (ok && a.kind == buyHero && a.unlock) != (age < 5*time.Second) {
+			t.Errorf("unlock action at %v: kind=%v, allowed=%t", age, a.kind, ok)
+		}
+	}
+}
+
+func TestExpiredAscensionConfirmationRequestsFreshRead(t *testing.T) {
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{ascension: true})
+	now := time.Now()
+	p.frame = testPipelineFrame()
+	p.frame.context.ascension = true
+	p.layout = p.frame.layout
+	old := p.frame
+	old.at = now.Add(-4 * time.Second)
+	p.frame.id++
+	p.ascension = ascensionPlanner{
+		active: true, step: confirmAscension, latest: ascensionObservation{frame: old},
+		nextRead: now.Add(time.Second), deadline: now.Add(10 * time.Second),
+	}
+	p.enqueue(gameAction{kind: handleAscension, frame: old, ascension: confirmAscension}, old.at)
+	if _, ok := p.nextAction(now); ok {
+		t.Fatal("sent a stale confirmation")
+	}
+	jobs := make([]chan analysisJob, analysisCount)
+	jobs[ascensionAnalysis] = make(chan analysisJob, 1)
+	p.scheduleTransactionReads(now, jobs)
+	select {
+	case job := <-jobs[ascensionAnalysis]:
+		if job.frame.id != p.frame.id || p.ascension.latest.frame.id != 0 || p.ascension.step != confirmAscension {
+			t.Fatal("lost the transaction or reused an expired observation")
+		}
+	default:
+		t.Fatal("stale confirmation blocked a new dialog read")
+	}
+}
+
+func TestPipelineLateReadKeepsReplacementSlot(t *testing.T) {
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
+	old := testPipelineFrame()
+	p.frame = old
+	p.frame.id++
+	p.frame.layout++
+	p.layout = p.frame.layout
+	p.heroJobFrame = p.frame.id
+	p.ascension.jobFrame = p.frame.id
+	if err := p.accept(t.Context(), observation{kind: heroAnalysis, frame: old}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p.heroJobFrame != p.frame.id || p.hero.latest.frame.id != 0 {
+		t.Fatal("old result replaced the current hero scan")
+	}
+	p.finishRead(heroAnalysis, p.frame.id)
+	if p.heroJobFrame != 0 || p.ascension.jobFrame != p.frame.id {
+		t.Fatal("completion must release only the matching reader")
+	}
+}

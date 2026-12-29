@@ -47,11 +47,11 @@ type timelapseSource struct {
 	saveHash string
 	wallet   ancientcalc.TimelapseState
 	err      error
-	data     []byte
+	save     *ancientcalc.DecodedSave
 }
 
 type timelapseJob struct {
-	data  []byte
+	save  *ancientcalc.DecodedSave
 	build ancientcalc.BuildOptions
 	rate  float64
 }
@@ -59,7 +59,7 @@ type timelapseJob struct {
 func (j *timelapseJob) calculate(ctx context.Context) (*timelapsePreview, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	result, err := calculateTimelapsePreview(ctx, j.data, j.build, j.rate)
+	result, err := calculateTimelapsePreview(ctx, j.save, j.build, j.rate)
 	return &result, err
 }
 
@@ -67,7 +67,7 @@ type timelapseCheck struct {
 	source               gameFrame
 	exportedAt, deadline time.Time
 	saveHash             string
-	offerData            []byte // Shared only for this check, never cached with the saved state.
+	save                 *ancientcalc.DecodedSave // Shared only for this check, never cached with the saved state.
 	wallet               ancientcalc.TimelapseState
 	limits               rubybudget.Snapshot
 	budgetErr            error
@@ -129,6 +129,8 @@ func (p *gamePipeline) cancelTimelapseCheck() {
 		if t.check.waitingForPool || t.check.visit != nil {
 			p.clickers.endIdlePreparation()
 		}
+		discardWaitingJob(t.jobs)
+		discardWaitingJob(t.quickJobs)
 		t.check = nil
 	}
 }
@@ -177,7 +179,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 			fmt.Println("Timelapse budget unavailable:", c.budgetErr)
 		}
 	}
-	if len(s.data) == 0 || t.jobs == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
+	if s.save == nil || t.jobs == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
 		return false
 	}
 	c.saveHash = s.saveHash
@@ -188,7 +190,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	} else if result.gilds != nil {
 		c.saveHash = result.gilds.SaveHash
 	}
-	if c.saveHash == "" {
+	if c.saveHash == "" || c.saveHash != s.save.SaveHash() {
 		fmt.Println("Timelapse: no verified source for this export")
 		return false
 	}
@@ -197,10 +199,10 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		t.nextOfferExport = now.Add(time.Minute)
 	}
 	o := p.options.export
-	c.offerData = s.data
+	c.save = s.save
 	t.check = c
 	replaceJob(t.jobs, analysisJob{frame: c.source, forecast: &timelapseJob{
-		data: s.data, rate: p.metrics.returnRate.zonesPerHour(),
+		save: s.save, rate: p.metrics.returnRate.zonesPerHour(),
 		build: ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: t.preparationReserve(s.wallet, o.reserve), SkillRate: o.skillRate, Beyond8k: o.beyond8k},
 	}})
 	return true

@@ -119,7 +119,11 @@ const (
 // ReadRubyState also works immediately after Transcension, when there is no
 // starting soul capital for a forecast. It never grants spending permission.
 func ReadRubyState(ctx context.Context, exported []byte) (TimelapseState, error) {
-	return readTimelapseSave(ctx, exported, rubyWallet)
+	return DecodeSave(ctx, exported).ReadRubyState(ctx)
+}
+
+func (d *DecodedSave) ReadRubyState(ctx context.Context) (TimelapseState, error) {
+	return d.readTimelapseSave(ctx, rubyWallet)
 }
 
 // LogTimelapseCapital reads the full forecast range, including six-digit
@@ -152,18 +156,26 @@ func LogTimelapseCapital(raw string) (float64, error) {
 }
 
 func ReadTimelapseState(ctx context.Context, exported []byte) (TimelapseState, error) {
-	return readTimelapseSave(ctx, exported, timelapseForecast)
+	return DecodeSave(ctx, exported).ReadTimelapseState(ctx)
+}
+
+func (d *DecodedSave) ReadTimelapseState(ctx context.Context) (TimelapseState, error) {
+	return d.readTimelapseSave(ctx, timelapseForecast)
 }
 
 // ReadOfferState checks exported balances and progression independently of
 // the capital needed to predict how many zones a Timelapse could skip.
 func ReadOfferState(ctx context.Context, exported []byte) (TimelapseState, error) {
-	return readTimelapseSave(ctx, exported, offerObservation)
+	return DecodeSave(ctx, exported).ReadOfferState(ctx)
 }
 
-func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadMode) (TimelapseState, error) {
+func (d *DecodedSave) ReadOfferState(ctx context.Context) (TimelapseState, error) {
+	return d.readTimelapseSave(ctx, offerObservation)
+}
+
+func (d *DecodedSave) readTimelapseSave(ctx context.Context, mode timelapseReadMode) (TimelapseState, error) {
 	var out TimelapseState
-	payload, err := decodeSavePayload(ctx, exported)
+	payload, err := d.payloadFor(ctx)
 	if err != nil {
 		return out, err
 	}

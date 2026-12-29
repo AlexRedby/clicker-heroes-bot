@@ -66,62 +66,62 @@ func TestQuickAscensionUsesSharedBudgetAndFreshRunEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := QuickAscensionPolicy{Enabled: true, MinSoulGainRatio: .25}
+	policy := quickAscensionPolicy{Enabled: true, MinSoulGainRatio: .25}
 	budget := rubybudget.Snapshot{Run: rubybudget.OrdinaryRun{Start: "0/0", Current: prep.AscensionID}, ProfileID: prep.ProfileID, InitialAllowance: 700, Spent: 100, ProtectedBalance: 200, PerAscensionCap: 600, SpentByAscension: map[string]uint64{"0/0": 100}}
 	capital := forecast.LogHeroSouls
-	if got := AssessQuickAscension(now, policy, prep, forecast, budget, capital, true); !got.Candidate {
+	if got := assessQuickAscension(now, policy, prep, forecast, budget, capital, true); !got.Candidate {
 		t.Fatal(got)
 	}
 	cases := []struct {
 		name   string
-		mutate func(*QuickAscensionPolicy, *Preparation, *QuickAscensionForecast, *rubybudget.Snapshot, *float64, *bool)
+		mutate func(*quickAscensionPolicy, *purchasePreparation, *QuickAscensionForecast, *rubybudget.Snapshot, *float64, *bool)
 	}{
-		{"disabled", func(p *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"disabled", func(p *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.Enabled = false
 		}},
-		{"stale-save", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"stale-save", func(_ *quickAscensionPolicy, p *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.ExportedAt = now.Add(-time.Minute)
 		}},
-		{"frame before export", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"frame before export", func(_ *quickAscensionPolicy, p *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.ObservedAt = now.Add(-time.Millisecond)
 		}},
-		{"wallet drift", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"wallet drift", func(_ *quickAscensionPolicy, p *purchasePreparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.Observed, b.ObservedBalance = true, p.Rubies-1
 		}},
-		{"stale-highest", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"stale-highest", func(_ *quickAscensionPolicy, _ *purchasePreparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			f.HighestZone--
 		}},
-		{"changed-price", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"changed-price", func(_ *quickAscensionPolicy, _ *purchasePreparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			f.Rubies = 50
 		}},
-		{"no-wall", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, wall *bool) {
+		{"no-wall", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, wall *bool) {
 			*wall = false
 		}},
-		{"unbound-run", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"unbound-run", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.Run = rubybudget.OrdinaryRun{}
 		}},
-		{"unbound-QA-counter", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"unbound-QA-counter", func(_ *quickAscensionPolicy, p *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.AscensionID = "0/2"
 		}},
-		{"poor-gain", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, capital *float64, _ *bool) {
+		{"poor-gain", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, capital *float64, _ *bool) {
 			*capital += 2
 		}},
-		{"zero-allowance", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"zero-allowance", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.InitialAllowance, b.Spent = 0, 0
 		}},
-		{"pending-Timelapse", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"pending-Timelapse", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.Pending = &rubybudget.Reservation{ID: "pending-tl"}
 		}},
-		{"protected-balance", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"protected-balance", func(_ *quickAscensionPolicy, p *purchasePreparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.Rubies = 600
 		}},
-		{"combined-cap", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"combined-cap", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.PerAscensionCap = 599
 		}},
-		{"wrong-profile", func(_ *QuickAscensionPolicy, _ *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"wrong-profile", func(_ *quickAscensionPolicy, _ *purchasePreparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
 			b.ProfileID = "other"
 		}},
-		{"beyond-cap", func(_ *QuickAscensionPolicy, p *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+		{"beyond-cap", func(_ *quickAscensionPolicy, p *purchasePreparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.HighestZone, f.HighestZone, f.RewardZone = 1000001, 1000001, 1000000
 		}},
 	}
@@ -129,9 +129,52 @@ func TestQuickAscensionUsesSharedBudgetAndFreshRunEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, s, f, b, c, wall := policy, prep, forecast, budget, capital, true
 			tc.mutate(&p, &s, &f, &b, &c, &wall)
-			if got := AssessQuickAscension(now, p, s, f, b, c, wall); got.Candidate {
+			if got := assessQuickAscension(now, p, s, f, b, c, wall); got.Candidate {
 				t.Fatal("unsafe advisory readiness", got)
 			}
 		})
 	}
+}
+
+type quickAscensionPolicy struct {
+	Enabled          bool
+	MinSoulGainRatio float64
+	MaxEvidenceAge   time.Duration
+}
+
+type quickAscensionReadiness struct {
+	Candidate bool   `json:"candidate"`
+	Reason    string `json:"reason"`
+}
+
+// assessQuickAscension models future advisory readiness against the shared
+// ruby ledger. Capital includes retained and invested souls. The ledger binds
+// the export counter to the ordinary run, including any QA increments.
+func assessQuickAscension(now time.Time, policy quickAscensionPolicy, prep purchasePreparation, forecast QuickAscensionForecast, budget rubybudget.Snapshot, logCapital float64, wallVerified bool) quickAscensionReadiness {
+	fail := func(reason string) quickAscensionReadiness { return quickAscensionReadiness{Reason: reason} }
+	if !policy.Enabled {
+		return fail("Quick Ascension disabled")
+	}
+	if !prep.fresh(now, policy.MaxEvidenceAge) {
+		return fail("fresh export and shared-frame preparation required")
+	}
+	if prep.Build != QuickAscensionBuild || forecast.Build != prep.Build || forecast.Rubies != QuickAscensionRubyCost || prep.Zone < 1 || prep.Zone > prep.HighestZone+1 || forecast.HighestZone != prep.HighestZone || forecast.HighestZone < 0 || forecast.RewardZone != min(forecast.HighestZone, QuickAscensionRewardCeiling) || !validFloat(forecast.LogHeroSouls) || forecast.LogHeroSouls < math.Log10(7) {
+		return fail("unsupported or stale Quick Ascension forecast")
+	}
+	if forecast.HighestZone > QuickAscensionRewardCeiling {
+		return fail("Quick Ascension reward ceiling reached")
+	}
+	if !wallVerified {
+		return fail("confirmed combat wall required")
+	}
+	if !validFloat(logCapital) || logCapital < 0 || !validFloat(policy.MinSoulGainRatio) || policy.MinSoulGainRatio <= 0 || forecast.LogHeroSouls-logCapital < math.Log10(policy.MinSoulGainRatio) {
+		return fail("insufficient or unknown useful soul gain")
+	}
+	if !prep.matchesWallet(budget) {
+		return fail("ruby budget profile or balance mismatch")
+	}
+	if err := budget.Check(forecast.Rubies, prep.AscensionID, prep.Rubies); err != nil {
+		return fail(err.Error())
+	}
+	return quickAscensionReadiness{Candidate: true, Reason: "advisory candidate; automated Quick Ascension purchases are disabled"}
 }

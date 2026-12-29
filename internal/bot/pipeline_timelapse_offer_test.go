@@ -103,7 +103,8 @@ func TestTimelapseOfferChooserReplay(t *testing.T) {
 	ctx.window = "game"
 	base := gameFrame{id: 10, context: ctx, image: screen}
 	data := steamOfferSave(t, 5233)
-	original, err := calculateTimelapsePreview(t.Context(), data, ancientcalc.BuildOptions{Reserve: "50%"}, 0)
+	save := ancientcalc.DecodeSave(t.Context(), data)
+	original, err := calculateTimelapsePreview(t.Context(), save, ancientcalc.BuildOptions{Reserve: "50%"}, 0)
 	if err != nil || len(original.Forecast.Rows) == 0 || original.Forecast.Rows[0].Hours == 0 {
 		t.Fatal(err, original.Forecast.Rows)
 	}
@@ -126,7 +127,7 @@ func TestTimelapseOfferChooserReplay(t *testing.T) {
 			}
 			visit := &timelapseOfferVisit{preview: &preview, row: preview.Forecast.Rows[0], free: 1, step: readTimelapsePrice}
 			tl := &timelapseRun{jobs: make(chan analysisJob, 1), check: &timelapseCheck{
-				source: f, offerData: data, wallet: preview.State, deadline: now.Add(12 * time.Second), visit: visit,
+				source: f, save: save, wallet: preview.State, deadline: now.Add(12 * time.Second), visit: visit,
 			}}
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{timelapse: tl})
 			p.frame = f
@@ -428,20 +429,21 @@ func TestTimelapseOfferExportIsIsolated(t *testing.T) {
 	p.export.requested = false
 	p.frame, p.layout, p.generation = f, f.layout, f.generation
 	p.state[progressionAnalysis] = observation{frame: f, progression: progressionState{Zone: 41}}
-	if !p.planTimelapseOfferExport(now) || !p.export.offerOnly || !p.export.requested || p.export.reason == "" {
+	if !p.planTimelapseOfferExport(now) || p.export.purpose != exportOffer || !p.export.requested || p.export.reason == "" {
 		t.Fatal("fresh proposal did not request a scoped export")
 	}
 	p.exportFailed(errors.New("simulated failure"))
 	if p.export.requested || p.controls.isPaused() || p.planTimelapseOfferExport(now) {
 		t.Fatal("failed optional export blocked or retried immediately")
 	}
-	p.export = saveExporter{offerOnly: true, active: true, step: exportReadFile, window: "game", jobFrame: f.id, requested: true}
+	save := ancientcalc.DecodeSave(t.Context(), steamOfferSave(t, 700))
+	p.export = saveExporter{purpose: exportOffer, active: true, step: exportReadFile, window: "game", jobFrame: f.id, requested: true}
 	if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: exportResult{at: now, forecast: &timelapseSource{
-		wallet: rubyBudgetState("1/1", 41), data: []byte("synthetic"), saveHash: "hash",
+		wallet: rubyBudgetState("1/1", 41), save: save, saveHash: save.SaveHash(),
 	}}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if opt.check == nil || len(opt.jobs) != 1 || p.ancient.plan != nil || p.export.requested || p.startup != noStartup || p.save.result.forecast != nil {
+	if opt.check == nil || len(opt.jobs) != 1 || p.ancient.plan != nil || p.export.requested || p.startup != noStartup || p.save.ascension != nil || p.save.relics != nil {
 		t.Fatal("offer-only export leaked into normal gameplay")
 	}
 }

@@ -245,7 +245,7 @@ func TestAutoClickerMonsterFailureDoesNotBlockFooterRecovery(t *testing.T) {
 		t.Fatalf("native footer: %v %t %v", footer, found, err)
 	}
 
-	p := autoClickerPlanner{}
+	p := autoClickerPlanner{diagnostics: make(diagnosticQueue, 1)}
 	full := autoClickerPool{known: true, available: 3, total: 3}
 	monsterCommand, ok := p.command(f, full, autoClickerMonster, monster)
 	if !ok {
@@ -258,6 +258,10 @@ func TestAutoClickerMonsterFailureDoesNotBlockFooterRecovery(t *testing.T) {
 	if p.pending != nil || !p.blocked {
 		t.Fatalf("failed monster placement did not remain blocked: %+v", p)
 	}
+	if len(p.diagnostics) != 1 {
+		t.Fatal("missing queued Auto Clicker failure frame")
+	}
+	(<-p.diagnostics)()
 	path := fmt.Sprintf("artifacts/auto-clicker-unconfirmed-%s.png", f.at.Format("20060102-150405.000"))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("missing analyzed failure frame", err)

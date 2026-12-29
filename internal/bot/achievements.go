@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -84,11 +85,12 @@ func (p *gamePipeline) planAchievementRefresh() {
 	if p.hero.pending != nil || p.skill.pending != nil || p.progression.pending != nil || p.clickers.pending != nil {
 		return
 	}
+	reason := ""
 	if goals.combat != nil && goals.lastAttempt == goals.combat {
-		p.export.reason = "achievement combat progress"
+		reason = "achievement combat progress"
 	}
 	p.invalidateAchievementGoals()
-	p.export.requested, p.export.goalsOnly, p.export.relicsOnly = true, true, false
+	p.export.request(exportGoals, reason)
 }
 
 func (p *gamePipeline) invalidateAchievementGoals() {
@@ -97,4 +99,18 @@ func (p *gamePipeline) invalidateAchievementGoals() {
 		p.mercenary.questPriority = goals.priority
 		delete(p.queue, handleMercenary)
 	}
+}
+
+func (p *gamePipeline) acceptAchievementSave(result exportResult) bool {
+	goals := p.options.achievements
+	if goals == nil {
+		return false
+	}
+	delete(p.queue, handleMercenary)
+	err := goals.acceptSnapshot(result.achievements, result.achievementErr)
+	goals.dirty = false
+	if err != nil {
+		fmt.Printf("achievement goals unavailable: %v; continuing ordinary play until the next fresh export\n", err)
+	}
+	return err == nil
 }

@@ -134,6 +134,7 @@ func TestPrestigeQueueModalAndRecoveredReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now = time.Now()
 	old := gameFrame{id: 2, generation: 1, layout: 1, at: now, image: screen, context: c}
 	clicks := 0
 	p := newGamePipeline(&pauseControl{generation: 1}, heroInput{click: func(image.Point) error { clicks++; return nil }}, pipelineReaders{}, pipelineOptions{transcension: true, heroes: true})
@@ -174,7 +175,9 @@ func TestPrestigeQueueModalAndRecoveredReset(t *testing.T) {
 	p.clickers.blocked = true
 	fresh := s
 	fresh.Generation = 2
-	fresh.ExportedAt = now.Add(time.Second)
+	// Reserve uses the real input time. Start the simulated receipt clock
+	// after the gesture, regardless of how long recognition took.
+	fresh.ExportedAt = time.Now().Add(time.Second)
 	fresh.State.SaveHash = strings.Repeat("c", 64)
 	fresh.State.Transcensions, fresh.State.Transcendent, fresh.State.AscensionsThisTranscension = 1, true, 0
 	*fresh.State.CurrentZone, *fresh.State.CurrentTranscensionID, *fresh.State.CurrentAscensionCycleID, *fresh.State.CurrentAscensionID = 1, 1, 1, 0
@@ -262,7 +265,7 @@ func TestPrestigeQueueModalAndRecoveredReset(t *testing.T) {
 	p.frame.generation = 4
 	p.frame.layout = p.layout
 	p.frame.context.heroes = true
-	p.export = saveExporter{requested: true, active: true, relicsOnly: true, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
+	p.export = saveExporter{requested: true, active: true, purpose: exportRelics, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
 	p.relic = relicPlanner{active: true, step: relicAcquire}
 	preview := ancientcalc.RelicPreview{Snapshot: relicEquipmentFixture()}
 	observation := observation{kind: exportAnalysis, frame: p.frame, export: exportResult{transcension: &fresh, relics: &preview}}

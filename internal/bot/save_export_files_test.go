@@ -217,7 +217,7 @@ func TestGeneratedExportCleanupPreservesUnownedOrChangedFiles(t *testing.T) {
 			case "cancelled":
 				cancel()
 			}
-			result, err := finishExport(exportJob{ctx: context.Background(), before: before}, file, exportResult{})
+			result, err := finishExport(exportJob{ctx: context.Background(), before: before}, file, ancientcalc.DecodeSave(t.Context(), file.data), exportResult{})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -283,7 +283,7 @@ func TestRelicEquipmentInitialSavePrecedesStartupAndCachedAncients(t *testing.T)
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }}, pipelineOptions{heroes: true, progression: true, export: &saveExportOptions{planOutput: filepath.Join(t.TempDir(), "plan.json")}, fishInterval: time.Second})
 	p.startupCheck, p.startup = false, startupSave
 	p.frame = gameFrame{id: 2, image: screen, context: c, at: now}
-	p.export = saveExporter{requested: true, active: true, initialSetup: true, step: exportReadFile, jobFrame: 2, window: "game"}
+	p.export = saveExporter{requested: true, active: true, purpose: exportInitial, step: exportReadFile, jobFrame: 2, window: "game"}
 	plan := &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}
 	if err := p.accept(ctx, observation{kind: exportAnalysis, frame: p.frame, export: exportResult{plan: plan, relics: &ancientcalc.RelicPreview{Snapshot: relicEquipmentFixture()}}}, now); err != nil {
 		t.Fatal(err)
@@ -312,7 +312,7 @@ func TestRelicEquipmentInitialSavePrecedesStartupAndCachedAncients(t *testing.T)
 	// Outcome export also owns input/read scheduling before unfinished startup.
 	c.heroes, c.relics = true, false
 	p.relic.step = relicVerifyEquip
-	p.export = saveExporter{requested: true, relicsOnly: true}
+	p.export = saveExporter{requested: true, purpose: exportRelics}
 	p.frame.context = c
 	p.plan(now.Add(3 * time.Second))
 	a, ok = p.nextAction(now.Add(3 * time.Second))
@@ -369,7 +369,7 @@ func TestInitialRelicSaveSkipsEmptyJunkAndKeepsEquipmentAndSalvage(t *testing.T)
 			p.startupCheck, p.startup = false, startupSave
 			p.ascension.relicsChecked = true
 			p.frame = gameFrame{id: 2, at: now, image: screen, context: gameContext{known: true, heroes: true, window: "game", bounds: screen.Bounds()}}
-			p.export = saveExporter{requested: true, active: true, initialSetup: true, step: exportReadFile, jobFrame: 2, window: "game"}
+			p.export = saveExporter{requested: true, active: true, purpose: exportInitial, step: exportReadFile, jobFrame: 2, window: "game"}
 			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: exportResult{relics: &ancientcalc.RelicPreview{Snapshot: s}}}, now); err != nil {
 				t.Fatal(err)
 			}
@@ -383,7 +383,7 @@ func TestInitialRelicSaveSkipsEmptyJunkAndKeepsEquipmentAndSalvage(t *testing.T)
 				p.relic.notice = true
 				p.save.relicsDirty = true
 				p.planRelics(now)
-				if !p.relic.active || !p.export.requested || !p.export.relicsOnly {
+				if !p.relic.active || !p.export.requested || p.export.purpose != exportRelics {
 					t.Fatal("startup skip suppressed a later notification check")
 				}
 				return
@@ -821,7 +821,7 @@ func TestRelicFreshEmptyExportSkipsAbsentTab(t *testing.T) {
 	p.startupCheck = false
 	p.frame = gameFrame{id: 2, at: now, image: screen, context: gameContext{known: true, heroes: true, window: "game", bounds: screen.Bounds()}}
 	p.startRelics(now)
-	p.export = saveExporter{requested: true, active: true, relicsOnly: true, step: exportReadFile, jobFrame: 2, window: "game"}
+	p.export = saveExporter{requested: true, active: true, purpose: exportRelics, step: exportReadFile, jobFrame: 2, window: "game"}
 	empty := &ancientcalc.RelicPreview{Snapshot: ancientcalc.RelicSnapshot{EquipmentSlots: 4, Transcendent: true, AncientLevels: map[int]string{}}}
 	if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: exportResult{relics: empty}}, now); err != nil {
 		t.Fatal(err)

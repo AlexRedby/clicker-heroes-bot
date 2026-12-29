@@ -77,7 +77,7 @@ func preparationBonuses(state ancientcalc.TimelapseState) preparationRelics {
 	return effects
 }
 
-func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row, target ancientcalc.TimelapseGildForecast, relics preparationRelics) {
+func (p *Strategy) compareGildPreparation(ctx context.Context, save *ancientcalc.DecodedSave, options ancientcalc.BuildOptions, in Input, row Row, target ancientcalc.TimelapseGildForecast, relics preparationRelics) {
 	g := p.Gilds
 	e := &GildEconomics{Approximate: true, Hours: row.Hours, Rubies: row.Rubies, TargetActionable: g.PreparationReady,
 		Reasons: append([]string{}, g.PreparationReasons...), Assumptions: []string{
@@ -107,7 +107,7 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 	after, afterErr := before, beforeErr
 	if g.MoveGilds > 0 {
 		var err error
-		projected, err = ancientcalc.CalculateBuildAfterGildTransfer(ctx, exported, options, target)
+		projected, err = save.CalculateBuildAfterGildTransfer(ctx, options, target)
 		if err != nil {
 			e.Reasons = append(e.Reasons, err.Error())
 			return
@@ -153,7 +153,7 @@ func (p *Strategy) compareGildPreparation(ctx context.Context, exported []byte, 
 	target.ComparisonKnown = true
 	target.WithoutTransferZones, target.WithTransferZones = int64(before), int64(after)
 	if g.MoveGilds > 0 {
-		updated, err := ancientcalc.CalculateTimelapseGilds(ctx, exported, options.Reserve, target)
+		updated, err := save.CalculateTimelapseGilds(ctx, options.Reserve, target)
 		if err != nil {
 			e.Reasons = append(e.Reasons, err.Error())
 			e.BenefitKnown, e.WorthMoving = false, false

@@ -179,3 +179,62 @@ func (c *waitReasonCounters) String() string {
 	}
 	return strings.Join(parts, " ")
 }
+
+type pipelineMetrics struct {
+	response                                      responseMetrics
+	returnRate                                    activeReturnRate
+	captures                                      uint64
+	counts                                        [analysisCount]uint64
+	elapsed                                       [analysisCount]time.Duration
+	captureTime, inputTime, queueTime             time.Duration
+	actions, dropped                              uint64
+	contextTime, actionQueueTime                  timingSamples
+	streamIdle, sourceAge                         timingSamples
+	captureSamples, ocrWaitTime, ocrExecutionTime timingSamples
+	analysisTime, analyzerQueueTime               [analysisCount]timingSamples
+	waitReasons                                   waitReasonCounters
+}
+
+func (m *pipelineMetrics) String() string {
+	parts := []string{fmt.Sprintf("captures=%d capture=%s actions=%d input=%s queue=%s stale=%d", m.captures, m.captureTime, m.actions, m.inputTime, m.queueTime, m.dropped)}
+	parts = append(parts, fmt.Sprintf("timings=capture=%s context=%s action-queue=%s ocr-wait=%s ocr-exec=%s wait-polls={%s}", m.captureSamples.Snapshot(), m.contextTime.Snapshot(), m.actionQueueTime.Snapshot(), m.ocrWaitTime.Snapshot(), m.ocrExecutionTime.Snapshot(), m.waitReasons.String()))
+	if age, idle := m.sourceAge.Snapshot(), m.streamIdle.Snapshot(); age.Count > 0 || idle.Count > 0 {
+		parts = append(parts, fmt.Sprintf("source-age={%s} stream-idle={%s}", age, idle))
+	}
+	parts = append(parts, m.ocrExecutionTime.timeoutRate(), m.response.String())
+	if rate := m.returnRate.summary(); rate != "" {
+		parts = append(parts, rate)
+	}
+	for i, name := range pipelineAnalyzerNames {
+		if summary := m.analysisTime[i].Snapshot(); summary.Window > 0 {
+			parts = append(parts, fmt.Sprintf("%s-time=%s analyzer-queue=%s", name, summary, m.analyzerQueueTime[i].Snapshot()))
+		}
+	}
+	for i, name := range pipelineAnalyzerNames {
+		parts = append(parts, fmt.Sprintf("%s=%d/%s", name, m.counts[i], m.elapsed[i]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// Gift polling reuses the current shared image; modal steps never schedule background analyzers.
+
+func (p *gamePipeline) waitReason(now time.Time) actionWaitReason {
+	if now.Before(p.settleUntil) {
+		return waitSettling
+	}
+	if p.awaitingFrame {
+		return waitAwaitingConfirmation
+	}
+	if !p.frame.context.known {
+		return waitUnknownContext
+	}
+	if p.frame.context.covered() {
+		return waitCoveringModal
+	}
+	if p.hero.pending != nil || p.clickers.pending != nil || p.skill.pending != nil || p.mercenary.pending != nil || p.ascension.active || p.ancient.pending != nil || p.progression.pending != nil {
+		return waitAwaitingConfirmation
+	}
+	return waitNoDueAction
+}
+
+var pipelineAnalyzerNames = [...]string{"fish", "skills", "progression", "heroes", "mercenaries", "ascension", "ancients", "export", "outsiders", "clickers", "relics", "transcension", "gild-transfer", "timelapse", "quick-offer"}

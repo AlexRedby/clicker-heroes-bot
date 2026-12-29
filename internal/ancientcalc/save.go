@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,47 @@ const (
 	MaxSaveInput         = 4 * 1024 * 1024
 	maxAncientSaveOutput = 16 * 1024 * 1024
 )
+
+// DecodedSave represents one export during processing. Each reader validates
+// its own schema against the same bounded payload.
+type DecodedSave struct {
+	payload []byte
+	hash    string
+	err     error
+}
+
+// DecodeSave unpacks the envelope once. Readers return any envelope error
+// before applying their own validation.
+func DecodeSave(ctx context.Context, exported []byte) *DecodedSave {
+	payload, err := decodeSavePayload(ctx, exported)
+	if err != nil {
+		return &DecodedSave{err: err}
+	}
+	hash := sha256.Sum256(exported)
+	return &DecodedSave{payload: payload, hash: hex.EncodeToString(hash[:])}
+}
+
+// SaveHash identifies the original exported bytes, including any envelope and
+// whitespace. An invalid envelope has no identity.
+func (d *DecodedSave) SaveHash() string {
+	if d == nil {
+		return ""
+	}
+	return d.hash
+}
+
+func (d *DecodedSave) payloadFor(ctx context.Context) ([]byte, error) {
+	if d != nil && d.err != nil {
+		return nil, d.err
+	}
+	if d == nil || d.hash == "" {
+		return nil, errors.New("save payload unavailable")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return d.payload, nil
+}
 
 type ancientSave struct {
 	HeroSouls                  json.Number          `json:"heroSouls"`
@@ -184,11 +226,15 @@ func decodeSavePayload(ctx context.Context, exported []byte) ([]byte, error) {
 }
 
 func decodeAncientSave(ctx context.Context, exported []byte) (ancientSave, error) {
+	return DecodeSave(ctx, exported).decodeAncientSave(ctx)
+}
+
+func (d *DecodedSave) decodeAncientSave(ctx context.Context) (ancientSave, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var save ancientSave
-	payload, err := decodeSavePayload(ctx, exported)
+	payload, err := d.payloadFor(ctx)
 	if err != nil {
 		return save, err
 	}

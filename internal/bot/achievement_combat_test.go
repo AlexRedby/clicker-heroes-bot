@@ -48,7 +48,7 @@ func TestAchievementCombatReceipts(t *testing.T) {
 		t.Fatal("input count granted more clicks or claimed completion")
 	}
 	p.planAchievementRefresh()
-	if !p.export.requested || !p.export.goalsOnly || s.combat != nil {
+	if !p.export.requested || p.export.purpose != exportGoals || s.combat != nil {
 		t.Fatal("missed combat receipt or kept stale authorization")
 	}
 	p.export.requested = false

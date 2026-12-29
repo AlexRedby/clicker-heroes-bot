@@ -141,7 +141,7 @@ func TestSteamStageRequirementsFollowUpgradeOwners(t *testing.T) {
 	s, _ := hybridStep(t, save, "0")
 	s.HeroRequirements = nil
 	check := func(data []byte, start int) error {
-		return s.checkHero(t.Context(), data, ancientcalc.BuildOptions{}, Input{}, Row{Hero: "Ceus2", Level: 1000, StartZone: start, Hours: 8}, preparationRelics{})
+		return s.checkHero(t.Context(), ancientcalc.DecodeSave(t.Context(), data), ancientcalc.BuildOptions{}, Input{}, Row{Hero: "Ceus2", Level: 1000, StartZone: start, Hours: 8}, preparationRelics{})
 	}
 	if check(append(bytes.Clone(save), ' '), 40) == nil || check(save, 41) == nil || s.HeroRequirements != nil {
 		t.Fatal("accepted a different export or start zone")

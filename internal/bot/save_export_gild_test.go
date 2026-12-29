@@ -19,7 +19,7 @@ func TestGildExportReadsCurrentDistributionWithoutAncientAllocation(t *testing.T
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "0"}, before: make(exportSnapshot), gildsOnly: true})
+	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "0"}, before: make(exportSnapshot), purpose: exportGilds})
 	if err != nil || result.gildErr != nil || result.gilds == nil || result.plan != nil || result.ancientErr != nil {
 		t.Fatalf("gild-only export: %+v, %v", result, err)
 	}

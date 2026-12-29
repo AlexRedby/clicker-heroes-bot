@@ -52,7 +52,7 @@ func TestAncientHandoffSeesUpdatedReadOnlySave(t *testing.T) {
 			next.Ascensions++
 			next.AscensionsThisTranscension++
 		}
-		p.export = saveExporter{requested: true, active: true, goalsOnly: true, step: exportReadFile, window: f.context.window, jobFrame: f.id}
+		p.export = saveExporter{requested: true, active: true, purpose: exportGoals, step: exportReadFile, window: f.context.window, jobFrame: f.id}
 		p.options.progression = true
 		if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: exportResult{ascension: &next}}, f.at); err != nil {
 			t.Fatal(err)
@@ -93,7 +93,7 @@ func TestSaveRewardFailureBackoffDoesNotBlockGameplay(t *testing.T) {
 		p.export.step = exportReadFile
 		p.export.jobFrame = p.frame.id
 		p.export.window = p.frame.context.window
-		p.export.relicsOnly = true
+		p.export.purpose = exportRelics
 		p.options.export = &saveExportOptions{}
 		out := exportResult{relics: &ancientcalc.RelicPreview{}, ascensionErr: errors.New("missing reward")}
 		if unknownCapital {

@@ -309,7 +309,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		return false
 	}
 	// One shared paced retry, acknowledged by the next recognized screen.
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 	if now.Before(n.nextAction) {
 		return true
 	}

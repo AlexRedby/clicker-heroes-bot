@@ -59,6 +59,12 @@ func CompareOfferOutcome(ctx context.Context, before, after []byte, hours int, p
 // duration chooser exposes a clicker count. An unreadable HUD never changes
 // the receipt or the Quick Ascension checks.
 func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, price int, pool *ClickerPool) (OfferOutcome, error) {
+	return CompareDecodedOffer(ctx, ancientcalc.DecodeSave(ctx, before), ancientcalc.DecodeSave(ctx, after), hours, price, pool)
+}
+
+// CompareDecodedOffer reconciles two distinct snapshots. Each balance, roster
+// and projection is bound to the same data as its respective offer or receipt.
+func CompareDecodedOffer(ctx context.Context, before, after *ancientcalc.DecodedSave, hours, price int, pool *ClickerPool) (OfferOutcome, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -73,11 +79,11 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 		return empty, errors.New("unexpected Quick Ascension price")
 	}
 
-	prior, err := ancientcalc.ReadOfferState(ctx, before)
+	prior, err := before.ReadOfferState(ctx)
 	if err != nil {
 		return empty, fmt.Errorf("before export: %w", err)
 	}
-	current, err := ancientcalc.ReadOfferState(ctx, after)
+	current, err := after.ReadOfferState(ctx)
 	if err != nil {
 		return empty, fmt.Errorf("after export: %w", err)
 	}
@@ -97,11 +103,11 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 		return empty, errors.New("saved ruby debit does not match the observed offer price")
 	}
 
-	priorRun, err := ancientcalc.ReadOfferRoster(ctx, before)
+	priorRun, err := before.ReadOfferRoster(ctx)
 	if err != nil {
 		return empty, fmt.Errorf("before export: %w", err)
 	}
-	currentRun, err := ancientcalc.ReadOfferRoster(ctx, after)
+	currentRun, err := after.ReadOfferRoster(ctx)
 	if err != nil {
 		return empty, fmt.Errorf("after export: %w", err)
 	}

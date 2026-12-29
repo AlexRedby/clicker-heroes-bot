@@ -5,12 +5,27 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"time"
 
-	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/transcension"
 )
+
+var errExportScreenChanged = errors.New("game context changed while reading export")
+
+// Rejecting a queued read and rejecting its late result follow the same
+// recovery policy. Both paths cancel the reader and release the slot.
+func (p *gamePipeline) rejectExportRead(reason error, now time.Time) {
+	if p.export.purpose == exportRelics {
+		p.reportRelics(nil, reason)
+	}
+	if p.relic.active {
+		p.invalidateAchievementGoals()
+		p.export.finish()
+		p.relicFailed(reason.Error(), now)
+		return
+	}
+	p.exportFailed(reason)
+}
 
 // applyExport returns the generated file only when the current request consumed its result.
 func (p *gamePipeline) applyExport(ctx context.Context, out observation, now time.Time) (*exportFile, error) {
@@ -20,174 +35,174 @@ func (p *gamePipeline) applyExport(ctx context.Context, out observation, now tim
 	}
 	p.cancelTimelapseCheck()
 	p.export.jobFrame = 0
-	if p.export.relicsOnly && out.err == nil && (out.export.relics == nil || out.export.relicErr != nil || out.export.plan != nil) {
+	if p.export.purpose == exportRelics && out.err == nil && (out.export.relics == nil || out.export.relicErr != nil || out.export.plan != nil) {
 		out.err = errors.New("read-only export returned no valid relic preview")
 	}
-	if out.err != nil || out.frame.layout != p.layout || out.frame.context != p.frame.context || p.frame.context.window != p.export.window || !p.frame.context.known || p.frame.context.saveMenu {
-		reason := out.err
-		if reason == nil {
-			reason = errors.New("game context changed while reading export")
-		}
-		p.invalidateAchievementGoals()
-		// The caller holds the pause mutex.
-		if p.export.relicsOnly {
-			p.reportRelics(nil, reason)
-		}
-		if p.relic.active {
-			p.export.interrupt()
-			p.export.requested = false
-			p.relicFailed(reason.Error(), now)
-			return nil, nil
-		}
-		p.exportFailed(reason)
+	c := p.frame.context
+	if out.err == nil && (out.frame.layout != p.layout || out.frame.context != c || c.window != p.export.window || !c.known || c.saveMenu) {
+		out.err = errExportScreenChanged
+	}
+	if out.err != nil {
+		p.rejectExportRead(out.err, now)
 		return nil, nil
 	}
+	// Keep ownership out of the consumers. Only the coordinator may return
+	// this file for cleanup, and only after the requesting feature accepts it.
 	file := out.export.file
-	out.export.file = nil // Never cache the export bytes with save facts.
-	if p.export.offerOnly {
-		p.export.interrupt()
-		p.export = saveExporter{}
+	out.export.file = nil
+	accepted, err := p.consumeExport(ctx, out.export, out.frame, now)
+	if err != nil || !accepted {
+		return nil, err
+	}
+	return file, nil
+}
+
+// Independent readers may use the same export. The purpose determines which
+// receipt must succeed and whether an Ancient plan may be installed.
+func (p *gamePipeline) consumeExport(ctx context.Context, result exportResult, frame gameFrame, now time.Time) (bool, error) {
+	purpose := p.export.purpose
+	if purpose == exportOffer {
+		p.export.finish()
 		clear(p.queue)
-		if !p.acceptTimelapseSave(out.export, out.frame, now) {
-			return nil, nil
-		}
-		return file, nil
+		return p.acceptTimelapseSave(result, frame, now), nil
 	}
-	if err := p.acceptPrestigeSave(ctx, out.export, now); err != nil {
-		p.export.interrupt()
+	if err := p.acceptPrestigeSave(ctx, result, now); err != nil {
+		p.export.suspend()
 		p.controls.pauseLocked("Transcension receipt rejected: "+err.Error(), false)
-		return nil, nil
+		return false, nil
 	}
-	p.acceptTimelapseSave(out.export, out.frame, now)
-	out.export.forecast = nil
-	if !p.export.goalsOnly || p.options.progression {
-		p.acceptProgressionSnapshot(out.export, now)
+	p.acceptTimelapseSave(result, frame, now)
+	if purpose != exportGoals || p.options.progression {
+		p.acceptProgressionSnapshot(result, now)
 	}
-	goalsAccepted := false
-	if goals := p.options.achievements; goals != nil {
-		delete(p.queue, handleMercenary)
-		if err := goals.acceptSnapshot(out.export.achievements, out.export.achievementErr); err != nil {
-			fmt.Printf("achievement goals unavailable: %v; continuing ordinary play until the next fresh export\n", err)
-		} else {
-			goalsAccepted = true
-		}
-		goals.dirty = false
+	goalsAccepted := p.acceptAchievementSave(result)
+	if purpose == exportGilds {
+		accepted := p.acceptGildSave(result, frame, now)
+		p.export.finish()
+		clear(p.queue)
+		return accepted, nil
 	}
-	if p.export.gildsOnly {
-		if !p.acceptGildSave(out.export, out.frame, now) {
-			file = nil
-		}
-		p.export.interrupt()
-		p.export.requested, p.export.gildsOnly = false, false
-		p.queue = make(map[actionKind]gameAction)
-		return file, nil
-	}
-	if (p.export.prestigeOnly && p.prestige.stage() != transcension.ReadyForAllocation) || p.prestige.holdAncients() && !p.export.initialSetup && !p.export.relicsOnly && !p.export.goalsOnly {
-		p.export.interrupt()
-		p.export.requested, p.export.prestigeOnly = false, false
-		p.queue = make(map[actionKind]gameAction)
-		return file, nil
+	if p.prestigeConsumesExport(purpose) {
+		p.export.finish()
+		clear(p.queue)
+		return true, nil
 	}
 	if !p.prestige.exclusive() && !p.prestige.holdAncients() {
-		p.acceptGildSave(out.export, out.frame, now)
+		p.acceptGildSave(result, frame, now)
 	}
-
-	if p.export.goalsOnly {
-		p.export.interrupt()
-		p.export.requested, p.export.goalsOnly = false, false
-		p.queue = make(map[actionKind]gameAction)
-		if !goalsAccepted {
-			return nil, nil
+	if purpose == exportGoals {
+		p.export.finish()
+		clear(p.queue)
+		if goalsAccepted {
+			fmt.Println("save export: achievement progress refreshed")
 		}
-		fmt.Println("save export: achievement progress refreshed")
-		return file, nil
+		return goalsAccepted, nil
 	}
-	if !p.relic.active && !(p.options.progression && p.export.initialSetup) {
-		p.reportRelics(out.export.relics, out.export.relicErr)
+	if !p.relic.active && !(p.options.progression && purpose == exportInitial) {
+		p.reportRelics(result.relics, result.relicErr)
 	}
 	// A newer export with missing prestige metadata revokes the older roster
 	// for advice only; ordinary Ancient/relic stages remain independent.
-	p.outsiderBase = out.export.prestige
-	if p.outsiderBase == nil && out.export.plan != nil {
-		p.outsiderBase = out.export.plan.Transcension
+	p.outsiderBase = result.prestige
+	if p.outsiderBase == nil && result.plan != nil {
+		p.outsiderBase = result.plan.Transcension
 	}
-	if p.export.relicsOnly {
-		p.export.interrupt()
-		p.export.requested = false
+	if purpose == exportRelics {
+		p.export.finish()
 		if p.relic.active {
-			if err := p.acceptRelicSave(out.export.relics, now); err != nil {
+			if err := p.acceptRelicSave(result.relics, now); err != nil {
 				p.relicFailed(err.Error(), now)
-				return nil, nil
+				return false, nil
 			}
-			return file, nil
+			return true, nil
 		}
-		p.queue = make(map[actionKind]gameAction)
+		clear(p.queue)
 		p.state = [analysisCount]observation{}
 		p.ascension.invalidate()
 		// This records an advisory check, never live relic readiness.
 		p.ascension.relicsChecked = true
 		p.nextFish, p.nextProgression = time.Time{}, time.Time{}
-		return file, nil
+		return true, nil
 	}
-	p.export.prestigeOnly = false
-	initial := p.export.initialSetup
-	if out.export.plan == nil && !initial {
-		return nil, errors.New("save export returned no Ancient plan")
+	return p.installExportPlan(result, now)
+}
+
+func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bool, error) {
+	initial := p.export.purpose == exportInitial
+	if result.plan == nil && !initial {
+		return false, errors.New("save export returned no Ancient plan")
 	}
 	p.options.ascensionCapital = math.Inf(-1)
-	if out.export.plan != nil {
-		if err := writeAncientPlan(p.options.export.planOutput, *out.export.plan); err != nil {
-			p.export.interrupt()
+	if result.plan != nil {
+		if err := writeAncientPlan(p.options.export.planOutput, *result.plan); err != nil {
+			p.export.suspend()
 			p.controls.pauseLocked("save export plan output failed: "+err.Error(), false)
-			return nil, nil
+			return false, nil
 		}
-		capital, err := ascensionSoulCapital(out.export.plan)
+		capital, err := ascensionSoulCapital(result.plan)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		p.options.ascensionCapital = capital
 	}
-	p.ancient = ancientPlanner{plan: out.export.plan}
-	p.export.interrupt()
-	p.export = saveExporter{}
-	p.queue = make(map[actionKind]gameAction)
+	p.ancient = ancientPlanner{plan: result.plan}
+	if initial {
+		return p.startFromSave(result, now), nil
+	}
+	p.export.finish()
+	clear(p.queue)
 	p.state = [analysisCount]observation{}
-	if initial {
-		p.export.initialSetup = false
-		if out.export.ancientErr != nil {
-			fmt.Printf("startup: Ancient plan unavailable; continuing hero setup: %v\n", out.export.ancientErr)
-		}
-		p.beginStartup()
-		p.startupExported = true
-		p.ascension.relicsChecked = false // Startup never authorizes a later reset.
-		if out.export.heroErr != nil {
-			fmt.Printf("startup: save hero data unsupported; using bounded visual setup: %v\n", out.export.heroErr)
-		}
-		if setup := out.export.startupPlan; setup != nil {
-			if p.options.mercenaries && setup.InspectMercenaries {
-				p.save.mercenaryWindow = out.frame.context.window
-			}
-			p.startupPassive = setup.PassiveReady
-			if setup.PassiveReady && !setup.NeedsLevels {
-				p.startup = startupUpgrades
-				p.startupSkillsReady = len(setup.MissingUpgrades) == 0
-				fmt.Println("startup: saved hero levels ready; skipping hero sweep")
-			}
-		}
+	fmt.Println("save export: fresh plan ready")
+	return true, nil
+}
+
+func (p *gamePipeline) exportOwnsUI() bool {
+	return p.frame.context.saveMenu || p.export.requested && (p.startup == noStartup && !p.startupCheck || p.startup == startupSave)
+}
+
+func (p *gamePipeline) prestigeConsumesExport(purpose exportPurpose) bool {
+	switch purpose {
+	case exportInitial, exportRelics, exportGoals:
+		return false
+	case exportPrestige:
+		return p.prestige.stage() != transcension.ReadyForAllocation || p.prestige.holdAncients()
+	default:
+		return p.prestige.holdAncients()
 	}
-	if initial && p.options.progression && out.export.relics != nil && slices.ContainsFunc(out.export.relics.Snapshot.Items, func(item ancientcalc.Relic) bool {
-		return item.Slot < 1 || item.Slot > out.export.relics.Snapshot.EquipmentSlots
-	}) {
-		p.relic = relicPlanner{active: true, step: relicAcquire, deadline: now.Add(90 * time.Second), window: p.frame.context.window}
-		if err := p.acceptRelicSave(out.export.relics, now); err != nil {
-			p.relicFailed(err.Error(), now)
-			return nil, nil
-		}
+}
+
+func (p *gamePipeline) scheduleExport(ctx context.Context, jobs []chan analysisJob) {
+	e, c := &p.export, p.frame.context
+	if !e.active || e.step != exportReadFile || e.jobFrame != 0 || c.window != e.window || !c.known || c.saveMenu {
+		return
 	}
-	if initial {
-		fmt.Println("save export: fresh initial save ready")
-	} else {
-		fmt.Println("save export: fresh plan ready")
+	jobCtx, cancel := context.WithDeadline(ctx, e.deadline)
+	e.cancel, e.jobFrame = cancel, p.frame.id
+	job := &exportJob{
+		ctx:               jobCtx,
+		options:           *p.options.export,
+		before:            e.before,
+		purpose:           e.purpose,
+		generation:        p.generation,
+		timelapse:         p.options.timelapse != nil,
+		achievements:      p.options.achievements != nil,
+		progression:       p.options.progression,
+		prestige:          p.options.transcension,
+		holdAncients:      p.prestige.holdAncients(),
+		restoreAllocation: p.prestige.stage() != transcension.Ordinary,
 	}
-	return file, nil
+	replaceJob(jobs[exportAnalysis], analysisJob{frame: p.frame, export: job})
+}
+
+func (p *gamePipeline) saveFocusHandoff(old, c gameContext) bool {
+	if !p.export.ownsFocusHandoff() {
+		return false
+	}
+	if old.window != p.export.window && old.window != "!outside-game" ||
+		c.window != p.export.window && c.window != "!outside-game" {
+		return false
+	}
+	sameViewport := c.bounds == old.bounds && c.geometry == old.geometry
+	changedFocus := old.window == "!outside-game" || c.window == "!outside-game"
+	return sameViewport || p.options.windowed && changedFocus
 }

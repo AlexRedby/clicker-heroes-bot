@@ -66,13 +66,18 @@ type Snapshot struct {
 // ReadSnapshot works before Ancient summoning. The existing file-acquisition
 // worker supplies freshness; no owned-Ancient allocation runs on an empty roster.
 func ReadSnapshot(ctx context.Context, exported []byte, at time.Time, generation uint64) (Snapshot, error) {
+	return ReadDecodedSnapshot(ctx, ancientcalc.DecodeSave(ctx, exported), at, generation)
+}
+
+// ReadDecodedSnapshot uses a shared export while preserving its observation time.
+func ReadDecodedSnapshot(ctx context.Context, decoded *ancientcalc.DecodedSave, at time.Time, generation uint64) (Snapshot, error) {
 	s := Snapshot{ExportedAt: at, Generation: generation}
 	var err error
-	s.State, err = ancientcalc.ReadTranscensionState(ctx, exported)
+	s.State, err = decoded.ReadTranscensionState(ctx)
 	if err != nil {
 		return s, err
 	}
-	s.Preview, err = ancientcalc.PreviewTranscension(ctx, exported)
+	s.Preview, err = decoded.PreviewTranscension(ctx)
 	return s, err
 }
 

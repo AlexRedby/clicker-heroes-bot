@@ -104,6 +104,50 @@ func TestTimelapseGildPreparationBoundsInputBeforeHashing(t *testing.T) {
 	}
 }
 
+func TestDecodedSaveGildProjectionKeepsWalletAndIdentity(t *testing.T) {
+	ctx := t.Context()
+	f := newGildFixture()
+	setGildHero(f, 41, 1000, 0, false)
+	f.Upgrades["196"] = true
+	data := receiptFixture(t, false, func(s map[string]any) {
+		s["heroSouls"] = "10000000"
+		s["transcensionTimestamp"] = f.Timestamp
+		s["heroCollection"] = map[string]any{"heroes": f.Heroes}
+		s["upgrades"] = f.Upgrades
+	})
+	data = append(data, '\n')
+	wantHash := fmt.Sprintf("%x", sha256.Sum256(data))
+	decoded := DecodeSave(ctx, data)
+	clear(data)
+	forecast := TimelapseGildForecast{SaveHash: wantHash, HeroID: 41, Level: 1000, WithoutTransferZones: 100, WithTransferZones: 200}
+	if p, err := decoded.ReadTimelapseHeroes(ctx, forecast); err != nil || p.Target.ID != forecast.HeroID || p.RequiredLevel != forecast.Level {
+		t.Fatalf("forecast hero: target %d, required level %d, error %v", p.Target.ID, p.RequiredLevel, err)
+	}
+	gilds, err := decoded.CalculateTimelapseGilds(ctx, "10%", forecast)
+	if err != nil || gilds.SaveHash != wantHash || gilds.Remaining != "9999840" || gilds.Reserve != "1000000" {
+		t.Fatalf("transfer wallet %q, reserve %q, identity %q, error %v", gilds.Remaining, gilds.Reserve, gilds.SaveHash, err)
+	}
+	options := BuildOptions{Reserve: "10%", SkillRate: 1}
+	projected, err := decoded.CalculateBuildAfterGildTransfer(ctx, options, forecast)
+	if err != nil || projected.SaveHash != wantHash || exactPlanAmount(t, projected.Plan.Souls).Cmp(exactPlanAmount(t, gilds.Remaining)) != 0 {
+		t.Fatalf("projected wallet %q, identity %q, error %v", projected.Plan.Souls, projected.SaveHash, err)
+	}
+	actual, err := decoded.CalculateBuild(ctx, options)
+	if err != nil || actual.SaveHash != wantHash || exactPlanAmount(t, actual.Plan.Souls).Cmp(exactPlanAmount(t, "10000000")) != 0 {
+		t.Fatalf("saved wallet %q, identity %q, error %v", actual.Plan.Souls, actual.SaveHash, err)
+	}
+	if p, err := decoded.ReadOfferRoster(ctx); err != nil || p.Souls != "10000000" {
+		t.Fatalf("offer wallet %q, error %v", p.Souls, err)
+	}
+	forecast.SaveHash = fmt.Sprintf("%x", sha256.Sum256(data))
+	if p, err := decoded.CalculateTimelapseGilds(ctx, "10%", forecast); err == nil || !p.PreviewOnly || p.Eligible {
+		t.Fatalf("forecast for different exported bytes accepted: %v", err)
+	}
+	if _, err := decoded.CalculateBuildAfterGildTransfer(ctx, options, forecast); err == nil {
+		t.Fatal("build calculated with a forecast for different exported bytes")
+	}
+}
+
 type gildFixture struct {
 	Souls         any
 	WorldResets   any

@@ -261,7 +261,7 @@ func (p *gamePipeline) planFirstAscension(now time.Time) bool {
 			return true
 		}
 	}
-	if action, ok := p.ascension.unlock.action(); !spiral && ok && action.frame.id != 0 && action.frame.id >= p.barriers[heroAnalysis] && action.frame.context == p.frame.context && now.Sub(action.frame.at) <= 5*time.Second {
+	if action, ok := p.ascension.unlock.action(); !spiral && ok && action.frame.id != 0 && action.frame.id >= p.barriers[heroAnalysis] && action.frame.context == p.frame.context && now.Sub(action.frame.at) <= heroReadMaxAge {
 		action.unlock = true
 		p.enqueue(action, now)
 	} else if !spiral && (p.ascension.unlock.unavailable || p.ascension.unlock.ready) {

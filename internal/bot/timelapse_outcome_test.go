@@ -104,7 +104,7 @@ func TestQuickOfferComparisonKeepsSteamAdvisory(t *testing.T) {
 	for _, build := range []string{timelapse.QuickAscensionBuild, timelapse.SteamBuild, "unknown"} {
 		t.Run(build, func(t *testing.T) {
 			data := offerTestExport(t, build, 700, 40, 4, "1000")
-			p, err := calculateTimelapsePreview(t.Context(), data, ancientcalc.BuildOptions{Reserve: "100%"}, 0)
+			p, err := calculateTimelapsePreview(t.Context(), ancientcalc.DecodeSave(t.Context(), data), ancientcalc.BuildOptions{Reserve: "100%"}, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,8 +139,8 @@ func TestQuickOfferComparisonKeepsSteamAdvisory(t *testing.T) {
 
 func TestSavedOfferComparesDisplayedPriceAndSelectedDuration(t *testing.T) {
 	const build = timelapse.SteamBuild
-	before := offerTestExport(t, build, 700, 40, 4, "1000")
-	after := offerTestExport(t, build, 563, 59, 4, "1000")
+	before := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 700, 40, 4, "1000"))
+	after := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 563, 59, 4, "1000"))
 	p := timelapsePreview{Strategy: timelapse.Strategy{
 		State:    rubyBudgetState("1/4", 40),
 		Forecast: timelapse.Forecast{FirstIdleGain: 90000, Rows: []timelapse.Row{{Hours: 24}}},
@@ -169,8 +169,8 @@ func TestSavedOfferComparesDisplayedPriceAndSelectedDuration(t *testing.T) {
 
 func TestSavedOfferQuickAscensionUsesActualCredit(t *testing.T) {
 	const build = timelapse.SteamBuild
-	before := offerTestExport(t, build, 700, 40, 4, "1000.25")
-	after := offerTestExport(t, build, 200, 40, 5, "42500289256561.25")
+	before := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 700, 40, 4, "1000.25"))
+	after := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 200, 40, 5, "42500289256561.25"))
 	p := timelapsePreview{steamReference: "43000000000000"}
 	p.State.Rubies, p.State.Build = 700, build
 	for _, reward := range []string{"4.250e13", "4.300e13"} {
@@ -189,8 +189,9 @@ func TestSavedOfferQuickAscensionUsesActualCredit(t *testing.T) {
 
 func TestSteamQuickAscensionMatchesDisplayButNotExactCredit(t *testing.T) {
 	const build = timelapse.SteamBuild
-	before := offerTestExport(t, build, 700, 40, 4, "2")
-	after := offerTestExport(t, build, 200, 40, 5, "4.2500289255561e13")
+	before := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 700, 40, 4, "2"))
+	raw := offerTestExport(t, build, 200, 40, 5, "4.2500289255561e13")
+	after := ancientcalc.DecodeSave(t.Context(), raw)
 	p := timelapsePreview{steamReference: "42500289255561"}
 	p.State.Rubies, p.State.Build = 700, build
 	p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: "4.250e13"})
@@ -205,7 +206,7 @@ func TestSteamQuickAscensionMatchesDisplayButNotExactCredit(t *testing.T) {
 	active := p.Outcome.ActiveAfter
 	if active == nil || active.Mode != ancientcalc.ActiveBuild || active.HybridRatio != "" ||
 		active.Plan.Ascensions != 5 || active.Plan.Souls != "42500289255561" || active.Plan.Reserve != "4250028925556.1" ||
-		active.SaveHash != fmt.Sprintf("%x", sha256.Sum256(after)) || len(active.Plan.Rows) == 0 {
+		active.SaveHash != fmt.Sprintf("%x", sha256.Sum256(raw)) || len(active.Plan.Rows) == 0 {
 		t.Fatal("expected Active allocation from the credited wallet with the requested reserve", p.Outcome.ActiveAfterError)
 	}
 	if q := p.QuickComparison; q == nil || !q.ReferenceOnly || !q.MatchesDisplay || p.Outcome.CreditMinusEstimate != "-2" || p.Outcome.HeroSoulsDelta != "42500289255559" {
@@ -226,8 +227,8 @@ func TestSteamQuickWalletAtDisplayBoundary(t *testing.T) {
 		{"1e11", "1e11", "7", "7", true},
 	} {
 		const build = timelapse.SteamBuild
-		before := offerTestExport(t, build, 700, 40, 4, tc.before)
-		after := offerTestExport(t, build, 200, 40, 5, tc.after)
+		before := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 700, 40, 4, tc.before))
+		after := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 200, 40, 5, tc.after))
 		p := timelapsePreview{steamReference: tc.estimate}
 		p.State.Rubies, p.State.Build = 700, build
 		p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: tc.shown})
@@ -249,8 +250,8 @@ func TestSteamQuickWalletAtDisplayBoundary(t *testing.T) {
 
 func TestQuickReplanRequiresMatchingReceiptAndCompleteEvidence(t *testing.T) {
 	const build = timelapse.QuickAscensionBuild
-	before := offerTestExport(t, build, 700, 40, 4, "1")
-	after := offerTestExport(t, build, 200, 40, 5, "1001")
+	before := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 700, 40, 4, "1"))
+	after := ancientcalc.DecodeSave(t.Context(), offerTestExport(t, build, 200, 40, 5, "1001"))
 	p := timelapsePreview{}
 	p.State.Rubies, p.State.Build = 700, build
 	p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: "1000"})

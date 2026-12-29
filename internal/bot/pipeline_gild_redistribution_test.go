@@ -63,7 +63,7 @@ func TestGildQueueClosesAndReadsOutcomeWithoutReplayingAncients(t *testing.T) {
 	p.layout = 3
 	p.gildMove.observe(gildRedistributionObservation{frame: p.frame})
 	p.planGildRedistribution(now)
-	if !p.export.requested || !p.export.gildsOnly || p.gildMoving {
+	if !p.export.requested || p.export.purpose != exportGilds || p.gildMoving {
 		t.Fatal("outcome did not use the shared export owner")
 	}
 	plan.Eligible, plan.MoveGilds, plan.Target.Gilds = false, 0, 2
@@ -109,7 +109,7 @@ func TestAncientSpendingRequiresFreshGildBudget(t *testing.T) {
 	p.acceptGildSave(exportResult{gilds: &plan, at: now}, source, now)
 	p.actionCompleted(actionResult{action: gameAction{kind: handleAncient, frame: source, ancient: ancientCommand{step: confirmAncientQuantity}}}, now)
 	p.ancient.active = false
-	if !p.planGildRedistribution(now) || !p.export.requested || !p.export.gildsOnly || p.gildMoving {
+	if !p.planGildRedistribution(now) || !p.export.requested || p.export.purpose != exportGilds || p.gildMoving {
 		t.Fatal("transfer used the wallet from before Ancient spending")
 	}
 }
@@ -130,9 +130,9 @@ func TestEarnedGildsInvalidateThePriorDistribution(t *testing.T) {
 
 func TestPrestigeExportReplacesGildOnlyPurpose(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
-	p.export.gildsOnly = true
+	p.export.purpose = exportGilds
 	p.requestPrestigeExport()
-	if !p.export.requested || !p.export.prestigeOnly || p.export.gildsOnly {
+	if !p.export.requested || p.export.purpose != exportPrestige {
 		t.Fatal("prestige receipt retained the gild-only export purpose")
 	}
 }

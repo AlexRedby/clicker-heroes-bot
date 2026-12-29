@@ -2,10 +2,38 @@ package ancientcalc
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestDecodedSaveSummonProjectionKeepsActualRoster(t *testing.T) {
+	ctx := t.Context()
+	data := receiptFixture(t, true, func(s map[string]any) {
+		s["heroSouls"] = "1264000"
+		s["numWorldResets"], s["numAscensionsThisTranscension"] = 1, 1
+		delete(s, "stats")
+	})
+	wantHash := fmt.Sprintf("%x", sha256.Sum256(data))
+	decoded := DecodeSave(ctx, data)
+	clear(data)
+	options := BuildOptions{Mode: HybridBuild, Reserve: "0", SkillRate: 1}
+	if _, _, err := decoded.ProjectHybridSummon(ctx, BuildOptions{Reserve: "1264000"}); err == nil || !strings.Contains(err.Error(), "protected Hero Souls") {
+		t.Fatalf("Summon All reserve guard: %v", err)
+	}
+	plan, projected, err := decoded.ProjectHybridSummon(ctx, options)
+	if err != nil || !plan.Eligible || projected.SaveHash != wantHash || len(projected.SummoningRequired) != 0 || len(projected.Plan.Rows) == 0 {
+		t.Fatalf("summoning projection: identity %q, dependencies %v, error %v", projected.SaveHash, projected.SummoningRequired, err)
+	}
+	if actual, err := decoded.ReadTranscensionState(ctx); err != nil || actual.SaveHash != wantHash || actual.HeroSouls != "1264000" || len(actual.Ancients) != 0 {
+		t.Fatalf("saved roster after projection: wallet %q, Ancients %v, error %v", actual.HeroSouls, actual.Ancients, err)
+	}
+	if actual, err := decoded.CalculateBuild(ctx, options); err == nil || actual.SaveHash != wantHash || len(actual.SummoningRequired) == 0 {
+		t.Fatalf("summoning projection leaked into build: dependencies %v, error %v", actual.SummoningRequired, err)
+	}
+}
 
 func summonAllState(t *testing.T) TranscensionState {
 	t.Helper()

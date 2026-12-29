@@ -32,8 +32,12 @@ type AchievementState struct {
 // below were observed in the 1.0e12-6144 desktop export, not inferred from names.
 // A changed build retains ownership but cannot authorize a strategy override.
 func ReadAchievementState(ctx context.Context, exported []byte) (AchievementState, error) {
+	return DecodeSave(ctx, exported).ReadAchievementState(ctx)
+}
+
+func (d *DecodedSave) ReadAchievementState(ctx context.Context) (AchievementState, error) {
 	var out AchievementState
-	payload, err := decodeSavePayload(ctx, exported)
+	payload, err := d.payloadFor(ctx)
 	if err != nil {
 		return out, err
 	}

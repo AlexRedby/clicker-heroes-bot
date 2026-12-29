@@ -2,8 +2,6 @@ package bot
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,17 +61,22 @@ func calculateAncients(ctx context.Context, savePath, reserve string, skillRate 
 }
 
 func calculateAncientData(ctx context.Context, save []byte, savePath, reserve string, skillRate float64, beyond8k bool) (ancientPlan, error) {
-	var plan ancientPlan
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	options := saveExportOptions{reserve: reserve, skillRate: skillRate, beyond8k: beyond8k}
+	return calculateAncientPlan(ctx, ancientcalc.DecodeSave(ctx, save), savePath, options, nil)
+}
+
+func calculateAncientPlan(ctx context.Context, save *ancientcalc.DecodedSave, savePath string, options saveExportOptions, preview *ancientcalc.TranscensionPreview) (ancientPlan, error) {
+	var plan ancientPlan
 	var err error
-	plan.Plan, err = ancientcalc.Calculate(ctx, save, reserve, skillRate, beyond8k)
+	plan.Plan, err = save.Calculate(ctx, options.reserve, options.skillRate, options.beyond8k)
 	if err != nil {
 		return plan, fmt.Errorf("Ancient calculator: %w", err)
 	}
 	// The transfer owner refreshes the wallet after Ancient spending; these
 	// read-only calculations do not reserve each other's budget.
-	gilds, err := ancientcalc.CalculateGilds(ctx, save, reserve)
+	gilds, err := save.CalculateGilds(ctx, options.reserve)
 	if ctx.Err() != nil {
 		return plan, ctx.Err()
 	}
@@ -83,18 +86,21 @@ func calculateAncientData(ctx context.Context, save []byte, savePath, reserve st
 	} else {
 		plan.Gilds = &gilds
 	}
-	prestige, err := ancientcalc.PreviewTranscension(ctx, save)
-	if ctx.Err() != nil {
-		return plan, ctx.Err()
-	}
-	if err != nil {
-		plan.TranscensionError = err.Error()
+	if preview != nil && preview.SaveHash == save.SaveHash() {
+		plan.Transcension = preview
 	} else {
-		plan.Transcension = &prestige
+		prestige, err := save.PreviewTranscension(ctx)
+		if ctx.Err() != nil {
+			return plan, ctx.Err()
+		}
+		if err != nil {
+			plan.TranscensionError = err.Error()
+		} else {
+			plan.Transcension = &prestige
+		}
 	}
 
-	sum := sha256.Sum256(save)
-	plan.SaveHash = hex.EncodeToString(sum[:])
+	plan.SaveHash = save.SaveHash()
 	plan.CreatedAt = time.Now().UTC()
 	plan.savePath, err = filepath.Abs(savePath)
 	return plan, err

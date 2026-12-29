@@ -194,8 +194,8 @@ func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
 			f := testPipelineFrame()
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: opts})
 			p.frame, p.layout = f, f.layout
-			p.export = saveExporter{requested: true, active: true, step: exportReadFile, window: f.context.window, jobFrame: f.id, initialSetup: true}
-			job := exportJob{ctx: ctx, options: *opts, before: exportSnapshot{}, initialSetup: true}
+			p.export = saveExporter{requested: true, active: true, step: exportReadFile, window: f.context.window, jobFrame: f.id, purpose: exportInitial}
+			job := exportJob{ctx: ctx, options: *opts, before: exportSnapshot{}, purpose: exportInitial}
 			out := p.analyze(ctx, exportAnalysis, analysisJob{frame: f, export: &job})
 			if out.err != nil || out.export.startupPlan == nil {
 				t.Fatal("decode failed", out.err)
@@ -226,7 +226,7 @@ func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
 			}
 			got, err := os.ReadFile(path)
 			if scenario == "accepted" {
-				if !errors.Is(err, os.ErrNotExist) || p.export.requested || !p.startupExported || p.save.result.file != nil {
+				if !errors.Is(err, os.ErrNotExist) || p.export.requested || !p.startupExported || p.save.ascension != out.export.ascension {
 					t.Fatal("accepted file was not cleaned up", err)
 				}
 			} else if err != nil || string(got) != string(data) {
@@ -257,18 +257,18 @@ func TestExportRejectedReceiptPreservesFile(t *testing.T) {
 			switch kind {
 			case "offer":
 				p.options.timelapse = &timelapseRun{jobs: make(chan analysisJob, 1)}
-				p.export.offerOnly = true
+				p.export.purpose = exportOffer
 				result.forecast = &timelapseSource{err: errors.New("unavailable wallet")}
 			case "gilds":
 				p.options.progression = true
-				p.export.gildsOnly = true
+				p.export.purpose = exportGilds
 				result.gilds = &ancientcalc.GildPlan{}
 			case "achievements":
 				p.options.achievements = &achievementSession{}
-				p.export.goalsOnly = true
+				p.export.purpose = exportGoals
 				result.achievementErr = errors.New("missing progress")
 			case "relics":
-				p.export.relicsOnly = true
+				p.export.purpose = exportRelics
 				p.relic = relicPlanner{active: true, step: relicVerifyEquip, original: relicEquipmentFixture()}
 				result.relics = &ancientcalc.RelicPreview{}
 			case "plan output":
@@ -277,8 +277,8 @@ func TestExportRejectedReceiptPreservesFile(t *testing.T) {
 			if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: result}, f.at); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(path); err != nil || p.save.result.file != nil {
-				t.Fatal("rejected export was removed or retained in memory", err)
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal("rejected export was removed", err)
 			}
 		})
 	}
@@ -314,6 +314,77 @@ func TestExportTimeoutSchedulesRecovery(t *testing.T) {
 		t.Fatal("timeout did not schedule navigation recovery")
 	}
 }
+
+func TestExportScreenChangeRevokesReadSlot(t *testing.T) {
+	for _, state := range []string{"queued", "running"} {
+		t.Run(state, func(t *testing.T) {
+			now := time.Now()
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
+			p.frame = testPipelineFrame()
+			p.frame.context.heroes = true
+			p.layout = p.frame.layout
+			p.export = saveExporter{
+				requested: true, active: true, step: exportReadFile, purpose: exportRelics,
+				window: p.frame.context.window, before: exportSnapshot{}, deadline: now.Add(30 * time.Second),
+			}
+			defer p.export.finish()
+			jobs := make([]chan analysisJob, analysisCount)
+			jobs[exportAnalysis] = make(chan analysisJob, 1)
+			p.scheduleExport(t.Context(), jobs)
+			if len(jobs[exportAnalysis]) != 1 {
+				t.Fatal("read was not scheduled")
+			}
+			job := <-jobs[exportAnalysis]
+			if state == "queued" {
+				jobs[exportAnalysis] <- job
+			}
+			changed := p.frame.context
+			changed.heroes, changed.ancients = false, true
+			p.changeScreen(changed, now, jobs)
+			if len(jobs[exportAnalysis]) != 0 || !errors.Is(job.export.ctx.Err(), context.Canceled) {
+				t.Fatal("layout change left a stale save reader alive")
+			}
+			if p.export.jobFrame != 0 || p.export.active || !p.export.requested || p.export.purpose != exportRelics {
+				t.Fatal("discarded read kept its slot or lost the retry purpose")
+			}
+			// A running worker can still return after a replacement was scheduled.
+			p.frame.context, p.frame.layout = changed, p.layout
+			p.frame.id++
+			p.export.active, p.export.step, p.export.deadline = true, exportReadFile, now.Add(30*time.Second)
+			p.scheduleExport(t.Context(), jobs)
+			if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: job.frame, err: context.Canceled}, now); err != nil {
+				t.Fatal(err)
+			}
+			if !p.export.active || p.export.jobFrame != p.frame.id || len(jobs[exportAnalysis]) != 1 {
+				t.Fatal("late cancellation revoked the replacement")
+			}
+		})
+	}
+}
+
+func TestExportPurposeSurvivesPauseAndEndsWithReceipt(t *testing.T) {
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{}})
+	p.frame = testPipelineFrame()
+	p.layout = p.frame.layout
+	p.export.purpose = exportRelics
+	p.export.suspend()
+	if !p.export.requested || p.export.purpose != exportRelics {
+		t.Fatal("pause lost the pending inventory request")
+	}
+	p.export.active, p.export.step, p.export.jobFrame = true, exportReadFile, p.frame.id
+	p.export.window = p.frame.context.window
+	out := observation{kind: exportAnalysis, frame: p.frame, export: exportResult{relics: &ancientcalc.RelicPreview{}}}
+	if err := p.accept(t.Context(), out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if p.export.requested || p.export.active || p.export.purpose == exportRelics || p.export.window != "" {
+		t.Fatal("completed inventory request leaked into the next export")
+	}
+	if !p.ascension.relicsChecked || p.save.relics != out.export.relics {
+		t.Fatal("finishing a request lost the accepted inventory")
+	}
+}
+
 func TestExportReadWaitsForCompleteSave(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "clickerHeroSave.txt")
@@ -342,7 +413,7 @@ func TestExportStartsAfterConfirmedAscension(t *testing.T) {
 	t.Chdir(dir)
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
 	p.export.requested = false
-	p.export.relicsOnly = true
+	p.export.purpose = exportRelics
 	p.ancient = ancientPlanner{plan: &ancientPlan{}, finished: true}
 	p.frame = testPipelineFrame()
 	p.frame.id = 4
@@ -351,9 +422,13 @@ func TestExportStartsAfterConfirmedAscension(t *testing.T) {
 	p.ascension = ascensionPlanner{active: true, step: waitAscensionReset, lastInputFrame: 3}
 	now := time.Now()
 	err := p.accept(context.Background(), observation{kind: ascensionAnalysis, frame: p.frame, ascension: ascensionObservation{frame: p.frame, zone: 1}}, now)
-	if err != nil || p.controls.isPaused() || !p.export.requested || p.export.relicsOnly || p.ancient.plan != nil || p.ascension.active {
+	if err != nil || p.controls.isPaused() || !p.export.requested || p.export.purpose == exportRelics || p.ancient.plan != nil || p.ascension.active {
 		t.Fatalf("post-reset export: %v", err)
 	}
+	if len(p.diagnostics) != 1 {
+		t.Fatal("missing queued Ascension frame")
+	}
+	(<-p.diagnostics)()
 	path := filepath.Join(dir, "artifacts", "ascension-start-"+now.Format("20060102-150405.000")+".png")
 	f, err := os.Open(path)
 	if err != nil {
@@ -383,7 +458,7 @@ func TestReadOnlyRelicExportWaitsForCompleteSaveAndSkipsAncients(t *testing.T) {
 	go func() { time.Sleep(450 * time.Millisecond); done <- os.WriteFile(path, data, 0600) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, before: make(exportSnapshot), relicsOnly: true, options: saveExportOptions{dir: dir, reserve: "invalid"}})
+	result, err := readExport(exportJob{ctx: ctx, before: make(exportSnapshot), purpose: exportRelics, options: saveExportOptions{dir: dir, reserve: "invalid"}})
 	if writeErr := <-done; writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -411,7 +486,7 @@ func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {
 	p.state[fishAnalysis] = observation{frame: frame}
 	p.state[progressionAnalysis] = observation{frame: frame}
 	p.plan(now)
-	if !p.export.requested || !p.export.relicsOnly || !p.export.active || len(p.queue) != 1 || p.queue[handleExport].export == nil {
+	if !p.export.requested || p.export.purpose != exportRelics || !p.export.active || len(p.queue) != 1 || p.queue[handleExport].export == nil {
 		t.Fatalf("Ascension did not request read-only Save: %+v", p.export)
 	}
 	if _, found := p.queue[handleAscension]; found {
@@ -427,7 +502,7 @@ func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {
 	if p.controls.isPaused() || p.export.requested || !p.ascension.relicsChecked || p.ancient.plan != oldPlan || !p.ancient.finished || p.options.ascensionCapital != 62 {
 		t.Fatal("read-only export changed Ancient spending or failed to finish")
 	}
-	if p.ascension.latest.frame.id != 0 || p.state[progressionAnalysis].frame.id != 0 || len(p.queue) != 0 || p.ascensionReady(now) || p.save.result.ascension != facts || !p.save.ascensionCurrent(110) {
+	if p.ascension.latest.frame.id != 0 || p.state[progressionAnalysis].frame.id != 0 || len(p.queue) != 0 || p.ascensionReady(now) || p.save.ascension != facts || !p.save.ascensionCurrent(110) {
 		t.Fatal("pre-export combat survived or fresh save facts were lost")
 	}
 	// Fresh combat/fish observations allow the reset with the accepted save,
@@ -445,7 +520,7 @@ func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {
 		t.Fatal("F8 retained the relic check")
 	}
 	// A previous generation cannot install even an advisory result.
-	p.export = saveExporter{requested: true, active: true, relicsOnly: true, step: exportReadFile, jobFrame: frame.id, window: c.window}
+	p.export = saveExporter{requested: true, active: true, purpose: exportRelics, step: exportReadFile, jobFrame: frame.id, window: c.window}
 	if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: frame, export: exportResult{relics: preview}}, now); err != nil || p.ascension.relicsChecked {
 		t.Fatal("stale preview accepted after F8")
 	}
@@ -455,7 +530,7 @@ func TestRelicExportRejectsChangedLayout(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{}})
 	p.frame = testPipelineFrame()
 	p.layout = p.frame.layout + 1
-	p.export = saveExporter{requested: true, active: true, relicsOnly: true, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
+	p.export = saveExporter{requested: true, active: true, purpose: exportRelics, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
 	err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: exportResult{relics: &ancientcalc.RelicPreview{Readiness: "unknown"}}}, time.Now())
 	if err != nil || p.controls.isPaused() || p.export.active || !p.export.requested || p.ascension.relicsChecked || p.ancient.plan != nil {
 		t.Fatal("layout change accepted the preview or stopped recovery")

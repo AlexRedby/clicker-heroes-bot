@@ -2,8 +2,6 @@ package ancientcalc
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -59,26 +57,30 @@ type BuildPlan struct {
 // If the base Ancient is absent, metadata includes the summoning dependency but
 // the returned error means no purchase plan is available.
 func CalculateBuild(ctx context.Context, exported []byte, options BuildOptions) (BuildPlan, error) {
-	return calculateBuild(ctx, exported, options, "")
+	return DecodeSave(ctx, exported).CalculateBuild(ctx, options)
+}
+
+func (d *DecodedSave) CalculateBuild(ctx context.Context, options BuildOptions) (BuildPlan, error) {
+	return d.calculateBuild(ctx, options, "")
 }
 
 // The post-transfer wallet is hypothetical. Keep the original export identity
 // and replace only the decoded spendable balance before allocating levels.
-func calculateBuild(ctx context.Context, exported []byte, options BuildOptions, postTransfer string) (BuildPlan, error) {
+func (d *DecodedSave) calculateBuild(ctx context.Context, options BuildOptions, postTransfer string) (BuildPlan, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	save, err := decodeAncientSave(ctx, exported)
+	save, err := d.decodeAncientSave(ctx)
 	if err != nil {
 		return BuildPlan{}, err
 	}
 	if postTransfer != "" {
 		save.HeroSouls = json.Number(postTransfer)
 	}
-	return allocateBuild(ctx, exported, save, options)
+	return d.allocateBuild(ctx, save, options)
 }
 
-func allocateBuild(ctx context.Context, exported []byte, save ancientSave, options BuildOptions) (BuildPlan, error) {
+func (d *DecodedSave) allocateBuild(ctx context.Context, save ancientSave, options BuildOptions) (BuildPlan, error) {
 	out := BuildPlan{Mode: options.Mode, Outsiders: []Level{}, SummoningRequired: []AncientRequirement{}}
 	if out.Mode == "" {
 		out.Mode = ActiveBuild
@@ -105,8 +107,7 @@ func allocateBuild(ctx context.Context, exported []byte, save ancientSave, optio
 		options.Reserve = "0"
 	}
 	var err error
-	digest := sha256.Sum256(exported)
-	out.SaveHash = hex.EncodeToString(digest[:])
+	out.SaveHash = d.SaveHash()
 	out.HighestZone, out.AncientSoulsTotal = string(save.HighestFinishedZonePersist), string(save.AncientSoulsTotal)
 	required := []AncientRequirement{{19, "Fragsworth"}}
 	if out.Mode == HybridBuild {

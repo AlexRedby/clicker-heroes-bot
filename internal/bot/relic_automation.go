@@ -90,13 +90,12 @@ func (p *gamePipeline) startRelics(now time.Time) {
 	r := &p.relic
 	*r = relicPlanner{active: true, notice: r.notice, previousAlert: r.previousAlert, step: relicAcquire, deadline: now.Add(90 * time.Second), window: p.frame.context.window}
 	p.ascension.relicsChecked = false
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 	fmt.Println("relics: checking equipment for Active play")
 	if p.reuseRelicSave(now) {
 		return
 	}
-	p.export.requested, p.export.relicsOnly = true, true
-	p.export.reason = "changed relic inventory or Ascension preflight"
+	p.export.request(exportRelics, "")
 }
 
 // Unknown mapping defers destruction, but does not repeatedly pause ordinary play.
@@ -106,7 +105,7 @@ func (p *gamePipeline) relicFailed(reason string, now time.Time) {
 	r.deadline, r.nextCheck = now.Add(10*time.Second), now.Add(time.Minute)
 	p.ascension.relicsChecked = false
 	p.ascension.nextCheck = r.nextCheck
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 	fmt.Printf("relics: %s; automatic Ascension deferred, retry in 60s\n", reason)
 }
 
@@ -263,7 +262,7 @@ func (p *gamePipeline) finishRelics(now time.Time, verified bool) {
 			fmt.Println("relics: equipment outcome uncertain; refreshing combat before Ascension")
 		}
 	}
-	p.queue = make(map[actionKind]gameAction)
+	clear(p.queue)
 	p.state = [analysisCount]observation{}
 	p.nextProgression, p.nextFish, p.ascension.nextRead = time.Time{}, time.Time{}, time.Time{}
 }
@@ -307,7 +306,7 @@ func (p *gamePipeline) planRelics(now time.Time) bool {
 		if r.verifyNeeded {
 			r.verifyNeeded = false
 			r.step = relicVerifyEquip
-			p.export.requested, p.export.relicsOnly = true, true
+			p.export.request(exportRelics, "")
 		} else {
 			p.finishRelics(now, !r.failed)
 		}
@@ -481,4 +480,46 @@ func relicPixelsStable(before, after image.Image, region image.Rectangle) bool {
 
 func relicInventoryStable(before, after image.Image) bool {
 	return relicPixelsStable(before, after, image.Rect(73, 265, 565, 334)) && relicPixelsStable(before, after, image.Rect(100, 390, 540, 690))
+}
+
+func (p *gamePipeline) scheduleRelicRead(now time.Time, jobs []chan analysisJob) {
+	r, c := &p.relic, p.frame.context
+	hover := r.step == relicHover
+	if !hover && r.step != relicInspect {
+		return
+	}
+	if !c.relics && !(hover && gameScreenVisible(c)) {
+		return
+	}
+	if r.latest.frame.id != 0 || r.jobFrame != 0 || p.frame.id <= r.lastInput || now.Before(r.nextRead) {
+		return
+	}
+	r.jobFrame = p.frame.id
+	snapshot := r.snapshot
+	replaceJob(jobs[relicAnalysis], analysisJob{frame: p.frame, relicSnapshot: &snapshot, relicHover: hover})
+}
+
+func (p *gamePipeline) observeRelicNotification() {
+	alert := relicNotification(p.frame.image)
+	if !alert {
+		p.save.relicAlertHandled = false
+	}
+	if alert && p.relic.previousAlert && !p.save.relicAlertHandled {
+		if !p.relic.notice {
+			p.save.relicsDirty = true
+		}
+		p.relic.notice = true
+		p.ascension.relicsChecked = false
+	}
+	p.relic.previousAlert = alert
+}
+
+func (p *gamePipeline) acceptRelicRead(out observation, now time.Time) {
+	if !p.relic.active || out.frame.layout != p.layout || out.frame.context != p.frame.context || out.frame.id < p.barriers[relicAnalysis] || out.frame.id <= p.relic.lastInput || out.frame.id <= p.relic.latest.frame.id || (p.relic.step != relicInspect && p.relic.step != relicHover) {
+		p.metrics.dropped++
+		return
+	}
+	if err := p.relic.observe(out.relic, out.err); err != nil {
+		p.relicFailed(err.Error(), now)
+	}
 }

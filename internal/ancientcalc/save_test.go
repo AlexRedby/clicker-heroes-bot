@@ -6,10 +6,13 @@ import (
 	"compress/zlib"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"testing"
 )
 
@@ -135,5 +138,122 @@ func TestInflateAncientSaveRejectsMalformedCompressed(t *testing.T) {
 		if err == nil || err.Error() != "invalid compressed save" {
 			t.Fatalf("raw=%t: malformed compressed save error = %v", raw, err)
 		}
+	}
+}
+
+func TestDecodedSaveSharesExportAcrossIndependentReaders(t *testing.T) {
+	data := receiptFixture(t, false, func(s map[string]any) {
+		s["achievements"] = map[string]bool{"7": true}
+		s["autoclickers"], s["rubies"] = 3, 42
+		s["heroCollection"] = "invalid roster"
+		s["items"] = "invalid inventory"
+	})
+	// The digest includes bytes the envelope decoder accepts as decoration.
+	data = append([]byte(" \ufeff"), data...)
+	data = append(data, '\n')
+	wantHash := fmt.Sprintf("%x", sha256.Sum256(data))
+	ctx := t.Context()
+	decoded := DecodeSave(ctx, data)
+	clear(data)
+
+	if got := decoded.SaveHash(); got != wantHash {
+		t.Fatalf("save hash %q, want %q", got, wantHash)
+	}
+	if s, err := decoded.ReadAchievementState(ctx); err != nil || !s.Earned[7] {
+		t.Fatalf("achievement ownership: %v, %v", s.Earned, err)
+	}
+	if s, err := decoded.ReadRubyState(ctx); err != nil || s.Rubies != 42 || s.AutoClickers != 3 {
+		t.Fatalf("ruby wallet: %v, %v", s, err)
+	}
+	if p, err := decoded.PlanStartup(ctx); !errors.Is(err, ErrHeroSetupUnsupported) || p.PassiveReady {
+		t.Fatalf("invalid startup roster: %v, %v", p, err)
+	}
+	if p, err := decoded.CalculateGilds(ctx, "0"); err == nil || !p.PreviewOnly {
+		t.Fatalf("invalid gild roster: %v, %v", p, err)
+	}
+	if _, err := decoded.PreviewRelics(ctx); err == nil {
+		t.Fatal("invalid inventory accepted")
+	}
+	if s, err := decoded.ReadAscensionState(ctx); err != nil || s.SaveHash != wantHash {
+		t.Fatalf("Ascension facts hash: %q, %v", s.SaveHash, err)
+	}
+	if s, err := decoded.ReadTranscensionState(ctx); err != nil || s.SaveHash != wantHash {
+		t.Fatalf("Transcension facts hash: %q, %v", s.SaveHash, err)
+	}
+	if p, err := decoded.PreviewTranscension(ctx); err != nil || p.SaveHash != wantHash {
+		t.Fatalf("Transcension preview hash: %q, %v", p.SaveHash, err)
+	}
+	if p, err := decoded.Calculate(ctx, "0", 1, false); err != nil || len(p.Rows) == 0 {
+		t.Fatalf("Ancient allocation: %v", err)
+	}
+}
+
+func TestDecodedSaveErrorsAndCancellation(t *testing.T) {
+	ctx := t.Context()
+	for _, decoded := range []*DecodedSave{nil, {}, DecodeSave(ctx, nil), DecodeSave(ctx, []byte("invalid"))} {
+		if _, err := decoded.ReadAchievementState(ctx); err == nil {
+			t.Fatal("invalid decoded export returned achievement facts")
+		}
+	}
+	data := encodeModernSave(t, true)
+	decoded := DecodeSave(ctx, data)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := decoded.ReadRubyState(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled read: %v", err)
+	}
+	if _, err := DecodeSave(canceled, data).PreviewRelics(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled decode: %v", err)
+	}
+	if _, err := decoded.decodeAncientSave(ctx); err != nil {
+		t.Fatalf("canceled read contaminated the shared export: %v", err)
+	}
+}
+
+func TestDecodedSavePreservesEmptyPayloadValidation(t *testing.T) {
+	var compressed bytes.Buffer
+	if err := zlib.NewWriter(&compressed).Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("7a990d405d2c6fb93aa8fbb0ec1a3b23" + base64.StdEncoding.EncodeToString(compressed.Bytes()))
+	decoded := DecodeSave(t.Context(), data)
+	if _, err := decoded.PlanStartup(t.Context()); err == nil || err.Error() != "hero setup payload is not complete JSON" {
+		t.Fatalf("startup validation: %v", err)
+	}
+	if _, err := decoded.ReadAchievementState(t.Context()); err == nil || err.Error() != "invalid achievement save JSON object" {
+		t.Fatalf("achievement validation: %v", err)
+	}
+}
+
+// Model one compressed export used for Ascension and a Transcension receipt.
+// Both paths include decompression, validation and the same calculations.
+func BenchmarkSaveReaders(b *testing.B) {
+	data, err := os.ReadFile("testdata/prestige-save.txt")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, mode := range []string{"standalone", "shared"} {
+		b.Run(mode, func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				var save *DecodedSave
+				read := func() *DecodedSave {
+					if save == nil || mode == "standalone" {
+						save = DecodeSave(ctx, data)
+					}
+					return save
+				}
+				if _, err := read().ReadAscensionState(ctx); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := read().ReadTranscensionState(ctx); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := read().PreviewTranscension(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

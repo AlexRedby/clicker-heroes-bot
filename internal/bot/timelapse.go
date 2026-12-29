@@ -105,14 +105,15 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 	if err != nil {
 		return err
 	}
-	preview, err := calculateTimelapsePreview(ctx, exported, options, activeZonesPerHour)
+	save := ancientcalc.DecodeSave(ctx, exported)
+	preview, err := calculateTimelapsePreview(ctx, save, options, activeZonesPerHour)
 	if err != nil {
 		if (in.afterSave == "" && shop == nil) || ctx.Err() != nil {
 			return err
 		}
 		// A zero-capital start or an incomplete Hybrid roster can prevent
 		// planning without invalidating the observed shop or saved balances.
-		state, readErr := ancientcalc.ReadOfferState(ctx, exported)
+		state, readErr := save.ReadOfferState(ctx)
 		if readErr != nil {
 			return fmt.Errorf("before export: %w", readErr)
 		}
@@ -125,7 +126,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		if in.afterSave == "" {
 			preview.planPreparation(*shop, shop.Clickers, nil)
 			if shop.Dialog == "timelapse" && shop.Clickers != nil && *preview.BalanceMatches {
-				preview.NogardnitPreview = timelapse.PreviewNogardnit(ctx, exported, *shop.Clickers, shop.TimelapsePrices)
+				preview.NogardnitPreview = timelapse.PreviewDecodedNogardnit(ctx, save, *shop.Clickers, shop.TimelapsePrices)
 			}
 		}
 	}
@@ -148,7 +149,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			result = &ui
 			inputs = append(inputs, in.purchaseResult)
 		}
-		if err := preview.comparePurchase(ctx, exported, after, in.hours, result, options); err != nil {
+		if err := preview.comparePurchase(ctx, save, ancientcalc.DecodeSave(ctx, after), in.hours, result, options); err != nil {
 			return err
 		}
 		if in.playerLog != "" {
@@ -211,7 +212,7 @@ func (p *timelapsePreview) observeShop(ui rubyShopObservation) {
 
 // Keep the receipt and both exports together. The display is rounded, so the
 // Active allocation must use the actual wallet in the same post-purchase save.
-func (p *timelapsePreview) comparePurchase(ctx context.Context, before, after []byte, hours int, receipt *rubyDialogObservation, options ancientcalc.BuildOptions) error {
+func (p *timelapsePreview) comparePurchase(ctx context.Context, before, after *ancientcalc.DecodedSave, hours int, receipt *rubyDialogObservation, options ancientcalc.BuildOptions) error {
 	if err := p.compareOutcome(ctx, before, after, hours); err != nil || receipt == nil {
 		return err
 	}
@@ -226,7 +227,7 @@ func (p *timelapsePreview) comparePurchase(ctx context.Context, before, after []
 		return nil
 	}
 	options.Mode, options.HybridRatio = ancientcalc.ActiveBuild, ""
-	plan, err := ancientcalc.CalculateBuild(ctx, after, options)
+	plan, err := after.CalculateBuild(ctx, options)
 	if err != nil {
 		p.Outcome.ActiveAfterError = err.Error()
 		return ctx.Err()
@@ -235,7 +236,7 @@ func (p *timelapsePreview) comparePurchase(ctx context.Context, before, after []
 	return nil
 }
 
-func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []byte, hours int) error {
+func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after *ancientcalc.DecodedSave, hours int) error {
 	p.Outcome = nil
 	if p.Shop == nil || p.BalanceMatches == nil || !*p.BalanceMatches {
 		return errors.New("offer screenshot balance must match the before export")
@@ -249,7 +250,7 @@ func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []b
 	} else if p.Shop.Dialog != "shop" || p.Shop.QuickAscensionReward == "" {
 		return errors.New("supply -timelapse-hours for the duration chooser or a Ruby Shop screenshot for Quick Ascension")
 	}
-	observed, err := timelapse.CompareOfferWithPool(ctx, before, after, hours, price, p.Shop.Clickers)
+	observed, err := timelapse.CompareDecodedOffer(ctx, before, after, hours, price, p.Shop.Clickers)
 	if err != nil {
 		return err
 	}
@@ -307,8 +308,8 @@ func (p *timelapsePreview) observeReceipt(ui rubyDialogObservation) error {
 	return nil
 }
 
-func calculateTimelapsePreview(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, activeZonesPerHour float64) (timelapsePreview, error) {
-	strategy, err := timelapse.PlanStrategy(ctx, exported, options, timelapse.StrategyEvidence{
+func calculateTimelapsePreview(ctx context.Context, save *ancientcalc.DecodedSave, options ancientcalc.BuildOptions, activeZonesPerHour float64) (timelapsePreview, error) {
+	strategy, err := timelapse.PlanDecodedStrategy(ctx, save, options, timelapse.StrategyEvidence{
 		Policy: timelapse.Policy{ActiveZonesPerHour: activeZonesPerHour},
 	})
 	p := timelapsePreview{Strategy: strategy}

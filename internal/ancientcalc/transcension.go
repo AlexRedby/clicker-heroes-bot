@@ -2,8 +2,6 @@ package ancientcalc
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,11 +118,15 @@ func transcendenceTP(total int) float64 {
 // PreviewTranscension shares save decoding, but does not run Ancient allocation:
 // an empty post-Transcension Ancient roster is valid here.
 func PreviewTranscension(ctx context.Context, exported []byte) (TranscensionPreview, error) {
+	return DecodeSave(ctx, exported).PreviewTranscension(ctx)
+}
+
+func (d *DecodedSave) PreviewTranscension(ctx context.Context) (TranscensionPreview, error) {
 	var p TranscensionPreview
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	save, err := decodeAncientSave(ctx, exported)
+	save, err := d.decodeAncientSave(ctx)
 	if err != nil {
 		return p, err
 	}
@@ -152,8 +154,7 @@ func PreviewTranscension(ctx context.Context, exported []byte) (TranscensionPrev
 	if p.AncientSouls > p.AncientSoulsTotal {
 		return p, errors.New("Ancient Souls wallet exceeds total")
 	}
-	sum := sha256.Sum256(exported)
-	p.SaveHash = hex.EncodeToString(sum[:])
+	p.SaveHash = d.SaveHash()
 	p.Recommendation = "insufficient_evidence"
 	p.Reasons = []string{
 		"Reset reward, TP and respec behavior have not been verified against the installed game UI.",

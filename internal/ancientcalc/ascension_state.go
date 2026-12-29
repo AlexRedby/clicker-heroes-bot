@@ -70,11 +70,15 @@ func ascensionQuantity(value *big.Rat) string {
 }
 
 func ReadAscensionState(ctx context.Context, exported []byte) (AscensionState, error) {
+	return DecodeSave(ctx, exported).ReadAscensionState(ctx)
+}
+
+func (d *DecodedSave) ReadAscensionState(ctx context.Context) (AscensionState, error) {
 	var out AscensionState
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	payload, err := decodeSavePayload(ctx, exported)
+	payload, err := d.payloadFor(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -180,8 +184,7 @@ func ReadAscensionState(ctx context.Context, exported []byte) (AscensionState, e
 	if out.CapitalKnown {
 		out.SoulCapital = ascensionQuantity(capital)
 	}
-	hash := sha256.Sum256(exported)
-	out.SaveHash = hex.EncodeToString(hash[:])
+	out.SaveHash = d.SaveHash()
 	if err := ctx.Err(); err != nil {
 		return AscensionState{}, err
 	}

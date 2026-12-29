@@ -59,12 +59,13 @@ func prestigeExportFixture(t *testing.T, restored bool) []byte {
 
 func TestPrestigeExportDeliversResetWithoutAncientAllocation(t *testing.T) {
 	for _, tc := range []struct {
-		name                            string
-		prestigeOnly, restoreAllocation bool
-		wantAncientError                bool
+		name              string
+		purpose           exportPurpose
+		restoreAllocation bool
+		wantAncientError  bool
 	}{
-		{name: "prestige only", prestigeOnly: true},
-		{name: "restoration still missing", prestigeOnly: true, restoreAllocation: true},
+		{name: "prestige only", purpose: exportPrestige},
+		{name: "restoration still missing", purpose: exportPrestige, restoreAllocation: true},
 		{name: "ordinary calculation cannot block receipt", wantAncientError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,7 +78,7 @@ func TestPrestigeExportDeliversResetWithoutAncientAllocation(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			started := time.Now()
-			result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid", skillRate: 1}, before: make(exportSnapshot), prestige: true, prestigeOnly: tc.prestigeOnly, restoreAllocation: tc.restoreAllocation, generation: 7})
+			result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid", skillRate: 1}, before: make(exportSnapshot), prestige: true, purpose: tc.purpose, restoreAllocation: tc.restoreAllocation, generation: 7})
 			if err != nil || result.transcensionErr != nil || result.transcension == nil || result.plan != nil || (result.ancientErr != nil) != tc.wantAncientError {
 				t.Fatalf("reset export: %+v %v", result, err)
 			}
@@ -99,9 +100,12 @@ func TestPrestigeExportAllocatesOnlyRestoredSnapshot(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "0", skillRate: 1}, before: make(exportSnapshot), prestigeOnly: true, restoreAllocation: true, generation: 7})
+	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "0", skillRate: 1}, before: make(exportSnapshot), purpose: exportPrestige, restoreAllocation: true, generation: 7})
 	if err != nil || result.transcensionErr != nil || result.ancientErr != nil || result.transcension == nil || result.plan == nil || result.plan.SaveHash != result.transcension.State.SaveHash || result.prestige.SaveHash != result.plan.SaveHash {
 		t.Fatalf("restored snapshot allocation: %+v %v", result, err)
+	}
+	if result.plan.Transcension != result.prestige {
+		t.Fatal("allocation should reuse the validated preview from the same export")
 	}
 }
 
@@ -119,7 +123,7 @@ func TestPrestigeExportWaitsForCompleteSnapshot(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), prestigeOnly: true, generation: 7})
+	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), purpose: exportPrestige, generation: 7})
 	if writeErr := <-written; writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -138,7 +142,7 @@ func TestPrestigeExportRejectsUnsupportedStateWithoutDeletingIt(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), prestigeOnly: true, restoreAllocation: true, generation: 7})
+	result, err := readExport(exportJob{ctx: ctx, options: saveExportOptions{dir: dir, reserve: "invalid"}, before: make(exportSnapshot), purpose: exportPrestige, restoreAllocation: true, generation: 7})
 	if !errors.Is(err, context.DeadlineExceeded) || result.transcension != nil || result.plan != nil {
 		t.Fatalf("unsupported snapshot: %+v %v", result, err)
 	}

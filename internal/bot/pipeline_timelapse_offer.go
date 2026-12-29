@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -129,7 +130,7 @@ func (p *gamePipeline) scheduleTimelapseOfferRead() {
 		state := v.preview.State
 		job.chooser = &timelapseChooserRead{hours: v.row.Hours, rubies: state.Rubies, owned: state.AutoClickers, deadline: t.check.deadline}
 		if v.preview.Nogardnit != nil && (state.Build != timelapse.SteamBuild || state.RunHighestFinished != nil) {
-			job.chooser.data = t.check.offerData
+			job.chooser.save = t.check.save
 		}
 	default:
 		return
@@ -142,7 +143,7 @@ func (p *gamePipeline) scheduleTimelapseOfferRead() {
 // update the plan or extend the visit to finish an optional estimate.
 type timelapseChooserRead struct {
 	hours    int
-	data     []byte
+	save     *ancientcalc.DecodedSave
 	rubies   uint64
 	owned    int64
 	deadline time.Time
@@ -169,8 +170,8 @@ func readTimelapseOffer(ctx context.Context, job analysisJob, out *observation) 
 	optional, stop := context.WithDeadline(ctx, limit)
 	defer stop()
 	ui.Clickers = observedTimelapsePool(optional, job.frame.image)
-	if ui.Clickers != nil && int64(ui.Clickers.Owned) == q.owned && len(q.data) != 0 {
-		out.nogardnit = timelapse.PreviewNogardnit(optional, q.data, *ui.Clickers, map[int]int{q.hours: ui.TimelapsePrices[q.hours]})
+	if ui.Clickers != nil && int64(ui.Clickers.Owned) == q.owned && q.save != nil {
+		out.nogardnit = timelapse.PreviewDecodedNogardnit(optional, q.save, *ui.Clickers, map[int]int{q.hours: ui.TimelapsePrices[q.hours]})
 	}
 }
 
@@ -345,6 +346,11 @@ func (p *gamePipeline) planTimelapseOfferExport(now time.Time) bool {
 		return false
 	}
 	t.nextOfferExport = now.Add(5 * time.Minute)
-	p.export = saveExporter{requested: true, offerOnly: true, reason: "live Timelapse offer forecast"}
+	p.export.request(exportOffer, "live Timelapse offer forecast")
 	return p.planExport(now)
+}
+
+func (p *gamePipeline) waitingForTimelapseOffer() bool {
+	t := p.options.timelapse
+	return t != nil && t.check != nil && t.check.visit != nil && !t.check.waitingForPool
 }

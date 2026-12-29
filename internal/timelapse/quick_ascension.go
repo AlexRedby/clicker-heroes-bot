@@ -4,9 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"time"
-
-	"clicker-heroes-bot/internal/rubybudget"
 )
 
 const QuickAscensionBuild = "1.0e12-6144"
@@ -125,47 +122,4 @@ func floorSoulLog(log float64) float64 {
 		return math.Log10(math.Floor(math.Pow(10, log)))
 	}
 	return log
-}
-
-type QuickAscensionPolicy struct {
-	Enabled          bool
-	MinSoulGainRatio float64
-	MaxEvidenceAge   time.Duration
-}
-
-type QuickAscensionReadiness struct {
-	Candidate bool   `json:"candidate"`
-	Reason    string `json:"reason"`
-}
-
-// AssessQuickAscension evaluates an advisory candidate using the SAME ledger
-// as Timelapse. Capital includes retained and invested souls. The ledger binds
-// the export counter to the ordinary run, including any QA increments.
-func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Preparation, forecast QuickAscensionForecast, budget rubybudget.Snapshot, logCapital float64, wallVerified bool) QuickAscensionReadiness {
-	fail := func(reason string) QuickAscensionReadiness { return QuickAscensionReadiness{Reason: reason} }
-	if !policy.Enabled {
-		return fail("Quick Ascension disabled")
-	}
-	if !prep.fresh(now, policy.MaxEvidenceAge) {
-		return fail("fresh export and shared-frame preparation required")
-	}
-	if prep.Build != QuickAscensionBuild || forecast.Build != prep.Build || forecast.Rubies != QuickAscensionRubyCost || prep.Zone < 1 || prep.Zone > prep.HighestZone+1 || forecast.HighestZone != prep.HighestZone || forecast.HighestZone < 0 || forecast.RewardZone != min(forecast.HighestZone, QuickAscensionRewardCeiling) || !validFloat(forecast.LogHeroSouls) || forecast.LogHeroSouls < math.Log10(7) {
-		return fail("unsupported or stale Quick Ascension forecast")
-	}
-	if forecast.HighestZone > QuickAscensionRewardCeiling {
-		return fail("Quick Ascension reward ceiling reached")
-	}
-	if !wallVerified {
-		return fail("confirmed combat wall required")
-	}
-	if !validFloat(logCapital) || logCapital < 0 || !validFloat(policy.MinSoulGainRatio) || policy.MinSoulGainRatio <= 0 || forecast.LogHeroSouls-logCapital < math.Log10(policy.MinSoulGainRatio) {
-		return fail("insufficient or unknown useful soul gain")
-	}
-	if !prep.matchesWallet(budget) {
-		return fail("ruby budget profile or balance mismatch")
-	}
-	if err := budget.Check(forecast.Rubies, prep.AscensionID, prep.Rubies); err != nil {
-		return fail(err.Error())
-	}
-	return QuickAscensionReadiness{Candidate: true, Reason: "advisory candidate; automated Quick Ascension purchases are disabled"}
 }

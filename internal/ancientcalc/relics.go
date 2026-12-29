@@ -47,7 +47,11 @@ type savedRelic struct {
 // ReadRelics reuses the bounded save envelope decoder and keeps unrelated save
 // data out of the result. Missing or inconsistent inventory never means empty.
 func ReadRelics(ctx context.Context, exported []byte) (RelicSnapshot, error) {
-	save, err := decodeAncientSave(ctx, exported)
+	return DecodeSave(ctx, exported).readRelics(ctx)
+}
+
+func (d *DecodedSave) readRelics(ctx context.Context) (RelicSnapshot, error) {
+	save, err := d.decodeAncientSave(ctx)
 	if err != nil {
 		return RelicSnapshot{}, err
 	}
@@ -217,7 +221,11 @@ type RelicPreview struct {
 // Slot layout, current junk membership and native input still need UI proof;
 // neither a snapshot nor a suggestion authorizes Ascension or item destruction.
 func PreviewRelics(ctx context.Context, exported []byte) (RelicPreview, error) {
-	snapshot, err := ReadRelics(ctx, exported)
+	return DecodeSave(ctx, exported).PreviewRelics(ctx)
+}
+
+func (d *DecodedSave) PreviewRelics(ctx context.Context) (RelicPreview, error) {
+	snapshot, err := d.readRelics(ctx)
 	if err != nil {
 		return RelicPreview{}, err
 	}

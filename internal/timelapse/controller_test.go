@@ -10,13 +10,23 @@ import (
 	"clicker-heroes-bot/internal/rubybudget"
 )
 
-func prepared(now time.Time) (Policy, Preparation, Row) {
-	p := Policy{Enabled: true, ProtectedBuild: "1.0e12-6144", ActiveZonesPerHour: 8050, MinZonesPerRuby: 200, MinSavedTime: time.Hour}
-	prep := Preparation{runID: "run-one", ProfileID: "p1", AscensionID: "0/1", Build: p.ProtectedBuild, Scene: "game1", Generation: 1, ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500, HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true, IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1, Hero: "Skogur", HeroLevel: 7299}
+func prepared(now time.Time) (purchasePolicy, purchasePreparation, Row) {
+	p := purchasePolicy{Enabled: true, Policy: Policy{
+		ProtectedBuild: "1.0e12-6144", ActiveZonesPerHour: 8050, MinZonesPerRuby: 200, MinSavedTime: time.Hour,
+	}}
+	prep := purchasePreparation{
+		Preparation: Preparation{
+			ProfileID: "p1", AscensionID: "0/1", Build: p.ProtectedBuild, Scene: "game1", Generation: 1,
+			ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500,
+			IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1,
+		},
+		runID: "run-one", HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true,
+		Hero: "Skogur", HeroLevel: 7299,
+	}
 	row := Row{Hours: 8, Hero: "Skogur", Level: 7299, StartZone: 40, Zone: 36040, Rubies: 100}
 	return p, prep, row
 }
-func nativeFor(prep Preparation) NativeEvidence {
+func nativeFor(prep purchasePreparation) NativeEvidence {
 	return NativeEvidence{Build: prep.Build, OffersAndPricesVerified: true, ConfirmationAndCancelVerified: true, ResultVerified: true}
 }
 func ledger(t *testing.T, allowance, cap uint64) *rubybudget.Ledger {
@@ -38,7 +48,7 @@ func offerLedger(t *testing.T, profile, ascension string, allowance, cap uint64)
 	}
 	return l
 }
-func observation(now time.Time, frame uint64, s Screen, prep Preparation, row Row) Observation {
+func observation(now time.Time, frame uint64, s Screen, prep purchasePreparation, row Row) Observation {
 	return Observation{Frame: frame, Generation: prep.Generation, ObservedAt: now, Scene: prep.Scene, Build: prep.Build, Screen: s, Hours: row.Hours, Price: uint64(row.Rubies), Balance: prep.Rubies, EntryKnown: true, DurationsKnown: s == ShopScreen, OfferKnown: s == DurationScreen, ConfirmKnown: true, CancelKnown: true, CloseKnown: true}
 }
 func fixtureController(t *testing.T, now time.Time) *Controller {
@@ -50,7 +60,7 @@ func fixtureController(t *testing.T, now time.Time) *Controller {
 	}
 	return c
 }
-func advanceToDurations(t *testing.T, c *Controller, now time.Time, prep Preparation, row Row) {
+func advanceToDurations(t *testing.T, c *Controller, now time.Time, prep purchasePreparation, row Row) {
 	t.Helper()
 	c.Observe(now, observation(now, 1, GameScreen, prep, row))
 	cmd := c.Command(now)
@@ -64,7 +74,7 @@ func advanceToDurations(t *testing.T, c *Controller, now time.Time, prep Prepara
 	}
 }
 
-func advanceToConfirmation(t *testing.T, c *Controller, now time.Time, prep Preparation, row Row) Command {
+func advanceToConfirmation(t *testing.T, c *Controller, now time.Time, prep purchasePreparation, row Row) Command {
 	t.Helper()
 	advanceToDurations(t, c, now, prep, row)
 	c.Observe(now, observation(now, 3, DurationScreen, prep, row))
@@ -115,27 +125,27 @@ func TestReadinessRequiresActualPreparationAndEconomics(t *testing.T) {
 	}
 	cases := []struct {
 		name   string
-		mutate func(*Policy, *Preparation, *Row)
+		mutate func(*purchasePolicy, *purchasePreparation, *Row)
 	}{
-		{"default-off", func(p *Policy, _ *Preparation, _ *Row) { p.Enabled = false }},
-		{"ordinary", func(_ *Policy, _ *Preparation, r *Row) { r.Hours = 0 }},
-		{"empty-hero", func(_ *Policy, s *Preparation, r *Row) { s.Hero, r.Hero = "", "" }},
-		{"invalid-level", func(_ *Policy, _ *Preparation, r *Row) { r.Level = 0 }},
-		{"Active", func(_ *Policy, s *Preparation, _ *Row) { s.HybridVerified = false }},
-		{"gild-preview", func(_ *Policy, s *Preparation, _ *Row) { s.GildsVerified = false }},
-		{"no-free", func(_ *Policy, s *Preparation, _ *Row) { s.FreeClickers = 0 }},
-		{"uncertain-clicker", func(_ *Policy, s *Preparation, _ *Row) { s.ClickerPlacementUncertain = true }},
-		{"unreserved", func(_ *Policy, s *Preparation, _ *Row) { s.ClickerReservationActive = false }},
-		{"unknown run", func(_ *Policy, s *Preparation, _ *Row) { s.runID = "" }},
-		{"stale-save", func(_ *Policy, s *Preparation, _ *Row) { s.ExportedAt = now.Add(-time.Minute) }},
-		{"frame before export", func(_ *Policy, s *Preparation, _ *Row) { s.ObservedAt = now.Add(-time.Millisecond) }},
-		{"stale-frame", func(_ *Policy, s *Preparation, _ *Row) { s.ObservedAt = now.Add(-6 * time.Second) }},
-		{"wrong-build", func(_ *Policy, s *Preparation, _ *Row) { s.Build = "mobile" }},
-		{"underleveled", func(_ *Policy, s *Preparation, _ *Row) { s.HeroLevel = 1 }},
-		{"price-change", func(_ *Policy, _ *Preparation, r *Row) { r.Rubies = 10 }},
-		{"poor-value", func(p *Policy, _ *Preparation, _ *Row) { p.MinZonesPerRuby = 1000 }},
-		{"unmeasured-time", func(p *Policy, _ *Preparation, _ *Row) { p.ActiveZonesPerHour = 0 }},
-		{"idle-rule-unverified", func(_ *Policy, s *Preparation, _ *Row) { s.IdleMechanicsVerified = false }},
+		{"default-off", func(p *purchasePolicy, _ *purchasePreparation, _ *Row) { p.Enabled = false }},
+		{"ordinary", func(_ *purchasePolicy, _ *purchasePreparation, r *Row) { r.Hours = 0 }},
+		{"empty-hero", func(_ *purchasePolicy, s *purchasePreparation, r *Row) { s.Hero, r.Hero = "", "" }},
+		{"invalid-level", func(_ *purchasePolicy, _ *purchasePreparation, r *Row) { r.Level = 0 }},
+		{"Active", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.HybridVerified = false }},
+		{"gild-preview", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.GildsVerified = false }},
+		{"no-free", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.FreeClickers = 0 }},
+		{"uncertain-clicker", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ClickerPlacementUncertain = true }},
+		{"unreserved", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ClickerReservationActive = false }},
+		{"unknown run", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.runID = "" }},
+		{"stale-save", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ExportedAt = now.Add(-time.Minute) }},
+		{"frame before export", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ObservedAt = now.Add(-time.Millisecond) }},
+		{"stale-frame", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ObservedAt = now.Add(-6 * time.Second) }},
+		{"wrong-build", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.Build = "mobile" }},
+		{"underleveled", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.HeroLevel = 1 }},
+		{"price-change", func(_ *purchasePolicy, _ *purchasePreparation, r *Row) { r.Rubies = 10 }},
+		{"poor-value", func(p *purchasePolicy, _ *purchasePreparation, _ *Row) { p.MinZonesPerRuby = 1000 }},
+		{"unmeasured-time", func(p *purchasePolicy, _ *purchasePreparation, _ *Row) { p.ActiveZonesPerHour = 0 }},
+		{"idle-rule-unverified", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.IdleMechanicsVerified = false }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

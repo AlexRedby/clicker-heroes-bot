@@ -19,7 +19,7 @@ func TestInitialExportPreservesFirstRunWithoutTranscensionOption(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, initialSetup: true, before: make(exportSnapshot), options: saveExportOptions{dir: dir, reserve: "0", skillRate: 1}})
+	result, err := readExport(exportJob{ctx: ctx, purpose: exportInitial, before: make(exportSnapshot), options: saveExportOptions{dir: dir, reserve: "0", skillRate: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}

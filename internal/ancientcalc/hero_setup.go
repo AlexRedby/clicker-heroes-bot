@@ -49,11 +49,15 @@ type setupHero struct {
 // PlanStartup reads the initial export once for skill preparation and roster updates.
 // Future heroes beyond the latest hire belong to ordinary progression.
 func PlanStartup(ctx context.Context, exported []byte) (StartupPlan, error) {
+	return DecodeSave(ctx, exported).PlanStartup(ctx)
+}
+
+func (d *DecodedSave) PlanStartup(ctx context.Context) (StartupPlan, error) {
 	p := StartupPlan{Heroes: []HeroSetupHero{}, MissingUpgrades: []int{}}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	payload, err := decodeSavePayload(ctx, exported)
+	payload, err := d.payloadFor(ctx)
 	if err != nil {
 		return p, err
 	}

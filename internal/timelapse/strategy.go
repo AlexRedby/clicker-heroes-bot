@@ -15,12 +15,36 @@ import (
 
 // StrategyEvidence{} is the offline default. Only supply ActiveZonesPerHour
 // from an observed Active return. The caller must bind the reservation to
-// this export and the current shared frame via idlePreparationReady.
+// this export and the current shared frame through Preparation.
 type StrategyEvidence struct {
 	Policy      Policy
 	Now         time.Time
 	SaveHash    string
 	Preparation Preparation
+}
+
+// Preparation describes recognized clicker evidence for a fresh export and
+// shared frame. Strategy checks it against the saved profile and run.
+type Preparation struct {
+	ProfileID, AscensionID, Build, Scene string
+	Generation                           uint64
+	ExportedAt, ObservedAt               time.Time
+	Zone                                 int
+	Rubies                               uint64
+	IdleMechanicsVerified                bool
+	ClickerReservationActive             bool
+	FreeClickers                         int
+	// An unsettled placement or pending input makes the count uncertain.
+	ClickerPlacementUncertain bool
+}
+
+func (p Preparation) fresh(now time.Time, maxAge time.Duration) bool {
+	if maxAge <= 0 {
+		maxAge = 30 * time.Second
+	}
+	return p.ProfileID != "" && p.AscensionID != "" && p.Scene != "" && p.Generation != 0 &&
+		!p.ExportedAt.IsZero() && !p.ObservedAt.Before(p.ExportedAt) && !p.ObservedAt.After(now) &&
+		now.Sub(p.ExportedAt) <= maxAge && now.Sub(p.ObservedAt) <= 5*time.Second
 }
 
 // Strategy compares the first step of an ideal forecast with one export.
@@ -57,6 +81,11 @@ type BenefitEstimate struct {
 }
 
 func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, evidence StrategyEvidence) (Strategy, error) {
+	return PlanDecodedStrategy(ctx, ancientcalc.DecodeSave(ctx, exported), options, evidence)
+}
+
+// PlanDecodedStrategy shares a decoded export with the other save readers.
+func PlanDecodedStrategy(ctx context.Context, save *ancientcalc.DecodedSave, options ancientcalc.BuildOptions, evidence StrategyEvidence) (Strategy, error) {
 	p := Strategy{benefitPolicy: evidence.Policy, PreviewOnly: true, Blocked: []string{
 		"paid confirmation, cancellation and outcome are not verified",
 		"paid automation requires an explicit finite persisted ruby allowance",
@@ -72,7 +101,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 		options.Reserve = "0"
 	}
 	var err error
-	p.State, err = ancientcalc.ReadTimelapseState(ctx, exported)
+	p.State, err = save.ReadTimelapseState(ctx)
 	if err != nil {
 		return p, err
 	}
@@ -97,7 +126,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	if err != nil {
 		return p, err
 	}
-	p.Hybrid, err = ancientcalc.CalculateBuild(ctx, exported, options)
+	p.Hybrid, err = save.CalculateBuild(ctx, options)
 	if err != nil {
 		if len(p.Hybrid.SummoningRequired) == 0 || err.Error() != "Siyalatas must be owned" {
 			return p, err
@@ -118,7 +147,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	p.estimate(row, evidence.Policy)
 	if p.State.Build != QuickAscensionBuild && p.State.Build != SteamBuild {
 		p.GildError = "unsupported hero catalog for this build"
-	} else if err := p.checkHero(ctx, exported, options, in, row, relics); err != nil {
+	} else if err := p.checkHero(ctx, save, options, in, row, relics); err != nil {
 		p.GildError = err.Error()
 	}
 	p.checkHybrid(in.Chorgorloth, relics.levels)
@@ -128,7 +157,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	return p, ctx.Err()
 }
 
-func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row, relics preparationRelics) error {
+func (p *Strategy) checkHero(ctx context.Context, save *ancientcalc.DecodedSave, options ancientcalc.BuildOptions, in Input, row Row, relics preparationRelics) error {
 	target, err := preparationTarget(row, p.Hybrid.SaveHash)
 	if err != nil {
 		return err
@@ -137,7 +166,7 @@ func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancie
 		return fmt.Errorf("forecast start differs from the saved Timelapse zone")
 	}
 	if p.State.Build == SteamBuild {
-		saved, err := ancientcalc.ReadTimelapseHeroes(ctx, exported, target)
+		saved, err := save.ReadTimelapseHeroes(ctx, target)
 		if err != nil {
 			return err
 		}
@@ -147,16 +176,16 @@ func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancie
 		p.Blocked = append(p.Blocked, "Steam gild transfers and Hybrid spending are unverified")
 		return nil
 	}
-	plan, err := ancientcalc.CalculateTimelapseGilds(ctx, exported, options.Reserve, target)
+	plan, err := save.CalculateTimelapseGilds(ctx, options.Reserve, target)
 	if err != nil {
 		return err
 	}
 	p.Gilds = &plan
 	if len(p.Hybrid.SummoningRequired) > 0 && plan.Target.Level >= max(1000, plan.RequiredLevel) &&
 		len(plan.MissingUpgrades) == 0 && len(plan.IncompleteHeroes) == 0 {
-		p.summon, p.afterSummonZones, p.summonErr = p.quoteSummons(ctx, exported, options, in, row, relics)
+		p.summon, p.afterSummonZones, p.summonErr = p.quoteSummons(ctx, save, options, in, row, relics)
 	}
-	p.compareGildPreparation(ctx, exported, options, in, row, target, relics)
+	p.compareGildPreparation(ctx, save, options, in, row, target, relics)
 	p.Blocked = append(p.Blocked, p.Gilds.PreparationBlockers()...)
 	if plan.TotalGilds < p.Estimate.AssumedGilds {
 		p.Blocked = append(p.Blocked, "saved gild count is below the forecast assumption")

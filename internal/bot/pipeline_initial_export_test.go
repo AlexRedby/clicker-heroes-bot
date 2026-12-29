@@ -142,7 +142,7 @@ func testInitialExport(t *testing.T, pauseAfterSave bool) {
 		}
 		select {
 		case job := <-jobs[exportAnalysis]:
-			if !job.export.initialSetup {
+			if job.export.purpose != exportInitial {
 				t.Fatal("initial purpose lost")
 			}
 			out := p.analyze(ctx, exportAnalysis, job)
@@ -317,7 +317,7 @@ func TestAncientHandoffInterruptedSave(t *testing.T) {
 		f := testPipelineFrame()
 		f.context.heroes = true
 		p.frame, p.layout, p.startup = f, f.layout, startupSave
-		p.export = saveExporter{requested: true, active: true, initialSetup: true, step: exportSave, window: f.context.window}
+		p.export = saveExporter{requested: true, active: true, purpose: exportInitial, step: exportSave, window: f.context.window}
 		a := gameAction{kind: handleExport, frame: f, export: &exportCommand{step: exportSave, window: f.context.window, before: exportSnapshot{}}}
 		if !late {
 			p.export.sent(a, f.at)
@@ -332,7 +332,7 @@ func TestAncientHandoffInterruptedSave(t *testing.T) {
 			t.Fatal("lost the owned settings menu")
 		}
 		p.frame.generation, p.frame.layout = p.generation, p.layout
-		if !p.planExport(f.at) || p.export.before != nil || p.export.step != exportOpenMenu || !p.export.requested || !p.export.initialSetup || p.export.active {
+		if !p.planExport(f.at) || p.export.before != nil || p.export.step != exportOpenMenu || !p.export.requested || p.export.purpose != exportInitial || p.export.active {
 			t.Fatal("pre-pause files could still be consumed", late, p.export.step)
 		}
 	}
@@ -352,7 +352,7 @@ func TestInitialExportWaitsForCompleteHeroSaveWithoutAncients(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, initialSetup: true, before: make(exportSnapshot), options: saveExportOptions{dir: dir, reserve: "1%", skillRate: 1}})
+	result, err := readExport(exportJob{ctx: ctx, purpose: exportInitial, before: make(exportSnapshot), options: saveExportOptions{dir: dir, reserve: "1%", skillRate: 1}})
 	if writeErr := <-written; writeErr != nil {
 		t.Fatal(writeErr)
 	}
@@ -389,14 +389,14 @@ func TestMercenaryStartupAfterNotificationCleared(t *testing.T) {
 				t.Fatal(err)
 			}
 			opts := &saveExportOptions{dir: dir, reserve: "1%", skillRate: 1}
-			result, err := readExport(exportJob{ctx: ctx, initialSetup: true, before: make(exportSnapshot), options: *opts})
+			result, err := readExport(exportJob{ctx: ctx, purpose: exportInitial, before: make(exportSnapshot), options: *opts})
 			if err != nil || result.heroErr != nil || result.startupPlan == nil {
 				t.Fatal("optional roster broke hero setup", err, result.heroErr)
 			}
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{mercenaries: readMercenaryObservation}, pipelineOptions{heroes: true, mercenaries: tc.enabled, export: opts, fishInterval: time.Second})
 			f := heroes
 			p.frame, p.startup, p.startupCheck = f, startupSave, false
-			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window}
+			p.export = saveExporter{active: true, requested: true, purpose: exportInitial, step: exportReadFile, jobFrame: f.id, window: f.context.window}
 			if err := p.accept(ctx, observation{kind: exportAnalysis, frame: f, export: result}, f.at); err != nil {
 				t.Fatal(err)
 			}
@@ -478,7 +478,7 @@ func TestSavedReadySetupUsesOnlyOptionalFreeFooterClicker(t *testing.T) {
 			f.context.window = "game"
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{heroes: noStartupOCR(t)}, pipelineOptions{heroes: true, autoClickers: true, export: &saveExportOptions{}})
 			p.frame, p.layout, p.startup, p.startupCheck = f, f.layout, startupSave, false
-			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window}
+			p.export = saveExporter{active: true, requested: true, purpose: exportInitial, step: exportReadFile, jobFrame: f.id, window: f.context.window}
 			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{startupPlan: &ancientcalc.StartupPlan{PassiveReady: true}}}, f.at); err != nil {
 				t.Fatal(err)
 			}
@@ -516,10 +516,10 @@ func TestInitialSaveF8RetainsPurposeAndRejectsOldPlan(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, export: &saveExportOptions{dir: t.TempDir()}})
 	p.frame, p.layout, p.startup, p.startupCheck = f, f.layout, startupSave, false
 	ctx, cancel := context.WithCancel(context.Background())
-	p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window, cancel: cancel}
+	p.export = saveExporter{active: true, requested: true, purpose: exportInitial, step: exportReadFile, jobFrame: f.id, window: f.context.window, cancel: cancel}
 	p.controls.toggle()
 	p.reset(p.controls.snapshot())
-	if ctx.Err() == nil || !p.export.initialSetup || !p.export.requested || p.startup != startupSave {
+	if ctx.Err() == nil || p.export.purpose != exportInitial || !p.export.requested || p.startup != startupSave {
 		t.Fatal("F8 lost initial export ownership or purpose")
 	}
 	p.controls.toggle()
@@ -562,7 +562,7 @@ func TestInitialExportRoutesSupportedPartialAndUnknownSetup(t *testing.T) {
 			f.context.window = "game"
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{heroes: noStartupOCR(t)}, pipelineOptions{heroes: true, export: &saveExportOptions{planOutput: filepath.Join(t.TempDir(), "plan.json")}})
 			p.frame, p.layout, p.startup, p.startupCheck = f, f.layout, startupSave, false
-			p.export = saveExporter{active: true, requested: true, initialSetup: true, step: exportReadFile, jobFrame: f.id, window: f.context.window}
+			p.export = saveExporter{active: true, requested: true, purpose: exportInitial, step: exportReadFile, jobFrame: f.id, window: f.context.window}
 			if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: f, export: exportResult{startupPlan: tc.setup, heroErr: tc.heroErr, ancientErr: errors.New("no owned Ancients")}}, f.at); err != nil {
 				t.Fatal(err)
 			}
@@ -602,7 +602,7 @@ func TestAscensionInvalidatesInitialSetupSnapshot(t *testing.T) {
 	if err := p.accept(context.Background(), observation{kind: ascensionAnalysis, frame: f, ascension: ascensionObservation{frame: f, zone: 1}}, f.at); err != nil {
 		t.Fatal(err)
 	}
-	if p.startup != startupHeroes || p.startupExported || p.startupSkillsReady || p.export.initialSetup || p.export.requested || p.ancient.plan != nil {
+	if p.startup != startupHeroes || p.startupExported || p.startupSkillsReady || p.export.purpose == exportInitial || p.export.requested || p.ancient.plan != nil {
 		t.Fatal("Ascension reused the initial hero/Ancient snapshot")
 	}
 }

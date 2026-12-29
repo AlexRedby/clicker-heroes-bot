@@ -33,10 +33,6 @@ type heroAttempt struct {
 	attempts int
 	last     heroObservation
 }
-type heroDiagnostic struct {
-	before, after heroObservation
-	readError     error
-}
 
 type heroRunner struct {
 	sweep          startupSweep
@@ -49,7 +45,7 @@ type heroRunner struct {
 	quantityTaps   int
 	parked         bool
 	lastReadError  string
-	onDiagnostic   func(heroDiagnostic) bool
+	diagnostics    diagnosticQueue
 }
 
 // A reset starts a new bounded sweep. F8 preserves its viewport cursor.
@@ -86,7 +82,8 @@ func (p *heroRunner) readFailed(err error, out heroObservation, now time.Time, d
 	if p.pending != nil && p.pending.action.kind == buyHero {
 		return
 	}
-	if message := err.Error(); message != p.lastReadError && (p.onDiagnostic == nil || p.onDiagnostic(heroDiagnostic{after: out, readError: err})) {
+	frame := out.frame
+	if message := err.Error(); message != p.lastReadError && (p.diagnostics == nil || p.diagnostics.submit(func() { saveHeroReadFailure(frame, err) })) {
 		p.lastReadError = message
 	}
 	fmt.Printf("hero numbers unreadable: %v; retrying in %s\n", err, delay)
@@ -289,9 +286,8 @@ func (p *heroRunner) finishFailure(fish observation, now time.Time) {
 	p.pending = nil
 	p.latest = heroObservation{}
 	p.nextScan = now.Add(30 * time.Second)
-	if p.onDiagnostic != nil {
-		p.onDiagnostic(heroDiagnostic{before: pending.action.hero, after: pending.last})
-	}
+	before, after := pending.action.hero, pending.last
+	p.diagnostics.submit(func() { saveHeroFailure(before, after) })
 	suffix := "retrying hero purchases in 30s"
 	if !p.enabled {
 		suffix = "hero purchases stopped after three failures"
@@ -318,14 +314,7 @@ func (p *heroRunner) action(now time.Time) (gameAction, bool) {
 	case !o.startup && !o.thumbFound && !o.bottom:
 		if p.parked {
 			fmt.Println("hero scrollbar not recognized; retrying in 30s")
-			if o.frame.image != nil {
-				const path = "artifacts/hero-scrollbar-unrecognized.png"
-				if err := saveImage(path, o.frame.image); err != nil {
-					fmt.Printf("save hero scrollbar screenshot: %v\n", err)
-				} else {
-					fmt.Printf("saved hero scrollbar screenshot: %s\n", path)
-				}
-			}
+			p.diagnostics.screenshot("artifacts/hero-scrollbar-unrecognized.png", o.frame.image)
 			p.nextScan = now.Add(30 * time.Second)
 			p.latest = heroObservation{}
 			return a, false

@@ -134,7 +134,7 @@ func TestPendingTranscensionFeedExportPrecedesStartup(t *testing.T) {
 			defer p.prestige.close()
 			now := time.Now()
 			p.frame = gameFrame{id: 10, generation: 1, layout: 1, at: now, image: screen, context: c}
-			p.export = saveExporter{active: true, requested: true, prestigeOnly: true, step: exportReadFile, before: make(exportSnapshot), window: c.window, deadline: now.Add(10 * time.Second)}
+			p.export = saveExporter{active: true, requested: true, purpose: exportPrestige, step: exportReadFile, before: make(exportSnapshot), window: c.window, deadline: now.Add(10 * time.Second)}
 			p.plan(now)
 			if a, ok := p.nextAction(now); ok || clicks != 0 || ctl.Stage() != transcension.AwaitFeedReceipt {
 				t.Fatal("pending FEED allowed another action", a, ok, clicks, ctl.Stage())

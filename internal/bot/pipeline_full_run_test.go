@@ -142,7 +142,7 @@ func TestProgressionCycleResumesAllWorkers(t *testing.T) {
 		t.Fatal("combat wall scheduled obsolete soul OCR")
 	}
 	p.planAscension(now)
-	if !p.export.requested || !p.export.relicsOnly {
+	if !p.export.requested || p.export.purpose != exportRelics {
 		t.Fatal("combat wall did not request a fresh Ascension save")
 	}
 }

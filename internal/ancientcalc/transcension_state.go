@@ -61,11 +61,15 @@ func KnownAncientName(name string) bool {
 // between currentZoneHeight and the historical highest zone. No raw profile ID
 // leaves the decoder; ProfileID uses the existing achievement-profile hash.
 func ReadTranscensionState(ctx context.Context, exported []byte) (TranscensionState, error) {
+	return DecodeSave(ctx, exported).ReadTranscensionState(ctx)
+}
+
+func (d *DecodedSave) ReadTranscensionState(ctx context.Context) (TranscensionState, error) {
 	var out TranscensionState
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	save, err := decodeAncientSave(ctx, exported)
+	save, err := d.decodeAncientSave(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -97,7 +101,7 @@ func ReadTranscensionState(ctx context.Context, exported []byte) (TranscensionSt
 	if out.SaveVersion != 7 || !strings.HasPrefix(out.Build, "1.0e12-") {
 		return TranscensionState{}, errors.New("unsupported Transcension save/mechanics version")
 	}
-	payload, err := decodeSavePayload(ctx, exported)
+	payload, err := d.payloadFor(ctx)
 	if err != nil {
 		return out, err
 	}
@@ -188,8 +192,7 @@ func ReadTranscensionState(ctx context.Context, exported []byte) (TranscensionSt
 	for i, id := range outsiderIDs {
 		out.Outsiders = append(out.Outsiders, Level{id, outsiderNames[i], strconv.Itoa(levels[i])})
 	}
-	hash := sha256.Sum256(exported)
-	out.SaveHash = hex.EncodeToString(hash[:])
+	out.SaveHash = d.SaveHash()
 	if out.CurrentAscensionID != nil && !save.matchesRun(*out.CurrentAscensionID, out.AscensionsThisTranscension) {
 		return TranscensionState{}, errors.New("current Ascension metadata does not match counters")
 	}

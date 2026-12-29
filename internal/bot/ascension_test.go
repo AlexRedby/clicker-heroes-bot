@@ -289,7 +289,7 @@ func TestAscensionStaleDecisionAndTimeout(t *testing.T) {
 	p.frame = gameFrame{id: 1, layout: 1, at: now, image: screen, context: c}
 	p.ascension = ascensionPlanner{highestZone: 14780, wallZone: 14780, lastProgress: now.Add(-2 * time.Minute), lastObservation: now}
 	p.state[heroAnalysis] = observation{frame: p.frame, hero: heroObservation{found: true}}
-	p.save.result.ascension = &ancientcalc.AscensionState{PendingHeroSouls: "1e65", HeroSouls: "1e60", SoulCapital: "1e62", CapitalKnown: true}
+	p.save.ascension = &ancientcalc.AscensionState{PendingHeroSouls: "1e65", HeroSouls: "1e60", SoulCapital: "1e62", CapitalKnown: true}
 	p.save.wallZone = p.ascension.wallZone
 	p.state[progressionAnalysis] = observation{frame: p.frame, progression: progressionState{Known: true, Zone: 14779}}
 	p.state[fishAnalysis] = observation{frame: p.frame}
@@ -421,17 +421,17 @@ func TestAscensionCombatWallAndRewardPolicy(t *testing.T) {
 		{"small gain", "1e60", "1e62", "1e60", false, nil},
 		{"empty bank", "0", "0", "1", true, nil},
 		{"zero reward", "0", "0", "0", false, nil},
-		{"unknown capital", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.result.ascension.CapitalKnown = false }},
+		{"unknown capital", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.ascension.CapitalKnown = false }},
 		{"dirty reward", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.rewardDirty = true }},
 		{"different wall", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.wallZone = 105 }},
-		{"missing save", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.result.ascension = nil }},
-		{"failed save read", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.result.ascensionErr = errors.New("unsupported save") }},
+		{"missing save", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.ascension = nil }},
+		{"failed save read", "1e60", "1e62", "1e65", false, func(p *gamePipeline) { p.save.ascensionErr = errors.New("unsupported save") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{ascension: true, ascensionStall: 3 * time.Minute, ascensionMinGain: .25, fishInterval: time.Second})
 			p.frame = frame
 			p.ascension = ascensionPlanner{highestZone: 110, wallZone: 110, fullCombatFailed: true, lastObservation: now, lastProgress: now}
-			p.save.result.ascension = &ancientcalc.AscensionState{PendingHeroSouls: tc.reward, HeroSouls: tc.bank, SoulCapital: tc.capital, CapitalKnown: true}
+			p.save.ascension = &ancientcalc.AscensionState{PendingHeroSouls: tc.reward, HeroSouls: tc.bank, SoulCapital: tc.capital, CapitalKnown: true}
 			p.save.wallZone = 110
 			p.state[fishAnalysis] = observation{frame: frame}
 			p.state[progressionAnalysis] = observation{frame: frame, progression: farm}

@@ -34,7 +34,7 @@ func TestAncientSummonNativeNavigationUsesSharedActions(t *testing.T) {
 				}
 				cmd := transcension.SummonCommand{Action: tc.action, Frame: f.id, Generation: f.generation, Layout: f.layout}
 				a, ok := nativeAncientSummonAction(cmd, f)
-				if !ok || a.kind != handleAncient || a.ancient.step != tc.step || !nativeAncientSummonActionStable(cmd, a, f) {
+				if !ok || a.kind != handleSummon || a.ancient.step != tc.step || !nativeAncientSummonActionStable(cmd, a, f) {
 					t.Fatal("shared native navigation", a, ok)
 				}
 				if tc.step == scrollAncients {
@@ -125,7 +125,6 @@ func TestSummonFooterSeekUsesSharedScrollbar(t *testing.T) {
 	if !found {
 		t.Fatal("owned roster has no footer seek")
 	}
-	a.kind = handleSummon
 	scroll, ok := listScrollAction(a)
 	if !ok || scroll.mode != listScrollEdge || scroll.to.Y != screen.Bounds().Max.Y-1 {
 		t.Fatal("footer did not reuse bottom drag", scroll, ok)

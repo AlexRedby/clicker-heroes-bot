@@ -2,6 +2,7 @@ package transcension
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,11 +10,22 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 // These are synthetic exports using the installed schema, not native acceptance
 // evidence. ReadSnapshot must derive reward/history instead of forged preview fields.
 func timingPolicySnapshot(t *testing.T, cycle, ascensions int) Snapshot {
+	t.Helper()
+	s, err := ReadSnapshot(context.Background(), timingPolicyExport(t, cycle, ascensions), time.Unix(2000000000, 0), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func timingPolicyExport(t *testing.T, cycle, ascensions int) []byte {
 	t.Helper()
 	history := map[string]any{}
 	for id := 0; id <= ascensions; id++ {
@@ -48,11 +60,19 @@ func timingPolicySnapshot(t *testing.T, cycle, ascensions int) Snapshot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := ReadSnapshot(context.Background(), []byte(base64.StdEncoding.EncodeToString(input)), time.Unix(2000000000, 0), 7)
-	if err != nil {
-		t.Fatal(err)
+	return []byte(base64.StdEncoding.EncodeToString(input))
+}
+
+func TestReadDecodedSnapshotUsesExportIdentityAndFreshness(t *testing.T) {
+	exported := timingPolicyExport(t, 2, 4)
+	wantHash := fmt.Sprintf("%x", sha256.Sum256(exported))
+	decoded := ancientcalc.DecodeSave(t.Context(), exported)
+	clear(exported)
+	at := time.Unix(2000000000, 0)
+	s, err := ReadDecodedSnapshot(t.Context(), decoded, at, 7)
+	if err != nil || s.State.SaveHash != wantHash || s.Preview.SaveHash != wantHash || s.Generation != 7 || s.ExportedAt != at {
+		t.Fatalf("snapshot identity: state %q, preview %q, generation %d, time %v, error %v", s.State.SaveHash, s.Preview.SaveHash, s.Generation, s.ExportedAt, err)
 	}
-	return s
 }
 
 func TestTimingPolicyAdmitsInitialAndRepeatedCyclesWithoutFreshLoopWait(t *testing.T) {

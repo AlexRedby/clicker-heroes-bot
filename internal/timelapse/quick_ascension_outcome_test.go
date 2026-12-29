@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"testing"
 
@@ -61,7 +62,7 @@ func completeQAExport(t *testing.T, paid bool, edit func(map[string]any)) []byte
 func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
 	before, after := completeQAExport(t, false, nil), completeQAExport(t, true, nil)
 	options := ancientcalc.BuildOptions{Reserve: "10%"}
-	got, err := PreviewAfterQuickAscension(nil, before, after, "7", options)
+	got, err := previewAfterExactQuickCredit(nil, before, after, "7", options)
 	if err != nil || got.SaveHash != fmt.Sprintf("%x", sha256.Sum256(after)) || got.Plan.Ascensions != 4 ||
 		got.Plan.Souls != "1007.25" || got.Plan.Reserve != "100.725" || got.Mode != ancientcalc.ActiveBuild {
 		t.Fatalf("unexpected post-QA preview: %+v, %v", got, err)
@@ -86,20 +87,20 @@ func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
 		"credit": func(s map[string]any) { s["heroSouls"] = "1007.25000000000000001" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := PreviewAfterQuickAscension(nil, before, completeQAExport(t, true, edit), "7", options)
+			got, err := previewAfterExactQuickCredit(nil, before, completeQAExport(t, true, edit), "7", options)
 			if err == nil || got.SaveHash != "" {
 				t.Fatal("inconsistent evidence produced a plan", got, err)
 			}
 		})
 	}
 	for _, reward := range []string{"", "NaN", "7.1", "8", "1e999999"} {
-		if _, err := PreviewAfterQuickAscension(nil, before, after, reward, options); err == nil {
+		if _, err := previewAfterExactQuickCredit(nil, before, after, reward, options); err == nil {
 			t.Fatal("invalid reward accepted", reward)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := PreviewAfterQuickAscension(ctx, before, after, "7", options); !errors.Is(err, context.Canceled) {
+	if _, err := previewAfterExactQuickCredit(ctx, before, after, "7", options); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled comparison", err)
 	}
 }
@@ -153,11 +154,51 @@ func TestSteamQuickDiscardRequiresMatchingScale(t *testing.T) {
 		}
 	}
 }
-func TestQuickAscensionSteamComparisonCannotReplan(t *testing.T) {
+
+func TestExactQuickCreditReplanModelRequiresVerifiedBuild(t *testing.T) {
 	steam := func(s map[string]any) { s["readPatchNumber"] = SteamBuild }
-	before, after := qaExport(t, false, steam), qaExport(t, true, steam)
-	got, err := PreviewAfterQuickAscension(t.Context(), before, after, "7", ancientcalc.BuildOptions{Reserve: "10%"})
-	if err == nil || got.SaveHash != "" {
-		t.Fatal("observations on an unverified build produced an Ancient plan")
+	before, after := completeQAExport(t, false, steam), completeQAExport(t, true, steam)
+	got, err := previewAfterExactQuickCredit(t.Context(), before, after, "7", ancientcalc.BuildOptions{Reserve: "10%"})
+	if err == nil || err.Error() != "unsupported Quick Ascension build for replanning" || got.SaveHash != "" {
+		t.Fatal("expected the exact-credit model to reject the build", got, err)
 	}
+}
+
+// previewAfterExactQuickCredit exercises replanning against an exact native
+// reward from the same run. The ordinary receipt preview compares displayed
+// amounts and handles Steam's wallet rounding separately.
+func previewAfterExactQuickCredit(ctx context.Context, before, after []byte, exactReward string, options ancientcalc.BuildOptions) (ancientcalc.BuildPlan, error) {
+	var empty ancientcalc.BuildPlan
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if _, err := ancientcalc.Value(exactReward); err != nil {
+		return empty, errors.New("exact Quick Ascension reward required")
+	}
+	reward, ok := new(big.Rat).SetString(exactReward)
+	if !ok || !validQuickCredit(reward) {
+		return empty, errors.New("invalid Quick Ascension reward")
+	}
+	observed, err := CompareOfferOutcome(ctx, before, after, 0, QuickAscensionRubyCost)
+	if err != nil {
+		return empty, err
+	}
+	if observed.Build != QuickAscensionBuild {
+		return empty, errors.New("unsupported Quick Ascension build for replanning")
+	}
+	if observed.QuickPlanBlocker != "" {
+		return empty, errors.New(observed.QuickPlanBlocker)
+	}
+	credited, ok := new(big.Rat).SetString(observed.HeroSoulsDelta)
+	if !ok || credited.Cmp(reward) != 0 {
+		return empty, errors.New("Quick Ascension Hero Soul credit mismatch")
+	}
+	plan, err := ancientcalc.CalculateBuild(ctx, after, options)
+	if err != nil {
+		return empty, err
+	}
+	return plan, nil
 }

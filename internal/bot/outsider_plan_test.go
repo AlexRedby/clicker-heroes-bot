@@ -239,7 +239,7 @@ func TestRelicOnlyExportRefreshesIndependentOutsiderSource(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := readExport(exportJob{ctx: ctx, relicsOnly: true, options: saveExportOptions{dir: dir, reserve: "invalid"}})
+	result, err := readExport(exportJob{ctx: ctx, purpose: exportRelics, options: saveExportOptions{dir: dir, reserve: "invalid"}})
 	if err != nil || result.plan != nil || result.prestige == nil || result.relics == nil {
 		t.Fatalf("independent read-only export: %+v %v", result, err)
 	}
@@ -247,13 +247,13 @@ func TestRelicOnlyExportRefreshesIndependentOutsiderSource(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{outsiderBase: source})
 	p.frame = testPipelineFrame()
 	p.layout = p.frame.layout
-	p.export = saveExporter{requested: true, active: true, relicsOnly: true, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
+	p.export = saveExporter{requested: true, active: true, purpose: exportRelics, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
 	if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: result}, time.Now()); err != nil || p.outsiderBase != result.prestige || p.outsiderBase.SaveHash == source.SaveHash || p.ancient.plan != nil {
 		t.Fatal("accepted fresh read-only export retained the old roster or enabled Ancients", err)
 	}
 	result.prestige = nil
 	p.frame.id++
-	p.export = saveExporter{requested: true, active: true, relicsOnly: true, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
+	p.export = saveExporter{requested: true, active: true, purpose: exportRelics, step: exportReadFile, jobFrame: p.frame.id, window: p.frame.context.window}
 	if err := p.accept(context.Background(), observation{kind: exportAnalysis, frame: p.frame, export: result}, time.Now()); err != nil || p.outsiderBase != nil || p.controls.isPaused() || p.ancient.plan != nil {
 		t.Fatal("missing metadata retained an older roster or blocked the independent relic flow", err)
 	}

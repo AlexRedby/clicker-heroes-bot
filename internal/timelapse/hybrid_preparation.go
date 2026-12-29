@@ -175,12 +175,12 @@ func (p *HybridPreparation) selectSoulStep(s *Strategy) {
 
 // Project a summon on the forecast worker. Its temporary roster and purchase
 // rows never replace the real save's Hybrid allocation.
-func (s *Strategy) quoteSummons(ctx context.Context, exported []byte, options ancientcalc.BuildOptions, in Input, row Row, relics preparationRelics) (ancientcalc.SummonAllPlan, int, error) {
+func (s *Strategy) quoteSummons(ctx context.Context, save *ancientcalc.DecodedSave, options ancientcalc.BuildOptions, in Input, row Row, relics preparationRelics) (ancientcalc.SummonAllPlan, int, error) {
 	if relics.err != nil || relics.unsupported {
 		return ancientcalc.SummonAllPlan{}, 0, fmt.Errorf("equipped bonuses unavailable for the summon estimate")
 	}
 	options.Reserve = s.Gilds.Reserve
-	plan, projected, err := ancientcalc.ProjectHybridSummon(ctx, exported, options)
+	plan, projected, err := save.ProjectHybridSummon(ctx, options)
 	if err != nil || !plan.Eligible {
 		return plan, 0, err
 	}
