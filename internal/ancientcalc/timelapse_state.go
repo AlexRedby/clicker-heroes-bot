@@ -32,6 +32,9 @@ type TimelapseState struct {
 	AscensionsThisTranscension *int64 `json:"-"`
 	Transcendent               *bool  `json:"-"`
 	Timelapses                 *int64 `json:"-"`
+	// A non-nil empty slice records a verified empty loadout. An unknown
+	// reward multiplier does not make the saved equipment unreadable.
+	EquippedRelics []Relic `json:"-"`
 }
 
 type timelapseSave struct {
@@ -186,7 +189,23 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 			set.dest[id] = string(entry.Level)
 		}
 	}
-	out.QuickEffects, out.QuickError = quickAscensionEffects(ctx, save.ancientSave)
+	snapshot, inventoryErr := readRelicsFromSave(ctx, save.ancientSave)
+	if inventoryErr == nil {
+		out.EquippedRelics = make([]Relic, 0, snapshot.EquipmentSlots)
+		for _, item := range snapshot.Items {
+			if item.Slot >= 1 && item.Slot <= snapshot.EquipmentSlots {
+				out.EquippedRelics = append(out.EquippedRelics, item)
+			}
+		}
+	}
+	switch {
+	case save.Transcendent == nil || !*save.Transcendent:
+		out.QuickError = fmt.Errorf("Quick Ascension forecast requires a transcendent save")
+	case inventoryErr != nil:
+		out.QuickError = inventoryErr
+	default:
+		out.QuickEffects, out.QuickError = quickAscensionEffects(save.AncientSoulsTotal, snapshot, out.EquippedRelics)
+	}
 	if ctx != nil && ctx.Err() != nil {
 		return TimelapseState{}, ctx.Err()
 	}
@@ -201,12 +220,10 @@ type QuickAscensionEffects struct {
 
 // Only the equipped relics and the current levels affect the saved reward.
 // A projected Hybrid build would overstate what the shop offers now.
-func quickAscensionEffects(ctx context.Context, save ancientSave) (QuickAscensionEffects, error) {
+func quickAscensionEffects(total json.Number, snapshot RelicSnapshot, equipped []Relic) (QuickAscensionEffects, error) {
 	var out QuickAscensionEffects
-	if save.Transcendent == nil || !*save.Transcendent {
-		return out, fmt.Errorf("Quick Ascension forecast requires a transcendent save")
-	}
-	snapshot, err := readRelicsFromSave(ctx, save)
+	var err error
+	out.AncientSoulsTotal, err = prestigeInteger(total, "total Ancient Souls")
 	if err != nil {
 		return out, err
 	}
@@ -214,10 +231,7 @@ func quickAscensionEffects(ctx context.Context, save ancientSave) (QuickAscensio
 		return out, fmt.Errorf("legacy Solomon effect unavailable")
 	}
 	atman := relicFloat(snapshot.AncientLevels[13])
-	for _, item := range snapshot.Items {
-		if item.Slot < 1 || item.Slot > snapshot.EquipmentSlots {
-			continue
-		}
+	for _, item := range equipped {
 		for _, bonus := range item.Bonuses {
 			switch bonus.AncientID {
 			case 0, 3:
@@ -226,10 +240,6 @@ func quickAscensionEffects(ctx context.Context, save ancientSave) (QuickAscensio
 				atman += relicFloat(bonus.Level)
 			}
 		}
-	}
-	out.AncientSoulsTotal, err = prestigeInteger(save.AncientSoulsTotal, "total Ancient Souls")
-	if err != nil {
-		return out, err
 	}
 	ponyboy := relicFloat(snapshot.OutsiderLevels[5])
 	rhageist := relicFloat(snapshot.OutsiderLevels[7])

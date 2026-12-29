@@ -72,6 +72,9 @@ type GildPlan struct {
 
 	// Saved passive DPS by hero before gilds and Ancients, in log10 space.
 	HeroLogDPS map[int]float64 `json:"-"`
+	// Include non-damage upgrades when checking offers from the same run.
+	PurchasedUpgrades     map[int64]bool `json:"-"`
+	PaidForRubyMultiplier bool           `json:"-"`
 }
 
 const gildsAlreadyOnTarget = "all gilds are already on the target"
@@ -198,8 +201,8 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 	return p, nil
 }
 
-// ReadOfferRoster returns the original wallet, heroes and purchased damage
-// effects for offline comparison. It does not plan a gild transfer.
+// ReadOfferRoster returns the saved wallet, heroes, upgrades and passive DPS
+// for offline comparison. It does not plan a gild transfer.
 func ReadOfferRoster(ctx context.Context, exported []byte) (GildPlan, error) {
 	return calculateGilds(ctx, exported, "", TimelapseGildForecast{}, true)
 }
@@ -254,10 +257,17 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			return p, errors.New("unknown gild hero ID")
 		}
 	}
+	if rosterOnly {
+		p.PurchasedUpgrades = make(map[int64]bool, len(save.Upgrades))
+		p.PaidForRubyMultiplier = save.PaidForRubyMultiplier
+	}
 	for key, bought := range save.Upgrades {
 		id, err := strconv.ParseInt(key, 10, 64)
 		if err != nil || id < 1 || id > maxGildInteger || strconv.FormatInt(id, 10) != key || bought == nil {
 			return p, errors.New("invalid gild upgrade data")
+		}
+		if rosterOnly && *bought {
+			p.PurchasedUpgrades[id] = true
 		}
 	}
 	for _, def := range definitions {

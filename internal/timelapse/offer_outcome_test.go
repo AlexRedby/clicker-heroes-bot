@@ -123,12 +123,14 @@ func TestCompareOfferOutcomeRejectsIncompatiblePairs(t *testing.T) {
 func TestCompareOfferOutcomeRejectsIncompatibleQuickAscension(t *testing.T) {
 	before := qaExport(t, false, nil)
 	for name, edit := range map[string]func(map[string]any){
-		"missing reset count":   func(s map[string]any) { s["numWorldResets"] = 3 },
-		"too many reset counts": func(s map[string]any) { s["numWorldResets"] = 5 },
-		"changed zone":          func(s map[string]any) { s["currentZoneHeight"] = 101 },
-		"changed highest zone":  func(s map[string]any) { s["highestFinishedZonePersist"] = 101 },
-		"missing soul credit":   func(s map[string]any) { s["heroSouls"] = "1000.25" },
-		"soul debit":            func(s map[string]any) { s["heroSouls"] = "1000.24999999999999999999" },
+		"missing reset count":             func(s map[string]any) { s["numWorldResets"] = 3 },
+		"too many reset counts":           func(s map[string]any) { s["numWorldResets"] = 5 },
+		"changed zone":                    func(s map[string]any) { s["currentZoneHeight"] = 101 },
+		"changed highest zone":            func(s map[string]any) { s["highestFinishedZonePersist"] = 101 },
+		"missing soul credit":             func(s map[string]any) { s["heroSouls"] = "1000.25" },
+		"soul debit":                      func(s map[string]any) { s["heroSouls"] = "1000.24999999999999999999" },
+		"permanent upgrade with only Cid": func(s map[string]any) { s["paidForRubyMultiplier"] = true },
+		"changed skill":                   func(s map[string]any) { s["upgrades"] = map[string]bool{"7": true} },
 		"changed hero": func(s map[string]any) {
 			s["heroCollection"].(map[string]any)["heroes"].(map[string]any)["1"].(map[string]any)["level"] = 1001
 		},
@@ -156,6 +158,54 @@ func TestCompareOfferOutcomeRejectsInvalidInput(t *testing.T) {
 	}
 	if _, err := CompareOfferOutcome(t.Context(), before, nil, 0, 500); err == nil || !strings.Contains(err.Error(), "after export") {
 		t.Fatalf("missing export: %v", err)
+	}
+}
+
+func TestQuickOfferPlanningEvidence(t *testing.T) {
+	pair := func(paid bool, slot int, counters string, credit string) []byte {
+		return qaExport(t, paid, func(s map[string]any) {
+			s["transcendent"] = true
+			if counters != "no Timelapse" {
+				s["timelapses"] = 0
+			}
+			if counters != "no Ascension" {
+				s["numAscensionsThisTranscension"] = s["numWorldResets"]
+			}
+			if paid {
+				s["heroSouls"] = credit
+			}
+			if slot != 0 {
+				item := map[string]any{"uid": 7, "level": 16, "rarity": 4, "imageId": 5, "upgradeCount": 1,
+					"bonusType1": 25, "bonusType2": 0, "bonusType3": 0, "bonusType4": 0,
+					"bonus1Level": 6, "bonus2Level": 0, "bonus3Level": 0, "bonus4Level": 0}
+				s["items"] = map[string]any{"equipmentSlots": 4, "items": map[string]any{"7": item}, "slots": map[int]int{slot: 7}}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name                      string
+		slot                      int
+		counters, wallet, blocker string
+	}{
+		{"same legacy relic without a reward forecast", 1, "", "1007.25", ""},
+		{"missing inventory", 0, "", "1007.25", "relics"},
+		{"missing Timelapse counters", 1, "no Timelapse", "1007.25", "Timelapse counter"},
+		{"missing Ascension counters", 1, "no Ascension", "1007.25", "Ascension counter"},
+		{"fractional credit", 1, "", "1007.26", "whole"},
+		{"small credit", 1, "", "1001.25", "seven"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := pair(false, tc.slot, tc.counters, "")
+			after := pair(true, tc.slot, tc.counters, tc.wallet)
+			got, err := CompareOfferOutcome(t.Context(), before, after, 0, QuickAscensionRubyCost)
+			if err != nil || got.HeroSoulsDelta == "" || (got.QuickPlanBlocker == "") != (tc.blocker == "") ||
+				!strings.Contains(got.QuickPlanBlocker, tc.blocker) {
+				t.Fatal(err, got)
+			}
+		})
+	}
+	if _, err := CompareOfferOutcome(t.Context(), pair(false, 1, "", ""), pair(true, 5, "", "1007.25"), 0, QuickAscensionRubyCost); err == nil || !strings.Contains(err.Error(), "equipment") {
+		t.Fatal("accepted an unequipped legacy relic", err)
 	}
 }
 
@@ -187,6 +237,8 @@ func TestCompareOfferOutcomeWithZeroCapitalAndRunCounters(t *testing.T) {
 		"invalid count":      func(s map[string]any) { s["numAscensionsThisTranscension"] = -1 },
 		"transcendent":       func(s map[string]any) { s["transcendent"] = false },
 		"missing status":     func(s map[string]any) { delete(s, "transcendent") },
+		"changed Timelapses": func(s map[string]any) { s["timelapses"] = 4 },
+		"missing Timelapses": func(s map[string]any) { delete(s, "timelapses") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := CompareOfferOutcome(t.Context(), before, credit(true, edit), 0, 500); err == nil || got.Kind != "" {

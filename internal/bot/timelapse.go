@@ -42,6 +42,8 @@ type quickOfferComparison struct {
 
 type offerComparison struct {
 	timelapse.OfferOutcome
+	ActiveAfter              *ancientcalc.BuildPlan `json:"activeAfter,omitempty"`
+	ActiveAfterError         string                 `json:"activeAfterError,omitempty"`
 	NativeResult             *rubyDialogObservation `json:"nativeResult,omitempty"`
 	ZonesOutsideResult       *int64                 `json:"zonesOutsideResult,omitempty"`
 	ForecastZones            *int64                 `json:"forecastZones,omitempty"`
@@ -132,9 +134,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		if err != nil {
 			return err
 		}
-		if err := preview.compareOutcome(ctx, exported, after, in.hours); err != nil {
-			return err
-		}
+		var result *rubyDialogObservation
 		inputs = append(inputs, in.afterSave)
 		if in.purchaseResult != "" {
 			screen, err := readPreviewScreenshot(in.purchaseResult)
@@ -145,10 +145,11 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			if err != nil {
 				return fmt.Errorf("purchase result: %w", err)
 			}
-			if err := preview.observeReceipt(ui); err != nil {
-				return err
-			}
+			result = &ui
 			inputs = append(inputs, in.purchaseResult)
+		}
+		if err := preview.comparePurchase(ctx, exported, after, in.hours, result, options); err != nil {
+			return err
 		}
 	}
 	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, in.save))
@@ -191,6 +192,32 @@ func (p *timelapsePreview) observeShop(ui rubyShopObservation) {
 			HeroSoulsEstimate: estimate, MatchesDisplay: ancientDisplayMatches(ui.QuickAscensionReward, estimate),
 		}
 	}
+}
+
+// Keep the receipt and both exports together. The display is rounded, so the
+// Active allocation must use the actual wallet in the same post-purchase save.
+func (p *timelapsePreview) comparePurchase(ctx context.Context, before, after []byte, hours int, receipt *rubyDialogObservation, options ancientcalc.BuildOptions) error {
+	if err := p.compareOutcome(ctx, before, after, hours); err != nil || receipt == nil {
+		return err
+	}
+	if err := p.observeReceipt(*receipt); err != nil {
+		return err
+	}
+	if receipt.Kind != rubyQuick {
+		return nil
+	}
+	if reason := p.Outcome.QuickPlanBlocker; reason != "" {
+		p.Outcome.ActiveAfterError = reason
+		return nil
+	}
+	options.Mode, options.HybridRatio = ancientcalc.ActiveBuild, ""
+	plan, err := ancientcalc.CalculateBuild(ctx, after, options)
+	if err != nil {
+		p.Outcome.ActiveAfterError = err.Error()
+		return ctx.Err()
+	}
+	p.Outcome.ActiveAfter = &plan
+	return nil
 }
 
 func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []byte, hours int) error {

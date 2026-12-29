@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"reflect"
 	"slices"
 
 	"clicker-heroes-bot/internal/ancientcalc"
@@ -26,6 +27,8 @@ type OfferOutcome struct {
 	TimelapsesCounterDelta *int64               `json:"timelapsesCounterDelta,omitempty"`
 	HeroSoulsDelta         string               `json:"heroSoulsDelta,omitempty"`
 	Limitations            []string             `json:"limitations"`
+	// Partial exports can still describe a debit without supporting a new plan.
+	QuickPlanBlocker string `json:"-"`
 }
 
 // CompareOfferOutcome compares two supplied exports for diagnostics. Hours is
@@ -136,13 +139,34 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 	if out.ZoneDelta != 0 || out.HighestZoneDelta != 0 || priorRun.Target.ID == 0 || !heroesUnchanged {
 		return empty, errors.New("Quick Ascension zone, highest zone or heroes changed")
 	}
+	if !maps.Equal(priorRun.PurchasedUpgrades, currentRun.PurchasedUpgrades) || priorRun.PaidForRubyMultiplier != currentRun.PaidForRubyMultiplier {
+		return empty, errors.New("Quick Ascension hero upgrades changed")
+	}
+	if (prior.Timelapses == nil) != (current.Timelapses == nil) || out.TimelapsesCounterDelta != nil && *out.TimelapsesCounterDelta != 0 {
+		return empty, errors.New("Quick Ascension Timelapse counter changed")
+	}
+	if prior.EquippedRelics != nil && current.EquippedRelics != nil &&
+		(!reflect.DeepEqual(prior.EquippedRelics, current.EquippedRelics) || prior.QuickEffects.AncientSoulsTotal != current.QuickEffects.AncientSoulsTotal) {
+		return empty, errors.New("Quick Ascension equipment or total Ancient Souls changed")
+	}
 	oldWallet, okBefore := new(big.Rat).SetString(priorRun.Souls)
 	newWallet, okAfter := new(big.Rat).SetString(currentRun.Souls)
-	if !okBefore || !okAfter || newWallet.Sub(newWallet, oldWallet).Sign() <= 0 {
+	credit := new(big.Rat)
+	if !okBefore || !okAfter || credit.Sub(newWallet, oldWallet).Sign() <= 0 {
 		return empty, errors.New("Quick Ascension requires a positive saved Hero Soul credit")
 	}
+	switch {
+	case !validQuickCredit(credit):
+		out.QuickPlanBlocker = "expected a whole Quick Ascension credit of at least seven Hero Souls"
+	case out.TimelapsesCounterDelta == nil:
+		out.QuickPlanBlocker = "Timelapse counter unavailable"
+	case prior.AscensionsThisTranscension == nil:
+		out.QuickPlanBlocker = "Ascension counter within the current Transcension unavailable"
+	case prior.EquippedRelics == nil || current.EquippedRelics == nil:
+		out.QuickPlanBlocker = "cannot verify equipped relics"
+	}
 	out.Kind = "quick-ascension"
-	out.HeroSoulsDelta = ancientcalc.ExactDecimal(newWallet)
+	out.HeroSoulsDelta = ancientcalc.ExactDecimal(credit)
 	out.Limitations = append(out.Limitations, "The Hero Soul delta reflects the decimal precision in the exports.")
 	return out, nil
 }

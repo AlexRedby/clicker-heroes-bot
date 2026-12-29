@@ -8,6 +8,10 @@ import (
 	"clicker-heroes-bot/internal/ancientcalc"
 )
 
+func validQuickCredit(credit *big.Rat) bool {
+	return credit.IsInt() && credit.Cmp(big.NewRat(7, 1)) >= 0
+}
+
 // PreviewAfterQuickAscension compares two exports and replans from the latter.
 // exactReward must come from the actual offer/result, never a rounded display
 // or the forecast. This read-only comparison cannot prove freshness or modal
@@ -24,7 +28,7 @@ func PreviewAfterQuickAscension(ctx context.Context, before, after []byte, exact
 		return empty, errors.New("exact Quick Ascension reward required")
 	}
 	reward, ok := new(big.Rat).SetString(exactReward)
-	if !ok || !reward.IsInt() || reward.Cmp(big.NewRat(7, 1)) < 0 {
+	if !ok || !validQuickCredit(reward) {
 		return empty, errors.New("invalid Quick Ascension reward")
 	}
 	observed, err := CompareOfferOutcome(ctx, before, after, 0, QuickAscensionRubyCost)

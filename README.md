@@ -221,6 +221,8 @@ The report checks the profile, build, reset counters, hero progression and exact
 
 `-purchase-result` is optional and requires a result from the same purchase. A confirmation prompt cannot serve as a receipt. The report checks the displayed Quick Ascension reward or the remaining Timelapse ruby balance against the exports. For Timelapse, `outcome.nativeResult.zonesBeaten` is the count shown by the game. `outcome.zonesOutsideResult` is the saved zone change minus that count. Combat can continue under the shop, and a failed boss can move the party back. These commands only read local inputs and never update the spending ledger.
 
+With a matching Quick Ascension result, `outcome.activeAfter` previews an Active Ancient allocation using the entire post-purchase wallet and the requested reserve. The report checks for unchanged heroes, upgrades, equipped relics and Timelapse count. Incomplete evidence or a calculator error leaves the receipt visible with `outcome.activeAfterError`. The plan is advisory and never submitted to the game.
+
 When the chooser shows the clicker count, `outcome.nogardnit` compares the saved zone change with the saved roster and wallet at zero, observed and fully free clickers. It excludes planned purchases. A tie can occur even with different damage multipliers. Changes to equipment bonuses, heroes, gilds or the Hero Soul balance can prevent the comparison. The model cannot confirm native behavior on its own.
 
 ### Ancient purchases

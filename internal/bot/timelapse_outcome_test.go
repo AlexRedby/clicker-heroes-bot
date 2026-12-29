@@ -2,8 +2,10 @@ package bot
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +20,7 @@ func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls
 	t.Helper()
 	save := timelapseFixture(t)
 	save["readPatchNumber"], save["transcensionTimestamp"] = build, 10
+	save["numAscensionsThisTranscension"], save["timelapses"] = resets, 0
 	save["rubies"], save["currentZoneHeight"], save["numWorldResets"] = rubies, zone, resets
 	save["heroSouls"], save["transcendent"], save["ancientSoulsTotal"] = souls, true, 310
 	save["ancients"].(map[string]any)["ancients"].(map[string]any)["32"] = map[string]any{"level": 1, "spentHeroSouls": 1}
@@ -133,14 +136,47 @@ func TestSteamQuickAscensionMatchesDisplayButNotExactCredit(t *testing.T) {
 	p := timelapsePreview{steamReference: "42500289255561"}
 	p.State.Rubies, p.State.Build = 700, build
 	p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: "4.250e13"})
-	if err := p.compareOutcome(t.Context(), before, after, 0); err != nil {
+	options := ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, HybridRatio: "0.5", Reserve: "10%"}
+	if err := p.comparePurchase(t.Context(), before, after, 0, nil, options); err != nil || p.Outcome.ActiveAfter != nil {
+		t.Fatal("missing receipt must only produce a comparison", err)
+	}
+	ui := &rubyDialogObservation{Dialog: rubyResult, Kind: rubyQuick, HeroSoulsReward: "4.250e13"}
+	if err := p.comparePurchase(t.Context(), before, after, 0, ui, options); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.observeReceipt(rubyDialogObservation{Dialog: rubyResult, Kind: rubyQuick, HeroSoulsReward: "4.250e13"}); err != nil {
-		t.Fatal(err)
+	active := p.Outcome.ActiveAfter
+	if active == nil || active.Mode != ancientcalc.ActiveBuild || active.HybridRatio != "" ||
+		active.Plan.Ascensions != 5 || active.Plan.Souls != "42500289255561" || active.Plan.Reserve != "4250028925556.1" ||
+		active.SaveHash != fmt.Sprintf("%x", sha256.Sum256(after)) || len(active.Plan.Rows) == 0 {
+		t.Fatal("expected Active allocation from the credited wallet with the requested reserve", p.Outcome.ActiveAfterError)
 	}
 	if q := p.QuickComparison; q == nil || !q.ReferenceOnly || !q.MatchesDisplay || p.Outcome.CreditMinusEstimate != "-2" || p.Outcome.HeroSoulsDelta != "42500289255559" {
 		t.Fatalf("rounded offer hid difference between credit and forecast: %+v", p.Outcome)
+	}
+}
+
+func TestQuickReplanRequiresMatchingReceiptAndCompleteEvidence(t *testing.T) {
+	const build = timelapse.QuickAscensionBuild
+	before := offerTestExport(t, build, 700, 40, 4, "1")
+	after := offerTestExport(t, build, 200, 40, 5, "1001")
+	p := timelapsePreview{}
+	p.State.Rubies, p.State.Build = 700, build
+	p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: "1000"})
+	ui := rubyDialogObservation{Dialog: rubyResult, Kind: rubyQuick, HeroSoulsReward: "1000"}
+	options := ancientcalc.BuildOptions{Reserve: "10%"}
+	if err := p.comparePurchase(t.Context(), before, after, 0, &ui, options); err != nil ||
+		p.Outcome.ActiveAfter == nil || p.Outcome.ActiveAfter.Plan.Souls != "1001" {
+		t.Fatal("matching receipt did not produce a plan", err)
+	}
+	ui.HeroSoulsReward = "1001"
+	if err := p.comparePurchase(t.Context(), before, after, 0, &ui, options); err == nil || p.Outcome.ActiveAfter != nil {
+		t.Fatal("previous plan survived a mismatched receipt")
+	}
+	ui.HeroSoulsReward = "1000"
+	options.Reserve = "invalid"
+	if err := p.comparePurchase(t.Context(), before, after, 0, &ui, options); err != nil ||
+		p.Outcome.NativeResult == nil || p.Outcome.ActiveAfter != nil || p.Outcome.ActiveAfterError == "" {
+		t.Fatal("planning error lost the valid receipt", err)
 	}
 }
 
@@ -232,6 +268,36 @@ func TestRubyDialogPreviewOnly(t *testing.T) {
 				t.Fatalf("dialog treated as an offer: %v", err)
 			}
 		})
+	}
+}
+
+func TestQuickReceiptNativeActivePlan(t *testing.T) {
+	dir := os.Getenv("RUBY_DIALOG_FIXTURES")
+	if dir == "" {
+		t.Skip("local purchase dialogs unavailable")
+	}
+	requireAncientOCR(t)
+	write := func(name string, rubies, resets int, souls string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, offerTestExport(t, timelapse.SteamBuild, rubies, 40, resets, souls), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	in := timelapseInputs{
+		save: write("before", 5733, 4, "2"), afterSave: write("after", 5233, 5, "4.2500289255561e13"),
+		screenshot: filepath.Join(dir, "qa1-offer.png"), purchaseResult: filepath.Join(dir, "qa-result.png"),
+	}
+	var buf bytes.Buffer
+	if err := previewTimelapse(t.Context(), in, "", &buf, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild}, 0); err != nil {
+		t.Fatal(err)
+	}
+	var report timelapsePreview
+	if err := json.Unmarshal(buf.Bytes(), &report); err != nil || !report.PreviewOnly || report.Outcome == nil ||
+		report.Outcome.NativeResult == nil || report.Outcome.ActiveAfter == nil ||
+		report.Outcome.ActiveAfter.Plan.Souls != "42500289255561" || report.Outcome.ActiveAfter.Mode != ancientcalc.ActiveBuild {
+		t.Fatal("native Quick Ascension preview did not use the subsequent export", err)
 	}
 }
 
