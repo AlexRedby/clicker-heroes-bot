@@ -5,15 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
+	"os"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/timelapse"
 )
 
 type timelapseInputs struct {
-	save, screenshot, afterSave, purchaseResult string
-	hours                                       int
+	save, screenshot, afterSave, purchaseResult, playerLog string
+	hours                                                  int
 }
 
 type timelapsePreview struct {
@@ -48,7 +48,6 @@ type offerComparison struct {
 	ZonesOutsideResult       *int64                 `json:"zonesOutsideResult,omitempty"`
 	ForecastZones            *int64                 `json:"forecastZones,omitempty"`
 	ZonesMinusForecast       *int64                 `json:"zonesMinusForecast,omitempty"`
-	CreditMinusEstimate      string                 `json:"creditMinusEstimate,omitempty"`
 	SoulCreditMatchesDisplay *bool                  `json:"soulCreditMatchesDisplay,omitempty"`
 }
 
@@ -60,6 +59,9 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 	}
 	if in.purchaseResult != "" && in.afterSave == "" {
 		return errors.New("-purchase-result requires -after-save")
+	}
+	if in.playerLog != "" && (in.purchaseResult == "" || in.hours <= 0) {
+		return errors.New("-timelapse-log requires -timelapse-hours and -purchase-result")
 	}
 	if in.hours != 0 && in.afterSave == "" {
 		return errors.New("-timelapse-hours requires -after-save")
@@ -149,6 +151,21 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		if err := preview.comparePurchase(ctx, exported, after, in.hours, result, options); err != nil {
 			return err
 		}
+		if in.playerLog != "" {
+			log, err := os.Open(in.playerLog)
+			if err != nil {
+				return err
+			}
+			defer log.Close()
+			info, err := log.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				return errors.New("-timelapse-log requires a regular file")
+			}
+			if err := preview.Outcome.MatchSteamLog(ctx, log, *result.ZonesBeaten, result.Clickers); err != nil {
+				return fmt.Errorf("Timelapse log: %w", err)
+			}
+			inputs = append(inputs, in.playerLog)
+		}
 	}
 	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, in.save))
 }
@@ -237,19 +254,15 @@ func (p *timelapsePreview) compareOutcome(ctx context.Context, before, after []b
 		return err
 	}
 	result := &offerComparison{OfferOutcome: observed}
-	if hours > 0 && p.ForecastError == "" {
+	if hours > 0 && p.ForecastError == "" && (p.State.RunHighestFinished == nil || observed.RunZoneDelta != nil) {
 		zones := int64(min(p.Forecast.FirstIdleGain, hours*timelapse.MaxZonesPerHour))
-		difference := observed.ZoneDelta - zones
+		difference := observed.Progress() - zones
 		result.ForecastZones, result.ZonesMinusForecast = &zones, &difference
 	} else if hours == 0 {
 		match := ancientDisplayMatches(p.Shop.QuickAscensionReward, observed.HeroSoulsDelta)
 		result.SoulCreditMatchesDisplay = &match
 		if q := p.QuickComparison; q != nil {
-			credit, creditOK := new(big.Rat).SetString(observed.HeroSoulsDelta)
-			estimate, estimateOK := new(big.Rat).SetString(q.HeroSoulsEstimate)
-			if creditOK && estimateOK {
-				result.CreditMinusEstimate = ancientcalc.ExactDecimal(credit.Sub(credit, estimate))
-			}
+			result.CompareQuickReward(q.HeroSoulsEstimate)
 		}
 	}
 	p.Outcome = result
@@ -265,8 +278,12 @@ func (p *timelapsePreview) observeReceipt(ui rubyDialogObservation) error {
 	}
 	switch ui.Kind {
 	case rubyQuick:
-		if o.SoulCreditMatchesDisplay == nil || !*o.SoulCreditMatchesDisplay || !ancientDisplayMatches(ui.HeroSoulsReward, o.HeroSoulsDelta) {
-			return errors.New("Quick Ascension result differs from the observed Hero Soul credit or offer")
+		creditMatches := o.SoulCreditMatchesDisplay != nil && *o.SoulCreditMatchesDisplay && ancientDisplayMatches(ui.HeroSoulsReward, o.HeroSoulsDelta)
+		if !creditMatches || o.HeroSoulsDelta == "0" {
+			reward := o.SteamRewardCandidate(p.Shop.QuickAscensionReward)
+			if reward == "" || !ancientDisplayMatches(p.Shop.QuickAscensionReward, reward) || !ancientDisplayMatches(ui.HeroSoulsReward, reward) {
+				return errors.New("Quick Ascension result differs from the observed Hero Soul credit or offer")
+			}
 		}
 	case rubyTimelapse:
 		if ui.Rubies == nil || *ui.Rubies < 0 || p.Shop.Rubies < *ui.Rubies || uint64(p.Shop.Rubies-*ui.Rubies) != o.RubyDebit {
@@ -275,13 +292,13 @@ func (p *timelapsePreview) observeReceipt(ui rubyDialogObservation) error {
 		if ui.ZonesBeaten == nil || *ui.ZonesBeaten < 0 || o.TimelapsesCounterDelta != nil && *o.TimelapsesCounterDelta != 1 {
 			return errors.New("expected one Timelapse and a readable native zone count")
 		}
-		diff := o.ZoneDelta - int64(*ui.ZonesBeaten)
+		diff := o.Progress() - int64(*ui.ZonesBeaten)
 		o.ZonesOutsideResult = &diff
 		if o.Nogardnit != nil {
 			o.Nogardnit.CheckResult(ui.Clickers, diff)
 		}
 		if diff != 0 {
-			o.Limitations = append(o.Limitations, "The save interval includes zone movement outside the native result. Forecast differences use the entire interval.")
+			o.Limitations = append(o.Limitations, "The save interval includes zone movement outside the native result. The interval forecast includes that movement.")
 		}
 	default:
 		return errors.New("unsupported purchase result")

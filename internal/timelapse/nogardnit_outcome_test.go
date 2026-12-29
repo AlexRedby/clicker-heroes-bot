@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 func clickerExport(t *testing.T, build string, advance int, edit func(map[string]any)) []byte {
@@ -21,6 +23,40 @@ func clickerExport(t *testing.T, build string, advance int, edit func(map[string
 			edit(s)
 		}
 	})
+}
+
+func TestSteamTimelapseFarmingAndReassignedClickers(t *testing.T) {
+	pool := ClickerPool{Free: 2, Owned: 4}
+	save := func(progress, highest, placements, start int) []byte {
+		return clickerExport(t, SteamBuild, progress, func(s map[string]any) {
+			s["highestFinishedZone"] = highest
+			s["numTimesAutoclickerPlaced"] = placements
+			s["stats"].(map[string]any)["currentAscension"].(map[string]any)["startTime"] = start
+		})
+	}
+	before := save(0, 100, 8, 2000)
+	preview := PreviewNogardnit(t.Context(), before, pool, map[int]int{8: 100})
+	if preview.StartZone != 101 || len(preview.Offers) != 1 {
+		t.Fatal(preview)
+	}
+	strategy, err := PlanStrategy(t.Context(), before, ancientcalc.BuildOptions{}, StrategyEvidence{})
+	if err != nil || strategy.State.Zone != 40 || len(strategy.Forecast.Rows) == 0 || strategy.Forecast.Rows[0].StartZone != 101 {
+		t.Fatal(err, strategy.Forecast.Rows)
+	}
+	compare := func(placements, start int) (OfferOutcome, error) {
+		return CompareOfferWithPool(t.Context(), before, save(100, 139, placements, start), 8, 100, &pool)
+	}
+	out, err := compare(8, 2000)
+	if err != nil || len(out.Nogardnit.Scenarios) != 3 || out.Nogardnit.Scenarios[1].Zones != preview.Offers[0].ObservedPoolZones {
+		t.Fatal(err, out.Nogardnit)
+	}
+	out, err = compare(9, 2000)
+	if err != nil || out.RubyDebit != 100 || len(out.Nogardnit.Scenarios) != 0 || !strings.Contains(out.Nogardnit.Conclusion, "placement counter") {
+		t.Fatal(err, out.Nogardnit)
+	}
+	if _, err = compare(8, 2001); err == nil || !strings.Contains(err.Error(), "current run") {
+		t.Fatal("mixed runs", err)
+	}
 }
 
 func TestOfferPoolUsesSavedDamageOnly(t *testing.T) {

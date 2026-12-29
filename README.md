@@ -194,7 +194,7 @@ go run . -mode timelapse-plan -screenshot "artifacts/result.png"
 
 On an offer screenshot, add `-save "path/to/fresh-save.txt"` to compare the visible ruby balance with the export. For a matching Ruby Shop balance, `quickAscensionComparison` checks the reward at the displayed precision. On Steam build `1.0e12-5684`, `referenceOnly` marks a comparison with the `1.0e12-6144` model. A match cannot establish the exact reward or enable a purchase.
 
-On a duration chooser the optional `shop.clickers` field reports the free and owned Auto Clickers visible behind the dialog. A hidden counter leaves the prices usable. With a matching offer and a save from build `1.0e12-6144`, `hybridPreparation` identifies the next step for the first forecast row. The offline preview takes the starting zone from the save. Only a live visit checks that zone on screen.
+On a duration chooser the optional `shop.clickers` field reports the free and owned Auto Clickers visible behind the dialog. A hidden counter leaves the prices usable. With a matching offer and a save from build `1.0e12-6144`, `hybridPreparation` identifies the next step for the first forecast row. The Steam forecast starts at the first unfinished zone in the current run when available. The visible zone can lag behind while farming. A live visit checks the visible zone against the export.
 
 To see whether a Timelapse could reveal Nogardnit's effect, pair a fresh export with the duration chooser from the same game state.
 
@@ -202,7 +202,7 @@ To see whether a Timelapse could reveal Nogardnit's effect, pair a fresh export 
 go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/durations.png
 ```
 
-With a matching ruby balance and a visible counter, `nogardnitPreview.offers` compares each duration using the saved heroes, upgrades, gilds, equipment and Hero Souls. `differentFromNoBonus` tells you whether the current free clickers change the predicted zone gain. `differentFromAllFree` compares that gain with freeing every clicker. Equal counts cannot distinguish the models. The estimate assumes a full starting zone and excludes planned purchases. Steam results use the reference model only.
+With a matching ruby balance and a visible counter, `nogardnitPreview.offers` compares each duration using the saved heroes, upgrades, gilds, equipment and Hero Souls. `differentFromNoBonus` and `differentFromAllFree` show whether the current free count predicts a distinct gain. When a partial assignment could separate all three predictions, `distinctPartial` gives an example free count and zone gain. This preview never moves clickers. Steam results use the reference model.
 
 The plan checks hero levels and prerequisite upgrades first. It quotes Summon All against the full missing roster and compares the saved heroes' projected zone gain with the minimum before suggesting Hero Soul spending. A partial or unreadable pool defers that spending because the forecast assumes every clicker is free. After a roster or balance change, use a fresh save. During a run the preview keeps the original reserve amount in memory for the same profile, build, Ascension and ruby balance.
 
@@ -217,13 +217,17 @@ go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/d
 go run . -mode timelapse-plan -save "path/to/before.txt" -screenshot artifacts/shop.png -after-save "path/to/after.txt" -purchase-result artifacts/quick-result.png
 ```
 
-The report checks the profile, build, reset counters, hero progression and exact ruby debit. For Timelapse, `outcome.zonesMinusForecast` compares the saved zone change with the estimate capped at the selected duration. A positive value means the run advanced farther than predicted. For Quick Ascension, `outcome.heroSoulsDelta` uses the saved decimal balances and `soulCreditMatchesDisplay` compares that credit with the displayed reward. A missing forecast is reported as `forecastError` without discarding the observed changes. When an estimate is available, `outcome.creditMinusEstimate` gives the signed difference between the saved credit and that estimate, even when both round to the same display.
+The report checks the profile, build, reset counters, heroes and exact ruby debit. A missing forecast appears as `forecastError` without discarding the observed changes. For Timelapse, `outcome.zoneDelta` tracks visible positions. When both Steam saves include `highestFinishedZone`, the report uses `runZoneDelta` for progress, including after a boss rollback. `zonesMinusForecast` compares that progress with the duration-limited forecast.
 
-`-purchase-result` is optional and requires a result from the same purchase. A confirmation prompt cannot serve as a receipt. The report checks the displayed Quick Ascension reward or the remaining Timelapse ruby balance against the exports. For Timelapse, `outcome.nativeResult.zonesBeaten` is the count shown by the game. `outcome.zonesOutsideResult` is the saved zone change minus that count. Combat can continue under the shop, and a failed boss can move the party back. These commands only read local inputs and never update the spending ledger.
+For Quick Ascension, `outcome.heroSoulsDelta` is the net saved credit. `soulCreditMatchesDisplay` compares it with the displayed reward and `creditMinusEstimate` compares it with the estimated gross reward. The game drops the smaller amount when the decimal exponents differ by more than ten. `outcome.quickWallet` applies that rule before final rounding and shows the remaining difference in `afterMinusEstimate`. A zero net credit blocks the Active plan.
+
+`-purchase-result` requires a receipt from the same purchase. The report checks the displayed Quick Ascension reward or the remaining Timelapse ruby balance against the exports. `outcome.nativeResult.zonesBeaten` is the game's count. `zonesOutsideResult` is progress between saves minus that count. These commands never update the spending ledger.
 
 With a matching Quick Ascension result, `outcome.activeAfter` previews an Active Ancient allocation using the entire post-purchase wallet and the requested reserve. The report checks for unchanged heroes, upgrades, equipped relics and Timelapse count. Incomplete evidence or a calculator error leaves the receipt visible with `outcome.activeAfterError`. The plan is advisory and never submitted to the game.
 
-When the chooser shows the clicker count, `outcome.nogardnit` compares the saved zone change with the saved roster and wallet at zero, observed and fully free clickers. It excludes planned purchases. The scenario differences use the entire saved interval. With a native result, the report also checks the free and owned counts behind the result dialog. A hidden or changed count, movement outside the purchase, or an all-free setup makes the test of Auto Clicker assignments inconclusive. Changes to equipment bonuses, heroes, gilds or the Hero Soul balance can prevent the comparison. The model cannot confirm native behavior on its own.
+When the chooser shows the clicker count, `outcome.nogardnit` compares the whole interval at zero, observed and fully free clickers. The comparison requires unchanged damage inputs. The result also checks the clicker counts and available placement counters.
+
+To isolate a Steam Timelapse from other combat, add `-timelapse-log "path/to/Player.log"` to the Timelapse receipt command. Use the log from that session or the excerpt between the two exports. `outcome.loggedTimelapse` separates progress before and after the purchase and repeats the comparison from its starting zone. The log needs one matching zone pair. The markers alone cannot identify the account or run. Keep the log private.
 
 ### Ancient purchases
 

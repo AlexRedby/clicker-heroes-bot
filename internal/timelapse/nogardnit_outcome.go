@@ -18,6 +18,8 @@ type NogardnitComparison struct {
 	Observed      ClickerPool         `json:"observed"`
 	Scenarios     []NogardnitScenario `json:"scenarios,omitempty"`
 	Conclusion    string              `json:"conclusion"`
+	StartZone     int                 `json:"startZone,omitempty"`
+	model         *nogardnitModel
 }
 
 type NogardnitScenario struct {
@@ -32,8 +34,11 @@ func (out OfferOutcome) compareNogardnit(ctx context.Context, state, after ancie
 	wallet, validOld := new(big.Rat).SetString(old.Souls)
 	balance, validNew := new(big.Rat).SetString(current.Souls)
 	switch {
-	case out.ZoneDelta > int64(out.Hours*MaxZonesPerHour):
-		c.Conclusion = "zone progression outside the reference model"
+	case (state.RunHighestFinished == nil) != (after.RunHighestFinished == nil):
+		c.Conclusion = "inconclusive: run progress missing from one export"
+	case (state.ClickerPlacements == nil) != (after.ClickerPlacements == nil) ||
+		state.ClickerPlacements != nil && *state.ClickerPlacements != *after.ClickerPlacements:
+		c.Conclusion = "inconclusive: Auto Clicker placement counter changed or is incomplete"
 	case !slices.Equal(old.Heroes, current.Heroes) || !maps.Equal(old.HeroLogDPS, current.HeroLogDPS):
 		c.Conclusion = "heroes, gilds or damage upgrades changed"
 	case !validOld || !validNew || wallet.Cmp(balance) != 0:
@@ -50,17 +55,31 @@ func (out OfferOutcome) compareNogardnit(ctx context.Context, state, after ancie
 			c.Conclusion = err.Error()
 			return c
 		}
-		c.Scenarios, err = model.scenarios(ctx, out.Hours)
-		if err != nil {
-			c.Conclusion = err.Error()
-			return c
-		}
-		for i := range c.Scenarios {
-			c.Scenarios[i].Difference = out.ZoneDelta - int64(c.Scenarios[i].Zones)
-		}
-		c.Conclusion = c.conclusion()
+		c.model = model
+		c.score(ctx, model.zone, out.Hours, out.Progress())
 	}
 	return c
+}
+
+func (c *NogardnitComparison) score(ctx context.Context, start, hours int, zones int64) {
+	c.StartZone = start
+	c.Scenarios = nil
+	if zones > int64(hours*MaxZonesPerHour) {
+		c.Conclusion = "zone progression outside the reference model"
+		return
+	}
+	model := *c.model
+	model.zone = start
+	scenarios, err := model.scenarios(ctx, hours)
+	if err != nil {
+		c.Conclusion = err.Error()
+		return
+	}
+	for i := range scenarios {
+		scenarios[i].Difference = zones - int64(scenarios[i].Zones)
+	}
+	c.Scenarios = scenarios
+	c.Conclusion = c.conclusion()
 }
 
 // CheckResult keeps the saved interval separate from the native gain. The

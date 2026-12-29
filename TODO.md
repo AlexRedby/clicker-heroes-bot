@@ -18,8 +18,8 @@
 - Verify Windows ledger durability across filesystem or power loss before enabling positive ruby allowances. Process termination alone cannot establish this.
 - After native payment verification, connect the shared ledger to one-shot shop submission through the existing navigation and input queue. Require an explicit finite allowance, reconcile a fresh post-purchase export and never replay an uncertain debit.
 - Use the next Hybrid preparation step for an affordable Timelapse once native payment is verified. Apply hero levels and upgrades, missing summons, worthwhile gild transfers and the recalculated Ancient batch through the existing controllers. Reconcile each changed roster or debit from a fresh save before continuing.
-- On a future intended Timelapse with partially assigned Auto Clickers, compare the native result with a forecast where the observed pool differs from both zero and all free. Keep clickers unchanged through the result.
-- Resolve the Steam Quick Ascension rounding difference before using exact forecasts for spending. Before any live Ancient batch, verify that the post-purchase save still matches the current run and balance.
+- Use an intended Steam Timelapse with a `distinctPartial` forecast to check Nogardnit. Keep that free count unchanged and compare the receipt with the matching Player log and adjacent exports.
+- Before any live Ancient batch after Quick Ascension, verify that a fresh export still matches the credited run and balance.
 
 ## Windowed platform support
 

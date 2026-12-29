@@ -17,18 +17,34 @@ const SteamBuild = ancientcalc.SteamBuild
 
 // OfferOutcome reports observations at the precision stored in two exports.
 type OfferOutcome struct {
-	Nogardnit              *NogardnitComparison `json:"nogardnit,omitempty"`
-	Build                  string               `json:"build"`
-	Kind                   string               `json:"kind"`
-	Hours                  int                  `json:"hours"`
-	RubyDebit              uint64               `json:"rubyDebit"`
-	ZoneDelta              int64                `json:"zoneDelta"`
-	HighestZoneDelta       int64                `json:"highestZoneDelta"`
-	TimelapsesCounterDelta *int64               `json:"timelapsesCounterDelta,omitempty"`
-	HeroSoulsDelta         string               `json:"heroSoulsDelta,omitempty"`
-	Limitations            []string             `json:"limitations"`
+	Nogardnit              *NogardnitComparison   `json:"nogardnit,omitempty"`
+	Build                  string                 `json:"build"`
+	Kind                   string                 `json:"kind"`
+	Hours                  int                    `json:"hours"`
+	RubyDebit              uint64                 `json:"rubyDebit"`
+	ZoneDelta              int64                  `json:"zoneDelta"`
+	RunZoneDelta           *int64                 `json:"runZoneDelta,omitempty"`
+	LoggedTimelapse        *TimelapseWindow       `json:"loggedTimelapse,omitempty"`
+	HighestZoneDelta       int64                  `json:"highestZoneDelta"`
+	TimelapsesCounterDelta *int64                 `json:"timelapsesCounterDelta,omitempty"`
+	HeroSoulsDelta         string                 `json:"heroSoulsDelta,omitempty"`
+	CreditMinusEstimate    string                 `json:"creditMinusEstimate,omitempty"`
+	QuickWallet            *QuickWalletComparison `json:"quickWallet,omitempty"`
+	Limitations            []string               `json:"limitations"`
 	// Partial exports can still describe a debit without supporting a new plan.
 	QuickPlanBlocker string `json:"-"`
+
+	runStart                int64
+	beforeSouls, afterSouls *big.Rat
+}
+
+// Progress uses the run's first unfinished zone when both exports record
+// it. The HUD can lag behind after a boss failure or during farming.
+func (o OfferOutcome) Progress() int64 {
+	if o.RunZoneDelta != nil {
+		return *o.RunZoneDelta
+	}
+	return o.ZoneDelta
 }
 
 // CompareOfferOutcome compares two supplied exports for diagnostics. Hours is
@@ -111,9 +127,29 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 		out.TimelapsesCounterDelta = &delta
 	}
 	heroesUnchanged := slices.Equal(priorRun.Heroes, currentRun.Heroes)
+	runIDsKnown := prior.CurrentRunID != "" && current.CurrentRunID != ""
+	if runIDsKnown && prior.CurrentRunID != current.CurrentRunID {
+		if hours > 0 {
+			return empty, errors.New("Timelapse changed the current run")
+		}
+		return empty, errors.New("Quick Ascension changed the current run")
+	}
+	if prior.RunHighestFinished != nil && current.RunHighestFinished != nil {
+		delta := *current.RunHighestFinished - *prior.RunHighestFinished
+		out.RunZoneDelta = &delta
+		if runIDsKnown {
+			out.runStart = prior.TimelapseStart()
+		}
+	}
 	if hours != 0 {
-		if currentRun.Ascensions != priorRun.Ascensions || out.ZoneDelta < 0 || out.HighestZoneDelta < 0 {
+		if currentRun.Ascensions != priorRun.Ascensions || out.Progress() < 0 || out.HighestZoneDelta < 0 {
 			return empty, errors.New("Timelapse reset count changed or zone progression regressed")
+		}
+		if out.Build == SteamBuild && out.RunZoneDelta == nil {
+			out.Limitations = append(out.Limitations, "Missing run progress. The zone delta reflects visible positions only.")
+		}
+		if prior.ClickerPlacements == nil && current.ClickerPlacements == nil {
+			out.Limitations = append(out.Limitations, "No placement counters to check for Auto Clicker changes between screenshots.")
 		}
 		for i, old := range priorRun.Heroes {
 			next := currentRun.Heroes[i]
@@ -121,7 +157,7 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 				return empty, errors.New("Timelapse hero progression regressed")
 			}
 		}
-		if out.ZoneDelta > int64(hours*MaxZonesPerHour) {
+		if out.Progress() > int64(hours*MaxZonesPerHour) {
 			out.Limitations = append(out.Limitations, "Zone gain exceeds the duration limit of the reference forecast.")
 		}
 		if !heroesUnchanged {
@@ -133,13 +169,10 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 		return out, ctx.Err()
 	}
 
-	if prior.CurrentRunID != "" && current.CurrentRunID != "" && prior.CurrentRunID != current.CurrentRunID {
-		return empty, errors.New("Quick Ascension changed the current run")
-	}
 	if currentRun.Ascensions != priorRun.Ascensions+1 {
 		return empty, errors.New("Quick Ascension requires one additional world reset count")
 	}
-	if out.ZoneDelta != 0 || out.HighestZoneDelta != 0 || priorRun.Target.ID == 0 || !heroesUnchanged {
+	if out.ZoneDelta != 0 || out.Progress() != 0 || out.HighestZoneDelta != 0 || priorRun.Target.ID == 0 || !heroesUnchanged {
 		return empty, errors.New("Quick Ascension zone, highest zone or heroes changed")
 	}
 	if !maps.Equal(priorRun.PurchasedUpgrades, currentRun.PurchasedUpgrades) || priorRun.PaidForRubyMultiplier != currentRun.PaidForRubyMultiplier {
@@ -155,10 +188,18 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 	oldWallet, okBefore := new(big.Rat).SetString(priorRun.Souls)
 	newWallet, okAfter := new(big.Rat).SetString(currentRun.Souls)
 	credit := new(big.Rat)
-	if !okBefore || !okAfter || credit.Sub(newWallet, oldWallet).Sign() <= 0 {
-		return empty, errors.New("Quick Ascension requires a positive saved Hero Soul credit")
+	if !okBefore || !okAfter || credit.Sub(newWallet, oldWallet).Sign() < 0 {
+		return empty, errors.New("Quick Ascension requires a nondecreasing Hero Soul balance")
 	}
 	switch {
+	case credit.Sign() == 0:
+		// Seven is the minimum award. Keep a possible zero-net Steam receipt
+		// for diagnostics only if even that award could disappear.
+		if out.Build != SteamBuild || !runIDsKnown || oldWallet.Sign() == 0 || decimalOrder(oldWallet) <= 10 {
+			return empty, errors.New("Quick Ascension requires a positive saved Hero Soul credit")
+		}
+		out.QuickPlanBlocker = "no Hero Soul increase in the saved wallet"
+		out.Limitations = append(out.Limitations, "The ruby debit was observed but no Hero Soul credit can be verified.")
 	case !validQuickCredit(credit):
 		out.QuickPlanBlocker = "expected a whole Quick Ascension credit of at least seven Hero Souls"
 	case out.TimelapsesCounterDelta == nil:
@@ -172,6 +213,7 @@ func CompareOfferWithPool(ctx context.Context, before, after []byte, hours, pric
 	}
 	out.Kind = "quick-ascension"
 	out.HeroSoulsDelta = ancientcalc.ExactDecimal(credit)
+	out.beforeSouls, out.afterSouls = oldWallet, newWallet
 	out.Limitations = append(out.Limitations, "The Hero Soul delta reflects the decimal precision in the exports.")
 	return out, nil
 }

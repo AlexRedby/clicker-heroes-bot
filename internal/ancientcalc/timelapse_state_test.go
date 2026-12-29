@@ -45,6 +45,43 @@ func TestReadTimelapseStateUsesAscensionCapitalAndHash(t *testing.T) {
 		t.Fatalf("unstable identity %+v %v", again, err)
 	}
 }
+func TestSteamTimelapseRunZoneAndClickerPool(t *testing.T) {
+	base := strings.Replace(tlStateJSON, "1.0e12-6144", SteamBuild, 1)
+	with := func(fields string) []byte {
+		return tlSave(strings.TrimSuffix(base, "}") + "," + fields + "}")
+	}
+	saved := with(`"highestFinishedZone":49,"dlcAutoclickers":2,"iapAutoClickers":1,"skillClickstormAutoclickers":5,"numTimesAutoclickerPlaced":14`)
+	for _, read := range []func(context.Context, []byte) (TimelapseState, error){ReadRubyState, ReadTimelapseState, ReadOfferState} {
+		s, err := read(t.Context(), saved)
+		if err != nil || s.AutoClickers != 6 || s.Zone != 40 || s.HighestZone != 20000 {
+			t.Fatal(s, err)
+		}
+	}
+	s, err := ReadOfferState(t.Context(), saved)
+	if err != nil || s.TimelapseStart() != 50 || s.ClickerPlacements == nil || *s.ClickerPlacements != 14 {
+		t.Fatal(s, err)
+	}
+	s, err = ReadTimelapseState(t.Context(), tlSave(base))
+	if err != nil || s.TimelapseStart() != 40 {
+		t.Fatal(s, err)
+	}
+	for _, invalid := range []string{`"highestFinishedZone":"?"`, `"highestFinishedZone":20001`, `"highestFinishedZone":38`, `"dlcAutoclickers":-1`, `"iapAutoClickers":2000000000`, `"iapAutoClickers":null`} {
+		if _, err := ReadOfferState(t.Context(), with(invalid)); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}
+
+func TestNonSteamSaveIgnoresSteamOnlyCounters(t *testing.T) {
+	saved := tlSave(strings.TrimSuffix(tlStateJSON, "}") + `,"dlcAutoclickers":{},"iapAutoClickers":"unknown","highestFinishedZone":-1}`)
+	for _, read := range []func(context.Context, []byte) (TimelapseState, error){ReadRubyState, ReadTimelapseState, ReadOfferState} {
+		s, err := read(t.Context(), saved)
+		if err != nil || s.AutoClickers != 3 || s.TimelapseStart() != 40 {
+			t.Fatal(s, err)
+		}
+	}
+}
+
 func TestOfferRunMetadataDoesNotBlockTheWalletOrForecast(t *testing.T) {
 	for _, field := range []string{`"startTime":"unknown",`, `"transcensionId":{},`, `"id":true,`} {
 		data := tlSave(strings.Replace(tlStateJSON, `"heroSoulsStart":`, field+`"heroSoulsStart":`, 1))

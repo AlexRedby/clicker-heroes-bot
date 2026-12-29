@@ -75,10 +75,10 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	if err != nil {
 		return p, err
 	}
-	if p.State.Zone > 2147000000 {
+	if p.State.TimelapseStart() > 2147000000 {
 		return p, fmt.Errorf("unsupported Timelapse starting zone")
 	}
-	in := Input{StartZone: int(p.State.Zone), LogHeroSouls: p.State.LogAscensionStartSouls, AutoClickers: int(p.State.AutoClickers), MinZones: evidence.Policy.MinZones}
+	in := Input{StartZone: int(p.State.TimelapseStart()), LogHeroSouls: p.State.LogAscensionStartSouls, AutoClickers: int(p.State.AutoClickers), MinZones: evidence.Policy.MinZones}
 	for id, dest := range map[string]*int{"1": &in.Xyliqil, "2": &in.Chorgorloth} {
 		if raw, ok := p.State.Outsiders[id]; ok {
 			n, err := ancientcalc.Value(raw)

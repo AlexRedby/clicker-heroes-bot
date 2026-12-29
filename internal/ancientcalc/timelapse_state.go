@@ -20,6 +20,7 @@ type TimelapseState struct {
 	AscensionID                  string `json:"ascensionId"` // Counter identity; QA increments it without a hero/zone reset. Not a stable QA budget key.
 	Build                        string `json:"build"`
 	Zone, HighestZone            int64
+	RunHighestFinished           *int64 `json:"runHighestFinished,omitempty"`
 	Rubies                       uint64
 	AutoClickers                 int64
 	LogAscensionStartSouls       float64
@@ -31,9 +32,10 @@ type TimelapseState struct {
 	// use them, never ledger identity or spending authorization.
 	AscensionsThisTranscension *int64 `json:"-"`
 	// Quick Ascension advances both counters without starting a new run.
-	CurrentRunID string `json:"-"`
-	Transcendent *bool  `json:"-"`
-	Timelapses   *int64 `json:"-"`
+	CurrentRunID      string `json:"-"`
+	Transcendent      *bool  `json:"-"`
+	Timelapses        *int64 `json:"-"`
+	ClickerPlacements *int64 `json:"-"`
 	// A non-nil empty slice records a verified empty loadout. An unknown
 	// reward multiplier does not make the saved equipment unreadable.
 	EquippedRelics []Relic `json:"-"`
@@ -42,11 +44,32 @@ type TimelapseState struct {
 
 type timelapseSave struct {
 	ancientSave
-	UniqueID                                string `json:"uniqueId"`
-	CurrentZoneHeight, Rubies, Autoclickers json.Number
-	TotalHeroSoulsFromAscensions            json.RawMessage
-	Timelapses                              json.RawMessage
-	Stats                                   json.RawMessage `json:"stats"`
+	UniqueID                                       string `json:"uniqueId"`
+	CurrentZoneHeight, Rubies, Autoclickers        json.Number
+	IAPAutoClickers, DLCAutoClickers               json.RawMessage
+	HighestFinishedZone, NumTimesAutoclickerPlaced json.RawMessage
+	TotalHeroSoulsFromAscensions                   json.RawMessage
+	Timelapses                                     json.RawMessage
+	Stats                                          json.RawMessage `json:"stats"`
+}
+
+// The Steam shop starts at the next unfinished zone in this run. The HUD
+// can show an earlier farming zone and HighestZone can belong to a past run.
+func (s TimelapseState) TimelapseStart() int64 {
+	if s.Build == SteamBuild && s.RunHighestFinished != nil {
+		return *s.RunHighestFinished + 1
+	}
+	return s.Zone
+}
+
+func offerCounter(raw json.RawMessage) *int64 {
+	var count json.Number
+	if json.Unmarshal(raw, &count) == nil {
+		if n, err := gildInteger(count, "offer counter"); err == nil {
+			return &n
+		}
+	}
+	return nil
 }
 
 // Only the comparison needs run metadata. A damaged optional timestamp
@@ -174,12 +197,32 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 		return TimelapseState{}, err
 	}
 	out.Rubies = uint64(balance)
+	if out.Build == SteamBuild {
+		// The Steam HUD includes regular, DLC and in-app purchases. Temporary
+		// skill clickers do not contribute to the unassigned count.
+		for _, raw := range []json.RawMessage{save.DLCAutoClickers, save.IAPAutoClickers} {
+			if len(raw) == 0 {
+				continue
+			}
+			n := offerCounter(raw)
+			if n == nil || *n > 2000000000-out.AutoClickers {
+				return TimelapseState{}, fmt.Errorf("unsupported Steam Auto Clicker count")
+			}
+			out.AutoClickers += *n
+		}
+	}
 	if out.Zone < 1 || out.Zone > out.HighestZone+1 || out.AutoClickers > 2000000000 {
 		return TimelapseState{}, fmt.Errorf("unsupported Timelapse zone/clicker state")
 	}
 	out.AscensionID = fmt.Sprintf("%d/%d", trans, resets)
 	if mode == rubyWallet {
 		return out, nil
+	}
+	if out.Build == SteamBuild && len(save.HighestFinishedZone) > 0 {
+		out.RunHighestFinished = offerCounter(save.HighestFinishedZone)
+		if out.RunHighestFinished == nil || *out.RunHighestFinished > out.HighestZone || *out.RunHighestFinished < out.Zone-1 {
+			return TimelapseState{}, fmt.Errorf("invalid Steam run zone")
+		}
 	}
 	if mode == offerObservation {
 		out.Transcendent = save.Transcendent
@@ -194,13 +237,8 @@ func readTimelapseSave(ctx context.Context, exported []byte, mode timelapseReadM
 		if err != nil {
 			return TimelapseState{}, err
 		}
-		// Record a raw delta without assuming the counter's units.
-		var count json.Number
-		if json.Unmarshal(save.Timelapses, &count) == nil {
-			if n, err := gildInteger(count, "timelapses"); err == nil {
-				out.Timelapses = &n
-			}
-		}
+		out.Timelapses = offerCounter(save.Timelapses)
+		out.ClickerPlacements = offerCounter(save.NumTimesAutoclickerPlaced)
 	}
 	var capital struct {
 		CurrentAscension struct{ HeroSoulsStart json.Number }

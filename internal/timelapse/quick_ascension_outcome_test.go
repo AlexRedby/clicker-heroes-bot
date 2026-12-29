@@ -104,6 +104,55 @@ func TestQuickAscensionReplansOnlyFromCreditedExport(t *testing.T) {
 	}
 }
 
+func TestQuickRewardWalletPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		before, reward, after, discarded, diff, residual string
+	}{
+		{"2", "42500289255561", "4.2500289255561e13", "startingBalance", "-2", "0"},
+		{"9", "1e10", "10000000009", "", "0", "0"},
+		{"9", "1e11", "100000000000", "startingBalance", "-9", "0"},
+		{"10", "1e11", "100000000010", "", "0", "0"},
+		{"0.25", "1e10", "10000000001", "startingBalance", "0.75", "1"},
+		{"0", "1e13", "10000000000000", "", "0", "0"},
+		{"1e11", "7", "100000000000", "reward", "-7", "0"},
+		{"1e900", "2e911", "2e911", "startingBalance", "-1e+900", "0"},
+	} {
+		t.Run(tc.before+"+"+tc.reward, func(t *testing.T) {
+			pair := func(paid bool, wallet string) []byte {
+				return completeQAExport(t, paid, func(s map[string]any) {
+					s["readPatchNumber"], s["heroSouls"] = SteamBuild, wallet
+				})
+			}
+			out, err := CompareOfferOutcome(t.Context(), pair(false, tc.before), pair(true, tc.after), 0, QuickAscensionRubyCost)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gain, blocker := out.HeroSoulsDelta, out.QuickPlanBlocker
+			out.CompareQuickReward(tc.reward)
+			if w := out.QuickWallet; w == nil || w.Discarded != tc.discarded || w.AfterMinusEstimate != tc.residual ||
+				out.CreditMinusEstimate != tc.diff || out.HeroSoulsDelta != gain || out.QuickPlanBlocker != blocker {
+				t.Fatalf("wallet %v, credit minus estimate %s", w, out.CreditMinusEstimate)
+			}
+		})
+	}
+}
+
+func TestSteamQuickDiscardRequiresMatchingScale(t *testing.T) {
+	saved := func(paid bool) []byte {
+		return completeQAExport(t, paid, func(s map[string]any) {
+			s["readPatchNumber"], s["heroSouls"] = SteamBuild, "1e11"
+		})
+	}
+	o, err := CompareOfferOutcome(t.Context(), saved(false), saved(true), 0, QuickAscensionRubyCost)
+	if err != nil || o.HeroSoulsDelta != "0" || o.QuickPlanBlocker == "" || o.SteamRewardCandidate("7") != "7" {
+		t.Fatal(o, err)
+	}
+	for _, s := range []string{"6", "0", "10", "1e11", "1e-2", "invalid"} {
+		if got := o.SteamRewardCandidate(s); got != "" {
+			t.Fatal("accepted inconsistent receipt", s, got)
+		}
+	}
+}
 func TestQuickAscensionSteamComparisonCannotReplan(t *testing.T) {
 	steam := func(s map[string]any) { s["readPatchNumber"] = SteamBuild }
 	before, after := qaExport(t, false, steam), qaExport(t, true, steam)

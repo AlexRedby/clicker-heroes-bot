@@ -154,6 +154,40 @@ func TestSteamQuickAscensionMatchesDisplayButNotExactCredit(t *testing.T) {
 	if q := p.QuickComparison; q == nil || !q.ReferenceOnly || !q.MatchesDisplay || p.Outcome.CreditMinusEstimate != "-2" || p.Outcome.HeroSoulsDelta != "42500289255559" {
 		t.Fatalf("rounded offer hid difference between credit and forecast: %+v", p.Outcome)
 	}
+	if w := p.Outcome.QuickWallet; w == nil || w.Before != "2" || w.After != active.Plan.Souls ||
+		w.Discarded != "startingBalance" || w.EstimatedAfter != w.After || w.AfterMinusEstimate != "0" {
+		t.Fatalf("unexpected wallet comparison: %+v", w)
+	}
+}
+
+func TestSteamQuickWalletAtDisplayBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		before, after, shown, estimate string
+		blocked                        bool
+	}{
+		{"2", "10005000000001", "1.001e13", "10005000000001", false},
+		{"1e11", "1e11", "7", "7", true},
+	} {
+		const build = timelapse.SteamBuild
+		before := offerTestExport(t, build, 700, 40, 4, tc.before)
+		after := offerTestExport(t, build, 200, 40, 5, tc.after)
+		p := timelapsePreview{steamReference: tc.estimate}
+		p.State.Rubies, p.State.Build = 700, build
+		p.observeShop(rubyShopObservation{Dialog: "shop", Rubies: 700, QuickAscensionPrice: 500, QuickAscensionReward: tc.shown})
+		ui := rubyDialogObservation{Dialog: rubyResult, Kind: rubyQuick, HeroSoulsReward: tc.shown}
+		if err := p.comparePurchase(t.Context(), before, after, 0, &ui, ancientcalc.BuildOptions{}); err != nil {
+			t.Fatal(tc, err)
+		}
+		o := p.Outcome
+		if o.NativeResult == nil || *o.SoulCreditMatchesDisplay || o.QuickWallet.AfterMinusEstimate != "0" ||
+			(o.ActiveAfter == nil) != tc.blocked || (o.ActiveAfterError != "") != tc.blocked {
+			t.Fatal(tc, o)
+		}
+		ui.HeroSoulsReward = "8"
+		if err := p.comparePurchase(t.Context(), before, after, 0, &ui, ancientcalc.BuildOptions{}); err == nil {
+			t.Fatal("mismatched receipt", tc)
+		}
+	}
 }
 
 func TestQuickReplanRequiresMatchingReceiptAndCompleteEvidence(t *testing.T) {
@@ -271,6 +305,75 @@ func TestQuickResultMatchesBothOfferAndCredit(t *testing.T) {
 	match = true
 	if err := p.observeReceipt(ui); err != nil || p.Outcome.NativeResult == nil || p.Outcome.ZonesOutsideResult != nil {
 		t.Fatalf("Quick Ascension receipt: %v", err)
+	}
+}
+
+func TestTimelapseLogRequiresPairedInputs(t *testing.T) {
+	for _, in := range []timelapseInputs{
+		{playerLog: "Player.log", hours: 8},
+		{playerLog: "Player.log", save: "before", afterSave: "after", screenshot: "offer", purchaseResult: "result"},
+	} {
+		var out bytes.Buffer
+		if err := previewTimelapse(t.Context(), in, "", &out, ancientcalc.BuildOptions{}, 0); err == nil ||
+			!strings.Contains(err.Error(), "-timelapse-log") || out.Len() != 0 {
+			t.Fatalf("unpaired log: %v", err)
+		}
+	}
+}
+
+func TestSteamTimelapseLogNativeScreens(t *testing.T) {
+	dir := os.Getenv("RUBY_DIALOG_FIXTURES")
+	if dir == "" {
+		t.Skip("local purchase dialogs unavailable")
+	}
+	requireAncientOCR(t)
+	tmp := t.TempDir()
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(tmp, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	save := func(name string, rubies, zone, count int) string {
+		t.Helper()
+		encoded := offerTestExport(t, timelapse.SteamBuild, rubies, zone, 4, "1000")
+		raw, err := base64.StdEncoding.DecodeString(string(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s map[string]any
+		if err = json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		s["highestFinishedZone"], s["timelapses"] = zone-1, count
+		raw, err = json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return write(name, []byte(base64.StdEncoding.EncodeToString(raw)))
+	}
+	log := []byte("private log detail\nCURRENT ZONE: 213\nTIMELAPSE ZONE: 370\n")
+	in := timelapseInputs{save: save("before", 5233, 188, 0), afterSave: save("after", 5133, 370, 1),
+		screenshot: filepath.Join(dir, "tl-offer.png"), purchaseResult: filepath.Join(dir, "tl-result.png"),
+		playerLog: write("Player.log", log), hours: 8}
+	var out bytes.Buffer
+	if err := previewTimelapse(t.Context(), in, "", &out, ancientcalc.BuildOptions{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	var report timelapsePreview
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Outcome == nil || report.Outcome.LoggedTimelapse == nil ||
+		report.Outcome.LoggedTimelapse.ZonesBefore != 26 || report.Outcome.LoggedTimelapse.StartZone != 214 ||
+		bytes.Contains(out.Bytes(), []byte("private log detail")) || bytes.Contains(out.Bytes(), []byte("Player.log")) {
+		t.Fatal("invalid log replay", err)
+	}
+	if err := previewTimelapse(t.Context(), in, in.playerLog, nil, ancientcalc.BuildOptions{}, 0); err == nil ||
+		!strings.Contains(err.Error(), "overwrite") {
+		t.Fatal("unprotected log", err)
+	}
+	if got, err := os.ReadFile(in.playerLog); err != nil || !bytes.Equal(got, log) {
+		t.Fatal("input log changed")
 	}
 }
 
