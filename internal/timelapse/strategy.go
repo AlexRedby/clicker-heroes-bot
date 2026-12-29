@@ -36,6 +36,7 @@ type Strategy struct {
 	HybridError          string                           `json:"hybridError,omitempty"`
 	BelowReference       []ancientcalc.AncientRequirement `json:"belowReference,omitempty"`
 	Forecast             Forecast                         `json:"forecast"`
+	HeroRequirements     *HeroRequirements                `json:"heroRequirements,omitempty"`
 	Gilds                *ancientcalc.GildPlan            `json:"gilds,omitempty"`
 	GildEconomics        *GildEconomics                   `json:"gildEconomics,omitempty"`
 	GildError            string                           `json:"gildError,omitempty"`
@@ -115,7 +116,7 @@ func PlanStrategy(ctx context.Context, exported []byte, options ancientcalc.Buil
 	}
 	row := p.Forecast.Rows[0]
 	p.estimate(row, evidence.Policy)
-	if p.State.Build != QuickAscensionBuild {
+	if p.State.Build != QuickAscensionBuild && p.State.Build != SteamBuild {
 		p.GildError = "unsupported hero catalog for this build"
 	} else if err := p.checkHero(ctx, exported, options, in, row, relics); err != nil {
 		p.GildError = err.Error()
@@ -131,6 +132,20 @@ func (p *Strategy) checkHero(ctx context.Context, exported []byte, options ancie
 	target, err := preparationTarget(row, p.Hybrid.SaveHash)
 	if err != nil {
 		return err
+	}
+	if int64(row.StartZone) != p.State.TimelapseStart() {
+		return fmt.Errorf("forecast start differs from the saved Timelapse zone")
+	}
+	if p.State.Build == SteamBuild {
+		saved, err := ancientcalc.ReadTimelapseHeroes(ctx, exported, target)
+		if err != nil {
+			return err
+		}
+		p.HeroRequirements = &HeroRequirements{
+			ReferenceOnly: true, TargetID: saved.Target.ID, Levels: heroGoals(&saved), Upgrades: saved.MissingUpgrades,
+		}
+		p.Blocked = append(p.Blocked, "Steam gild transfers and Hybrid spending are unverified")
+		return nil
 	}
 	plan, err := ancientcalc.CalculateTimelapseGilds(ctx, exported, options.Reserve, target)
 	if err != nil {
@@ -247,7 +262,7 @@ func (p *Strategy) checkClickers(e StrategyEvidence) {
 // independent of the affordable purchase plan and its configured reserve.
 func (p *Strategy) checkHybrid(chor int, bonuses map[int]*big.Rat) {
 	for _, a := range p.Hybrid.SummoningRequired {
-		p.Blocked = append(p.Blocked, "summon "+a.Name+" before Hybrid preparation")
+		p.Blocked = append(p.Blocked, "missing Hybrid Ancient: "+a.Name)
 	}
 	if len(p.Hybrid.Plan.Rows) > 0 {
 		p.Blocked = append(p.Blocked, "Hybrid Ancient purchases remain unapplied")

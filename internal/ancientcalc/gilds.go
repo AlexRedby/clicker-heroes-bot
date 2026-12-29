@@ -162,23 +162,38 @@ func gildDecimalString(n *big.Rat, places int) string {
 // Eligible means this snapshot fits the policy; live application still needs
 // fresh state, modal ownership and native verification in the shared pipeline.
 func CalculateGilds(ctx context.Context, exported []byte, reserve string) (GildPlan, error) {
-	return calculateGilds(ctx, exported, reserve, TimelapseGildForecast{}, false)
+	return calculateGilds(ctx, exported, reserve, TimelapseGildForecast{}, transferPlan)
+}
+
+func (forecast TimelapseGildForecast) validate(exported []byte) error {
+	if len(exported) == 0 || len(exported) > MaxSaveInput {
+		return errors.New("save must be non-empty and at most 4 MiB")
+	}
+	if forecast.SaveHash != fmt.Sprintf("%x", sha256.Sum256(exported)) {
+		return errors.New("Timelapse gild forecast does not match the save")
+	}
+	if forecast.HeroID < 1 || forecast.HeroID > 54 || forecast.Level < 1 || forecast.Level > maxGildInteger || forecast.WithoutTransferZones < 0 || forecast.WithoutTransferZones > maxGildInteger || forecast.WithTransferZones < 0 || forecast.WithTransferZones > maxGildInteger {
+		return errors.New("invalid Timelapse gild forecast")
+	}
+	return nil
+}
+
+// ReadTimelapseHeroes checks the forecast target and its prerequisite
+// upgrades without quoting a transfer, benefit or spending allowance.
+func ReadTimelapseHeroes(ctx context.Context, exported []byte, forecast TimelapseGildForecast) (GildPlan, error) {
+	if err := forecast.validate(exported); err != nil {
+		return GildPlan{PreviewOnly: true}, err
+	}
+	return calculateGilds(ctx, exported, "", forecast, heroRequirements)
 }
 
 // CalculateTimelapseGilds checks a forecast-selected hero using current save
 // levels, passive damage and budget. It never authorizes gameplay input.
 func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast) (GildPlan, error) {
-	invalid := GildPlan{PreviewOnly: true}
-	if len(exported) == 0 || len(exported) > MaxSaveInput {
-		return invalid, errors.New("save must be non-empty and at most 4 MiB")
+	if err := forecast.validate(exported); err != nil {
+		return GildPlan{PreviewOnly: true}, err
 	}
-	if forecast.SaveHash != fmt.Sprintf("%x", sha256.Sum256(exported)) {
-		return invalid, errors.New("Timelapse gild forecast does not match the save")
-	}
-	if forecast.HeroID < 1 || forecast.HeroID > 54 || forecast.Level < 1 || forecast.Level > maxGildInteger || forecast.WithoutTransferZones < 0 || forecast.WithoutTransferZones > maxGildInteger || forecast.WithTransferZones < 0 || forecast.WithTransferZones > maxGildInteger {
-		return invalid, errors.New("invalid Timelapse gild forecast")
-	}
-	p, err := calculateGilds(ctx, exported, reserve, forecast, false)
+	p, err := calculateGilds(ctx, exported, reserve, forecast, transferPlan)
 	if err != nil {
 		return p, err
 	}
@@ -204,10 +219,18 @@ func CalculateTimelapseGilds(ctx context.Context, exported []byte, reserve strin
 // ReadOfferRoster returns the saved wallet, heroes, upgrades and passive DPS
 // for offline comparison. It does not plan a gild transfer.
 func ReadOfferRoster(ctx context.Context, exported []byte) (GildPlan, error) {
-	return calculateGilds(ctx, exported, "", TimelapseGildForecast{}, true)
+	return calculateGilds(ctx, exported, "", TimelapseGildForecast{}, offerRoster)
 }
 
-func calculateGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast, rosterOnly bool) (GildPlan, error) {
+type gildReadMode uint8
+
+const (
+	transferPlan gildReadMode = iota
+	offerRoster
+	heroRequirements
+)
+
+func calculateGilds(ctx context.Context, exported []byte, reserve string, forecast TimelapseGildForecast, mode gildReadMode) (GildPlan, error) {
 	targetID := forecast.HeroID
 	p := GildPlan{PreviewOnly: true, UnitCost: 80, Heroes: []GildHero{}, MissingUpgrades: []int{}, Reasons: []string{}}
 	if ctx == nil {
@@ -249,7 +272,7 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 	}
 	// Missing rows could hide source gilds and understate the transfer cost.
 	if len(definitions) != 54 || len(save.HeroCollection.Heroes) != len(definitions) {
-		return p, errors.New("incomplete gild hero roster for client 1.0e12-6144")
+		return p, errors.New("incomplete gild hero roster")
 	}
 	for key := range save.HeroCollection.Heroes {
 		id, err := strconv.Atoi(key)
@@ -257,7 +280,7 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			return p, errors.New("unknown gild hero ID")
 		}
 	}
-	if rosterOnly {
+	if mode == offerRoster {
 		p.PurchasedUpgrades = make(map[int64]bool, len(save.Upgrades))
 		p.PaidForRubyMultiplier = save.PaidForRubyMultiplier
 	}
@@ -266,7 +289,7 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 		if err != nil || id < 1 || id > maxGildInteger || strconv.FormatInt(id, 10) != key || bought == nil {
 			return p, errors.New("invalid gild upgrade data")
 		}
-		if rosterOnly && *bought {
+		if mode == offerRoster && *bought {
 			p.PurchasedUpgrades[id] = true
 		}
 	}
@@ -292,10 +315,16 @@ func calculateGilds(ctx context.Context, exported []byte, reserve string, foreca
 			p.Target = row
 		}
 	}
-	if targetID != 0 || rosterOnly {
+	if mode == heroRequirements {
+		if err := p.checkUpgrades(definitions, save.Upgrades, forecast); err != nil {
+			return p, err
+		}
+		return p, ctx.Err()
+	}
+	if targetID != 0 || mode == offerRoster {
 		p.savedHeroDamage(definitions, save.Upgrades, save.PaidForRubyMultiplier)
 	}
-	if rosterOnly {
+	if mode == offerRoster {
 		p.Souls = string(save.HeroSouls)
 		return p, ctx.Err()
 	}

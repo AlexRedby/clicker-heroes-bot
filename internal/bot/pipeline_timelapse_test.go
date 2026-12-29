@@ -219,6 +219,13 @@ func TestTimelapseOfferHoldsOnlyTheOriginalFloor(t *testing.T) {
 	if got := visit(3, rubybudget.ErrPending); got == nil || got.Next != "continue_play" || got.Reason != rubybudget.ErrPending.Error() || tl.hybridFloor != nil {
 		t.Fatal(got)
 	}
+	wallet.Build = timelapse.SteamBuild
+	preview.State, preview.HeroRequirements = wallet, &timelapse.HeroRequirements{ReferenceOnly: true, TargetID: 41}
+	if got := visit(3, nil); got == nil || got.Next != "continue_play" || got.Cost != "" || got.RefreshAfter || tl.hybridFloor != nil {
+		t.Fatal("reference-only requirements changed the live reserve", got)
+	}
+	wallet.Build = timelapse.QuickAscensionBuild
+	preview.State, preview.HeroRequirements = wallet, nil
 	next := visit(3, nil)
 	if next == nil || !next.ZoneVerified || next.Next != "move_gilds" || next.Cost != "160" || tl.hybridFloor == nil {
 		t.Fatal(next)

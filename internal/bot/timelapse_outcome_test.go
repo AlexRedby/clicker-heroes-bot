@@ -43,6 +43,55 @@ func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls
 	return []byte(base64.StdEncoding.EncodeToString(raw))
 }
 
+func TestSteamHeroRequirementsPreviewAndLiveReports(t *testing.T) {
+	encoded := offerTestExport(t, timelapse.SteamBuild, 700, 40, 4, "1000")
+	raw, err := base64.StdEncoding.DecodeString(string(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var save map[string]any
+	if err := json.Unmarshal(raw, &save); err != nil {
+		t.Fatal(err)
+	}
+	save["stats"].(map[string]any)["currentAscension"].(map[string]any)["heroSoulsStart"] = "1e400"
+	save["highestFinishedZone"] = 40
+	raw, err = json.Marshal(save)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "steam.txt")
+	data := []byte(base64.StdEncoding.EncodeToString(raw))
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var report bytes.Buffer
+	if err := previewTimelapse(t.Context(), timelapseInputs{save: path}, "", &report, ancientcalc.BuildOptions{Reserve: "50%"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	var v timelapsePreview
+	if err := json.Unmarshal(report.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	h := v.HeroRequirements
+	if !v.PreviewOnly || h == nil || !h.ReferenceOnly || len(h.Levels) != 1 || !h.Levels[0].Locked || len(h.Upgrades) == 0 ||
+		v.HybridPreparation != nil || v.Gilds != nil || v.GildEconomics != nil {
+		t.Fatal(v.GildError, v.Forecast.Rows, h)
+	}
+	row := v.Forecast.Rows[0]
+	check := timelapseCheck{wallet: v.State}
+	ui := rubyShopObservation{Dialog: "timelapse", Rubies: 700, TimelapsePrices: map[int]int{row.Hours: row.Rubies}}
+	v.planPreparation(ui, &timelapse.ClickerPool{Free: 3, Owned: 3}, nil)
+	for _, msg := range []string{check.summary(&v, row), timelapseOfferReport(&v, row, ui, 3, "")} {
+		if !strings.Contains(msg, "reference only") || !strings.Contains(msg, h.Levels[0].Name+" level 0") || !strings.Contains(msg, "(locked)") ||
+			!strings.Contains(msg, fmt.Sprint(h.Upgrades)) || strings.Contains(msg, "move_gilds") || strings.Contains(msg, "summon_all") {
+			t.Error(msg)
+		}
+	}
+	if b, err := os.ReadFile(path); err != nil || !bytes.Equal(b, data) {
+		t.Fatal("reference check changed the export", err)
+	}
+}
+
 func TestQuickOfferComparisonKeepsSteamAdvisory(t *testing.T) {
 	for _, build := range []string{timelapse.QuickAscensionBuild, timelapse.SteamBuild, "unknown"} {
 		t.Run(build, func(t *testing.T) {

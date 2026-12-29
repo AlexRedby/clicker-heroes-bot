@@ -54,6 +54,8 @@ func (s *Strategy) PreparationForOffer(hours, price, rubies int, budgetErr error
 		p.Reason = "insufficient rubies"
 	case budgetErr != nil:
 		p.Reason = budgetErr.Error()
+	case s.State.Build == SteamBuild && s.HeroRequirements != nil:
+		p.Reason = "Steam preview covers hero requirements only"
 	case s.State.Build != QuickAscensionBuild || g == nil || s.GildError != "":
 		p.Reason = "hero preparation unavailable for this export"
 	case s.State.AutoClickers < 1:
@@ -67,17 +69,37 @@ func (s *Strategy) PreparationForOffer(hours, price, rubies int, budgetErr error
 	return p
 }
 
-func (p *HybridPreparation) selectStep(s *Strategy) {
-	g := s.Gilds
+// HeroRequirements reports the saved prerequisites of one stage. Steam
+// shares these catalog entries, but its spending and damage estimates
+// are not verified. The target is included even if its level is sufficient.
+type HeroRequirements struct {
+	ReferenceOnly bool            `json:"referenceOnly"`
+	TargetID      int             `json:"targetId"`
+	Levels        []HeroLevelGoal `json:"levels"`
+	Upgrades      []int           `json:"unmetUpgradeIds,omitempty"`
+}
+
+func heroGoals(g *ancientcalc.GildPlan) []HeroLevelGoal {
 	// Upgrade owners may differ from the forecast hero. Keep one threshold
 	// per hero and preserve the catalog's prerequisite order for purchases.
 	required := map[int]int64{g.Target.ID: max(1000, g.RequiredLevel)}
 	for _, need := range g.UpgradeNeeds {
 		required[need.ID] = max(required[need.ID], need.RequiredLevel)
 	}
+	var goals []HeroLevelGoal
 	for _, h := range g.Heroes {
-		if level := required[h.ID]; level > h.Level {
-			p.Levels = append(p.Levels, HeroLevelGoal{h.ID, h.Name, h.Level, level, h.Locked})
+		if level := required[h.ID]; h.ID == g.Target.ID || level > h.Level {
+			goals = append(goals, HeroLevelGoal{h.ID, h.Name, h.Level, level, h.Locked})
+		}
+	}
+	return goals
+}
+
+func (p *HybridPreparation) selectStep(s *Strategy) {
+	g := s.Gilds
+	for _, goal := range heroGoals(g) {
+		if goal.Current < goal.Required {
+			p.Levels = append(p.Levels, goal)
 		}
 	}
 	switch {

@@ -160,7 +160,7 @@ jobs:
       - name: Test mercenary clicks and Ascension receipts
         run: >-
           go test -count=1 -tags customenv
-          -run '^Test(MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|SteamQuick.*|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
+          -run '^Test(MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
           ./internal/bot
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision

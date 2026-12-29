@@ -88,9 +88,96 @@ func TestHybridPreparationDependsOnActualOffer(t *testing.T) {
 	if p := s.PreparationForOffer(8, 100, 700, nil); p != nil {
 		t.Fatal(p)
 	}
-	_, unsupported := hybridStep(t, hybridExport(t, func(s map[string]any) { s["readPatchNumber"] = SteamBuild }), "0")
-	if unsupported.Next != "continue_play" || unsupported.Cost != "" {
-		t.Fatal(unsupported)
+}
+
+func TestSteamHeroRequirementsUseCurrentRunWithoutSpending(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(map[string]any)
+		locked    bool
+		minLevel  int64
+		upgrades  []int
+	}{
+		{"locked", func(s map[string]any) {
+			h := s["heroCollection"].(map[string]any)["heroes"].(map[string]any)["41"].(map[string]any)
+			h["level"], h["locked"] = 0, true
+			s["upgrades"] = map[string]bool{}
+		}, true, 0, []int{196, 197}},
+		{"missing upgrade", func(s map[string]any) {
+			s["upgrades"] = map[string]bool{"196": true}
+		}, false, 4000, []int{197, 198}},
+		{"level met and summon missing", func(s map[string]any) {
+			strongHybridHeroes(s)
+			delete(s["ancients"].(map[string]any)["ancients"].(map[string]any), "5")
+		}, false, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			save := hybridExport(t, func(s map[string]any) {
+				s["readPatchNumber"], s["highestFinishedZone"] = SteamBuild, 40
+				tc.configure(s)
+			})
+			s, step := hybridStep(t, save, "50%")
+			h := s.HeroRequirements
+			if s.State.Zone != 40 || s.Forecast.Rows[0].StartZone != 41 || h == nil || !h.ReferenceOnly || h.TargetID != 41 ||
+				len(h.Levels) != 1 || h.Levels[0].ID != 41 || h.Levels[0].Locked != tc.locked || h.Levels[0].Required != max(tc.minLevel, int64(s.Forecast.Rows[0].Level)) ||
+				!slices.Equal(h.Upgrades, tc.upgrades) {
+				t.Fatal(s.GildError, s.Forecast.Rows[0], h)
+			}
+			if step.Next != "continue_play" || step.RefreshAfter || step.Cost != "" || step.Reserve != "" || step.SummonCount != 0 ||
+				s.Gilds != nil || s.GildEconomics != nil || s.summon.Eligible || s.summonErr != nil {
+				t.Fatal("Steam hero checks quoted a transaction", step)
+			}
+		})
+	}
+}
+
+func TestSteamStageRequirementsFollowUpgradeOwners(t *testing.T) {
+	save := hybridExport(t, func(s map[string]any) {
+		s["readPatchNumber"] = SteamBuild
+		heroes := s["heroCollection"].(map[string]any)["heroes"].(map[string]any)
+		heroes["47"].(map[string]any)["level"] = 57999
+		heroes["48"].(map[string]any)["level"] = 1000
+	})
+	s, _ := hybridStep(t, save, "0")
+	s.HeroRequirements = nil
+	check := func(data []byte, start int) error {
+		return s.checkHero(t.Context(), data, ancientcalc.BuildOptions{}, Input{}, Row{Hero: "Ceus2", Level: 1000, StartZone: start, Hours: 8}, preparationRelics{})
+	}
+	if check(append(bytes.Clone(save), ' '), 40) == nil || check(save, 41) == nil || s.HeroRequirements != nil {
+		t.Fatal("accepted a different export or start zone")
+	}
+	if err := check(save, 40); err != nil {
+		t.Fatal(err)
+	}
+	h := s.HeroRequirements
+	if h == nil || h.TargetID != 48 || len(h.Levels) != 3 || h.Levels[0].ID != 46 || h.Levels[0].Required != 150000 ||
+		h.Levels[1].ID != 47 || h.Levels[1].Required != 180000 || h.Levels[1].Current != 57999 ||
+		h.Levels[2].ID != 48 || !slices.Equal(h.Upgrades, []int{221, 216, 222}) {
+		t.Fatal(h)
+	}
+}
+
+func TestSteamHeroRequirementsNeedImmediateOfferAndValidCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name, build, capital string
+		invalid              bool
+	}{
+		{"ordinary progression", SteamBuild, "1e50", false},
+		{"unknown build", "other", "1e400", false},
+		{"incomplete roster", SteamBuild, "1e400", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			save := strategySave(t, tc.capital, func(s map[string]any) {
+				s["readPatchNumber"] = tc.build
+				if tc.invalid {
+					delete(s, "heroCollection")
+				}
+			})
+			s, err := PlanStrategy(t.Context(), save, ancientcalc.BuildOptions{}, StrategyEvidence{})
+			if err != nil || s.HeroRequirements != nil || s.Gilds != nil || (s.Forecast.Rows[0].Hours > 0 && s.GildError == "") {
+				t.Fatal(err, s.GildError, s.HeroRequirements)
+			}
+		})
 	}
 }
 

@@ -98,7 +98,7 @@ func TestStrategyPartialEvidenceAndOrdinaryProgression(t *testing.T) {
 	if err != nil || p.HybridError == "" || p.Gilds != nil || p.GildError == "" || p.Estimate == nil {
 		t.Fatal(err, p.HybridError, p.GildError, p.Estimate)
 	}
-	requireStrategyBlocks(t, p, "summon Siyalatas", "totalHeroSoulsFromAscensions unavailable", "no Auto Clicker", "missing heroes")
+	requireStrategyBlocks(t, p, "missing Hybrid Ancient: Siyalatas", "totalHeroSoulsFromAscensions unavailable", "no Auto Clicker", "missing heroes")
 	save = strategySave(t, "1e50", nil)
 	p, err = PlanStrategy(nil, save, ancientcalc.BuildOptions{}, StrategyEvidence{})
 	if err != nil || p.Forecast.Rows[0].Hours != 0 || p.Gilds != nil || p.Estimate != nil {

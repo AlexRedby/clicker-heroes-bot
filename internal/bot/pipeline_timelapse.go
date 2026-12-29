@@ -332,8 +332,9 @@ func (c *timelapseCheck) summary(v *timelapsePreview, row timelapse.Row) string 
 	}
 	fmt.Fprintf(&b, ", %d Hybrid purchases pending", len(v.Hybrid.Plan.Rows))
 	for _, a := range v.Hybrid.SummoningRequired {
-		fmt.Fprintf(&b, ", summon %s", a.Name)
+		fmt.Fprintf(&b, ", missing Ancient %s", a.Name)
 	}
+	v.writeHeroRequirements(&b)
 	v.writeGildEstimate(&b, nil)
 	b.WriteString(".")
 	return b.String()

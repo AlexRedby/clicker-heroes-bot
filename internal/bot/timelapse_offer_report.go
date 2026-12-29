@@ -9,6 +9,23 @@ import (
 	"clicker-heroes-bot/internal/timelapse"
 )
 
+func (v *timelapsePreview) writeHeroRequirements(b *strings.Builder) {
+	r := v.HeroRequirements
+	if r == nil {
+		return
+	}
+	b.WriteString(". Steam hero requirements (reference only)")
+	for _, goal := range r.Levels {
+		fmt.Fprintf(b, ", %s level %d of %d", goal.Name, goal.Current, goal.Required)
+		if goal.Locked {
+			b.WriteString(" (locked)")
+		}
+	}
+	if len(r.Upgrades) != 0 {
+		fmt.Fprintf(b, ", unmet upgrade IDs %v", r.Upgrades)
+	}
+}
+
 func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObservation, free int, budgetStatus string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Timelapse %dh offer preview", row.Hours)
@@ -95,6 +112,7 @@ func timelapseOfferReport(v *timelapsePreview, row timelapse.Row, ui rubyShopObs
 	if len(reasons) > 0 {
 		fmt.Fprintf(&b, ". Preparation and forecast gaps include %s", strings.Join(reasons, ", "))
 	}
+	v.writeHeroRequirements(&b)
 	v.writeGildEstimate(&b, reasons)
 	if next := v.HybridPreparation; next != nil {
 		fmt.Fprintf(&b, ". Next Hybrid step (preview only): %s", next.Next)
