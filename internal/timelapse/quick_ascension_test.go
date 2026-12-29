@@ -82,6 +82,12 @@ func TestQuickAscensionUsesSharedBudgetAndFreshRunEvidence(t *testing.T) {
 		{"stale-save", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			p.ExportedAt = now.Add(-time.Minute)
 		}},
+		{"frame before export", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
+			p.ObservedAt = now.Add(-time.Millisecond)
+		}},
+		{"wallet drift", func(_ *QuickAscensionPolicy, p *Preparation, _ *QuickAscensionForecast, b *rubybudget.Snapshot, _ *float64, _ *bool) {
+			b.Observed, b.ObservedBalance = true, p.Rubies-1
+		}},
 		{"stale-highest", func(_ *QuickAscensionPolicy, _ *Preparation, f *QuickAscensionForecast, _ *rubybudget.Snapshot, _ *float64, _ *bool) {
 			f.HighestZone--
 		}},

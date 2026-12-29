@@ -12,7 +12,7 @@ import (
 
 func prepared(now time.Time) (Policy, Preparation, Row) {
 	p := Policy{Enabled: true, ProtectedBuild: "1.0e12-6144", ActiveZonesPerHour: 8050, MinZonesPerRuby: 200, MinSavedTime: time.Hour}
-	prep := Preparation{ProfileID: "p1", AscensionID: "0/1", Build: p.ProtectedBuild, Scene: "game1", Generation: 1, ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500, HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true, IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1, Hero: "Skogur", HeroLevel: 7299}
+	prep := Preparation{runID: "run-one", ProfileID: "p1", AscensionID: "0/1", Build: p.ProtectedBuild, Scene: "game1", Generation: 1, ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500, HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true, IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1, Hero: "Skogur", HeroLevel: 7299}
 	row := Row{Hours: 8, Hero: "Skogur", Level: 7299, StartZone: 40, Zone: 36040, Rubies: 100}
 	return p, prep, row
 }
@@ -21,7 +21,11 @@ func nativeFor(prep Preparation) NativeEvidence {
 }
 func ledger(t *testing.T, allowance, cap uint64) *rubybudget.Ledger {
 	t.Helper()
-	l, err := rubybudget.Open(rubybudget.Config{Path: filepath.Join(t.TempDir(), "ruby.json"), ProfileID: "p1", InitialAllowance: allowance, ProtectedBalance: 200, PerAscensionCap: cap})
+	return offerLedger(t, "p1", "0/1", allowance, cap)
+}
+func offerLedger(t *testing.T, profile, ascension string, allowance, cap uint64) *rubybudget.Ledger {
+	t.Helper()
+	l, err := rubybudget.Open(rubybudget.Config{Path: filepath.Join(t.TempDir(), "ruby.json"), ProfileID: profile, InitialAllowance: allowance, ProtectedBalance: 200, PerAscensionCap: cap})
 	if errors.Is(err, rubybudget.ErrUnsupportedDurability) {
 		t.Skip("positive budgets intentionally unsupported on this platform")
 	}
@@ -29,7 +33,7 @@ func ledger(t *testing.T, allowance, cap uint64) *rubybudget.Ledger {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	if err := l.BindRun("p1", "0/1"); err != nil {
+	if err := l.BindRun(profile, ascension); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -122,7 +126,9 @@ func TestReadinessRequiresActualPreparationAndEconomics(t *testing.T) {
 		{"no-free", func(_ *Policy, s *Preparation, _ *Row) { s.FreeClickers = 0 }},
 		{"uncertain-clicker", func(_ *Policy, s *Preparation, _ *Row) { s.ClickerPlacementUncertain = true }},
 		{"unreserved", func(_ *Policy, s *Preparation, _ *Row) { s.ClickerReservationActive = false }},
+		{"unknown run", func(_ *Policy, s *Preparation, _ *Row) { s.runID = "" }},
 		{"stale-save", func(_ *Policy, s *Preparation, _ *Row) { s.ExportedAt = now.Add(-time.Minute) }},
+		{"frame before export", func(_ *Policy, s *Preparation, _ *Row) { s.ObservedAt = now.Add(-time.Millisecond) }},
 		{"stale-frame", func(_ *Policy, s *Preparation, _ *Row) { s.ObservedAt = now.Add(-6 * time.Second) }},
 		{"wrong-build", func(_ *Policy, s *Preparation, _ *Row) { s.Build = "mobile" }},
 		{"underleveled", func(_ *Policy, s *Preparation, _ *Row) { s.HeroLevel = 1 }},
@@ -234,8 +240,8 @@ func TestFreshDispatchAndBalancePreventPayment(t *testing.T) {
 	o.Balance = 250
 	c.Observe(now, o)
 	cmd = c.Command(now)
-	if err := c.BeforeInput(now, cmd, prep); err == nil {
-		t.Fatal("other ruby spender breached reserve")
+	if cmd.Action != CancelOffer || c.BeforeInput(now, cmd, prep) != nil {
+		t.Fatal("wallet below reserve must use the recognized No button")
 	}
 	s, _ := c.budget.Snapshot()
 	if s.Pending != nil || s.Spent != 0 {
@@ -256,13 +262,13 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 	if err := c.BeforeInput(now, cmd, prep); err != nil {
 		t.Fatal(err)
 	}
-	c.Observe(now, observation(now, 5, GameScreen, prep, row))
+	c.Observe(now, observation(now, 5, UnknownScreen, prep, row))
 	if c.Stage() != AwaitOutcome {
-		t.Fatal("dialog closure counted as purchase")
+		t.Fatal("unreadable frame counted as purchase")
 	}
 	o := observation(now, 6, ResultScreen, prep, row)
 	o.ResultKnown = true
-	o.ResultZone = row.Zone
+	o.ZonesBeaten, o.Hours, o.Price, o.Balance = row.Zone-prep.Zone, 0, 0, prep.Rubies-uint64(row.Rubies)
 	c.Observe(now, o)
 	if c.Stage() != AwaitFreshPreparation {
 		t.Fatal(c.Stage(), c.Reason())
@@ -279,12 +285,13 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 		t.Fatal("stale outcome export accepted")
 	}
 	prep.ExportedAt = now.Add(time.Second)
+	prep.timelapses++
 	prep.Zone = row.Zone
 	prep.Rubies -= uint64(row.Rubies)
 	if err := c.CompletePreparation(now.Add(time.Second), prep); err == nil || !c.HoldsInputs() {
 		t.Fatal("result modal released before a new ordinary frame")
 	}
-	c.Observe(now.Add(time.Second), observation(now.Add(time.Second), 7, GameScreen, prep, row))
+	c.Observe(now, observation(now, 7, GameScreen, prep, row))
 	if err := c.CompletePreparation(now, prep); err == nil {
 		t.Fatal("future export accepted")
 	}
@@ -494,7 +501,7 @@ func TestPendingAtDispatchOrUnreadableBudgetKeepsHold(t *testing.T) {
 }
 
 func TestOutcomeCannotSettleAfterMismatchTimeoutOrInterrupt(t *testing.T) {
-	for _, scenario := range []string{"result", "balance", "timeout", "interrupt"} {
+	for _, scenario := range []string{"result", "balance", "run", "missing", "double", "zones", "timeout", "interrupt"} {
 		t.Run(scenario, func(t *testing.T) {
 			now := time.Now()
 			_, prep, row := prepared(now)
@@ -504,21 +511,27 @@ func TestOutcomeCannotSettleAfterMismatchTimeoutOrInterrupt(t *testing.T) {
 				t.Fatal(err)
 			}
 			o := observation(now, 5, ResultScreen, prep, row)
-			o.ResultKnown, o.ResultZone = true, row.Zone
+			o.ResultKnown, o.ZonesBeaten, o.Hours, o.Price, o.Balance = true, row.Zone-prep.Zone, 0, 0, prep.Rubies-uint64(row.Rubies)
 			if scenario == "result" {
-				o.Price++
+				o.Balance++
 			}
 			c.Observe(now, o)
 			later := now.Add(time.Second)
 			prep.Zone, prep.ExportedAt = row.Zone, later
 			prep.Rubies -= uint64(row.Rubies)
-			if scenario == "timeout" {
-				later = now.Add(19 * time.Second)
-			}
-			c.Observe(later, observation(later, 6, GameScreen, prep, row))
+			prep.timelapses++
+			c.Observe(now, observation(now, 6, GameScreen, prep, row))
 			switch scenario {
 			case "balance":
 				prep.Rubies++
+			case "run":
+				prep.runID = "another run"
+			case "missing":
+				prep.timelapses--
+			case "double":
+				prep.timelapses++
+			case "zones":
+				prep.Zone--
 			case "timeout":
 				later = now.Add(20 * time.Second)
 			case "interrupt":

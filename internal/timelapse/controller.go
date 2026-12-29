@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/rubybudget"
 )
 
-// The selector has been observed. It is not yet known whether choosing a
-// duration opens a confirmation or immediately debits the wallet. The model
-// below only supports builds with a verified separate confirmation.
+// Steam's 8-hour offer has a separate prompt. Production still lacks a
+// verified end-to-end payment adapter and must never submit a shop purchase.
 const NativeRecognitionAvailable = false
 
 type Stage uint8
@@ -37,13 +37,18 @@ const (
 	ConfirmPurchase
 	CancelOffer
 	CloseShop
+	DismissResult
 )
 
 // Preparation is a contract for the other feature owners and the main pipeline.
 // These fields must come from a fresh export and newer recognized shared frames,
 // not from the ideal forecast or an existing advisory gild plan.
 type Preparation struct {
-	ProfileID, AscensionID, Build, Scene                          string
+	ProfileID, AscensionID, Build, Scene string
+	// Only the saved run start and Timelapse counter can establish
+	// continuity of an offer. The visible HUD zone can move backward.
+	runID                                                         string
+	timelapses                                                    int64
 	Generation                                                    uint64
 	ExportedAt, ObservedAt                                        time.Time
 	Zone                                                          int
@@ -58,6 +63,31 @@ type Preparation struct {
 	ClickerPlacementUncertain bool
 	Hero                      string
 	HeroLevel                 int
+}
+
+// PreparationFromSave binds an offer to immutable readouts from ReadOfferState.
+// The dispatch owner must still supply capture identity and actual readiness.
+func PreparationFromSave(s ancientcalc.TimelapseState, exportedAt time.Time) Preparation {
+	p := Preparation{ProfileID: s.ProfileID, AscensionID: s.AscensionID, Build: s.Build, ExportedAt: exportedAt,
+		Zone: int(s.TimelapseStart()), HighestZone: int(s.HighestZone), Rubies: s.Rubies}
+	if s.Timelapses != nil && *s.Timelapses >= 0 && (s.Build != SteamBuild || s.RunHighestFinished != nil) {
+		p.runID, p.timelapses = s.CurrentRunID, *s.Timelapses
+	}
+	return p
+}
+
+func (p Preparation) fresh(now time.Time, maxAge time.Duration) bool {
+	if maxAge <= 0 {
+		maxAge = 30 * time.Second
+	}
+	return p.ProfileID != "" && p.AscensionID != "" && p.Scene != "" && p.Generation != 0 &&
+		!p.ExportedAt.IsZero() && !p.ObservedAt.Before(p.ExportedAt) && !p.ObservedAt.After(now) &&
+		now.Sub(p.ExportedAt) <= maxAge && now.Sub(p.ObservedAt) <= 5*time.Second
+}
+
+// The budget can see a newer save while a command is waiting for input.
+func (p Preparation) matchesWallet(s rubybudget.Snapshot) bool {
+	return s.ProfileID == p.ProfileID && (!s.Observed || s.ObservedBalance == p.Rubies)
 }
 
 type Policy struct {
@@ -101,12 +131,11 @@ func Assess(now time.Time, policy Policy, prep Preparation, row Row) Readiness {
 	if row.Rubies != price || row.Hero == "" || row.Level < 1 || prep.Zone < 1 || row.StartZone != prep.Zone || row.Zone <= prep.Zone || row.Zone-prep.Zone > row.Hours*MaxZonesPerHour {
 		return fail("invalid or stale forecast row")
 	}
-	age := policy.MaxEvidenceAge
-	if age <= 0 {
-		age = 30 * time.Second
-	}
-	if prep.ProfileID == "" || prep.AscensionID == "" || prep.Scene == "" || prep.Generation == 0 || prep.ExportedAt.IsZero() || prep.ObservedAt.IsZero() || prep.ExportedAt.After(now) || prep.ObservedAt.After(now) || now.Sub(prep.ExportedAt) > age || now.Sub(prep.ObservedAt) > 5*time.Second {
+	if !prep.fresh(now, policy.MaxEvidenceAge) {
 		return fail("fresh export and shared-frame preparation required")
+	}
+	if prep.runID == "" {
+		return fail("saved run identity, progress and Timelapse count required")
 	}
 	if policy.ProtectedBuild == "" || prep.Build != policy.ProtectedBuild {
 		return fail("unsupported game build")
@@ -174,13 +203,14 @@ type Observation struct {
 	ObservedAt        time.Time
 	Scene, Build      string
 	Screen            Screen
-	// The offer and confirmation independently recognize exact duration, price
-	// and current wallet. Buttons must be identified as this transaction's controls.
+	// ConfirmKnown and CancelKnown identify Timelapse controls. Steam
+	// repeats the wallet and price, but omits hours on its short prompt.
 	Hours                                                                         int
 	Price, Balance                                                                uint64
 	EntryKnown, DurationsKnown, OfferKnown, ConfirmKnown, CancelKnown, CloseKnown bool
-	ResultKnown                                                                   bool
-	ResultZone                                                                    int
+	// ResultKnown requires both the displayed wallet and zone count.
+	ResultKnown bool
+	ZonesBeaten int
 }
 
 type Command struct {
@@ -202,7 +232,8 @@ type Budget interface {
 // All methods must run under that serialized dispatch owner.
 type Controller struct {
 	reserveHeld             bool
-	inputCount              int
+	openAttempts            int
+	screen                  Screen
 	stage                   Stage
 	policy                  Policy
 	native                  NativeEvidence
@@ -214,7 +245,7 @@ type Controller struct {
 	lastInput, minimumFrame uint64
 	lastAction              Action
 	notBefore, deadline     time.Time
-	confirmationBalance     uint64
+	returnedAt              time.Time
 	reservation             string
 	reason                  string
 	// Tests exercise future native stages without turning on production recognition.
@@ -273,12 +304,14 @@ func (c *Controller) Begin(now time.Time, prep Preparation, row Row) Readiness {
 	if !ok {
 		return Readiness{Reason: c.reason}
 	}
-	if s.ProfileID != prep.ProfileID || s.Check(uint64(row.Rubies), prep.AscensionID, prep.Rubies) != nil {
+	if !prep.matchesWallet(s) || s.Check(uint64(row.Rubies), prep.AscensionID, prep.Rubies) != nil {
 		c.reason = "ruby allowance, reserve, pending debit or Ascension cap blocks purchase"
 		return Readiness{Reason: c.reason}
 	}
 	c.reserveHeld = true
-	c.inputCount = 0
+	c.openAttempts = 0
+	c.screen = UnknownScreen
+	c.returnedAt = time.Time{}
 	c.lastAction = NoAction
 	c.notBefore = now
 	c.prep, c.row = prep, row
@@ -312,7 +345,14 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 		c.stop("Timelapse scene/build changed")
 		return
 	}
+	if !c.ownsScreen(o.Screen) {
+		c.stop("unexpected Timelapse screen transition")
+		return
+	}
 	c.latest = o
+	if o.Screen != UnknownScreen {
+		c.screen = o.Screen
+	}
 	if c.stage == AwaitCancellation && o.Frame > c.lastInput && o.Screen == GameScreen {
 		if _, ok := c.checkPending(); !ok {
 			return
@@ -322,7 +362,7 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 		return
 	}
 	if c.stage == AwaitOutcome && o.Frame > c.lastInput && o.Screen == ResultScreen && o.ResultKnown {
-		if o.ResultZone <= c.prep.Zone || o.ResultZone > c.row.Zone || o.Hours != c.row.Hours || o.Price != uint64(c.row.Rubies) {
+		if o.ZonesBeaten < 0 || o.ZonesBeaten > c.row.Hours*MaxZonesPerHour || o.Balance != c.prep.Rubies-uint64(c.row.Rubies) {
 			c.stop("Timelapse result does not match the confirmed offer")
 			return
 		}
@@ -334,9 +374,43 @@ func (c *Controller) Observe(now time.Time, o Observation) {
 		c.reason = "fresh outcome export/preparation required"
 		return
 	}
-	if c.stage == AwaitShop && (o.Screen == DurationScreen || o.Screen == ConfirmationScreen || o.Screen == ShopScreen && c.lastAction != OpenShop) {
-		c.stop("foreign or unexpected Timelapse shop or confirmation")
+	if c.stage == AwaitFreshPreparation {
+		// Only a save exported after the shop has closed can settle the debit.
+		if o.Screen == GameScreen && c.returnedAt.IsZero() {
+			c.returnedAt = o.ObservedAt
+		}
+		if o.Screen == ResultScreen && o.ResultKnown && (o.ZonesBeaten != c.outcome.ZonesBeaten || o.Balance != c.outcome.Balance) {
+			c.stop("Timelapse receipt changed")
+		}
 	}
+}
+
+// Each shop action owns at most one transition. Delayed or unreadable
+// frames can keep the old screen, but walking back and reopening a dialog
+// cannot transfer our reservation to someone else's purchase.
+func (c *Controller) ownsScreen(next Screen) bool {
+	if next == UnknownScreen || next == c.screen {
+		return true
+	}
+	if next == GameScreen {
+		return c.lastAction == NoAction || c.stage == AwaitCancellation || c.stage == AwaitFreshPreparation
+	}
+	if !c.returnedAt.IsZero() {
+		return false
+	}
+	switch c.lastAction {
+	case OpenShop, CloseDurations:
+		return next == ShopScreen
+	case OpenDurations, DismissResult:
+		return next == DurationScreen
+	case SelectOffer:
+		return next == ConfirmationScreen
+	case ConfirmPurchase:
+		return next == ResultScreen
+	case CancelOffer:
+		return c.screen == ConfirmationScreen && (next == DurationScreen || next == ShopScreen)
+	}
+	return false
 }
 
 func (c *Controller) acceptFrame(now time.Time, o Observation) bool {
@@ -356,7 +430,7 @@ func (c *Controller) acceptFrame(now time.Time, o Observation) bool {
 
 func (c *Controller) Command(now time.Time) Command {
 	o := c.latest
-	if c.stage == Ordinary || c.stage == Uncertain || c.stage == AwaitFreshPreparation || o.Frame == 0 || o.Frame <= c.lastInput || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second || !now.Before(c.deadline) {
+	if c.stage == Ordinary || c.stage == Uncertain || o.Frame == 0 || o.Frame <= c.lastInput || o.ObservedAt.After(now) || now.Sub(o.ObservedAt) > 5*time.Second || !now.Before(c.deadline) {
 		return Command{}
 	}
 	cmd := Command{Frame: o.Frame, Generation: o.Generation, Hours: c.row.Hours, Price: uint64(c.row.Rubies)}
@@ -379,16 +453,23 @@ func (c *Controller) Command(now time.Time) Command {
 		}
 	case AwaitConfirmation:
 		if o.Screen == ConfirmationScreen && o.CancelKnown {
-			if o.ConfirmKnown && o.Hours == cmd.Hours && o.Price == cmd.Price {
+			hoursMatch := o.Hours == cmd.Hours || o.Build == SteamBuild && o.Hours == 0 && cmd.Hours == 8
+			if o.ConfirmKnown && hoursMatch && o.Price == cmd.Price && o.Balance == c.prep.Rubies {
 				cmd.Action = ConfirmPurchase
 			} else {
 				cmd.Action = CancelOffer
 			}
 		}
-	case AwaitCancellation:
-		if c.lastAction == CancelOffer && o.Screen == DurationScreen && o.CloseKnown {
+	case AwaitFreshPreparation, AwaitCancellation:
+		if !o.CloseKnown || !c.returnedAt.IsZero() {
+			break
+		}
+		switch {
+		case c.lastAction == ConfirmPurchase && o.Screen == ResultScreen && o.ResultKnown:
+			cmd.Action = DismissResult
+		case (c.lastAction == CancelOffer || c.lastAction == DismissResult) && o.Screen == DurationScreen:
 			cmd.Action = CloseDurations
-		} else if (c.lastAction == CancelOffer || c.lastAction == CloseDurations) && o.Screen == ShopScreen && o.CloseKnown {
+		case (c.lastAction == CancelOffer || c.lastAction == CloseDurations) && o.Screen == ShopScreen:
 			cmd.Action = CloseShop
 		}
 	}
@@ -400,34 +481,43 @@ func (c *Controller) Allowed(now time.Time, cmd Command, prep Preparation) bool 
 		return false
 	}
 	s, err := c.budget.Snapshot()
-	if err != nil || s.Pending != nil || s.ProfileID != prep.ProfileID || s.Run.Current != prep.AscensionID {
+	if err != nil || s.ProfileID != prep.ProfileID || s.Run.Current != prep.AscensionID {
+		return false
+	}
+	if c.stage == AwaitFreshPreparation {
+		return c.reservation != "" && s.Pending != nil && s.Pending.ID == c.reservation &&
+			s.Pending.Amount == cmd.Price && s.Pending.Ascension == s.Run.Start &&
+			(cmd.Action == DismissResult || cmd.Action == CloseDurations || cmd.Action == CloseShop)
+	}
+	if s.Pending != nil {
 		return false
 	}
 	if cmd.Action == CancelOffer || cmd.Action == CloseDurations || cmd.Action == CloseShop {
 		return true
 	}
-	balance := prep.Rubies
-	if cmd.Action == SelectOffer || cmd.Action == ConfirmPurchase {
-		balance = min(balance, c.latest.Balance)
-	}
-	return Assess(now, c.policy, prep, c.row).Ready && s.Check(cmd.Price, prep.AscensionID, balance) == nil
+	return prep.matchesWallet(s) && prep.runID == c.prep.runID && prep.timelapses == c.prep.timelapses &&
+		prep.Rubies == c.prep.Rubies && prep.FreeClickers == c.prep.FreeClickers &&
+		Assess(now, c.policy, prep, c.row).Ready && s.Check(cmd.Price, prep.AscensionID, prep.Rubies) == nil
 }
 
 // BeforeInput reserves the debit and advances BEFORE the irreversible click.
 // If input is missed, canceled, paused or its acknowledgement is lost, never
 // replay it. No pending debit is refunded automatically from a balance delta.
 func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) error {
-	if c.inputCount >= 6 {
-		c.stop("Timelapse input attempt bound exceeded")
-		return fmt.Errorf("Timelapse input attempt bound exceeded")
-	}
 	if !c.Allowed(now, cmd, prep) {
 		if c.reserveHeld && c.stage != Uncertain && c.reservation == "" {
 			c.checkPending()
 		}
 		return fmt.Errorf("stale or unready Timelapse command")
 	}
-	if cmd.Action == ConfirmPurchase {
+	if cmd.Action == OpenShop {
+		// Only the free entrance can repeat. Cleanup always gets its turn.
+		if c.openAttempts >= 6 {
+			c.stop("Timelapse shop entry attempt bound exceeded")
+			return errors.New(c.reason)
+		}
+		c.openAttempts++
+	} else if cmd.Action == ConfirmPurchase {
 		r, err := c.budget.Reserve(cmd.Price, prep.AscensionID, c.latest.Balance)
 		if err != nil {
 			c.stop(err.Error())
@@ -435,16 +525,14 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep Preparation) e
 			return err
 		}
 		c.reservation = r.ID
-		c.confirmationBalance = c.latest.Balance
 		c.stage = AwaitOutcome
 	} else if cmd.Action == OpenDurations {
 		c.stage = AwaitDurations
 	} else if cmd.Action == SelectOffer {
 		c.stage = AwaitConfirmation
-	} else if cmd.Action == CancelOffer || cmd.Action == CloseDurations || cmd.Action == CloseShop {
+	} else if c.stage != AwaitFreshPreparation && (cmd.Action == CancelOffer || cmd.Action == CloseDurations || cmd.Action == CloseShop) {
 		c.stage = AwaitCancellation
 	}
-	c.inputCount++
 	c.lastInput = cmd.Frame
 	c.lastAction = cmd.Action
 	c.notBefore = now
@@ -478,13 +566,16 @@ func (c *Controller) CompletePreparation(now time.Time, prep Preparation) error 
 	}
 	if c.stage != AwaitFreshPreparation || prep.ProfileID != c.prep.ProfileID || prep.AscensionID != c.prep.AscensionID ||
 		prep.Build != c.prep.Build || prep.Generation != c.prep.Generation || prep.Scene != c.prep.Scene ||
-		!prep.ExportedAt.After(c.outcome.ObservedAt) || prep.ExportedAt.After(now) || now.Sub(prep.ExportedAt) > age ||
-		prep.Zone < c.outcome.ResultZone || c.latest.Screen != GameScreen || c.latest.Frame <= c.outcome.Frame ||
+		c.returnedAt.IsZero() || !prep.ExportedAt.After(c.returnedAt) || prep.ExportedAt.After(now) || now.Sub(prep.ExportedAt) > age ||
+		c.latest.Screen != GameScreen || c.latest.Frame <= c.lastInput ||
 		c.latest.ObservedAt.After(now) || now.Sub(c.latest.ObservedAt) > 5*time.Second {
 		return fmt.Errorf("fresh Timelapse outcome export required")
 	}
-	if prep.Rubies != c.confirmationBalance-c.outcome.Price {
-		c.stop("Timelapse wallet change does not match the confirmed offer")
+	// The receipt counts only purchased zones. Combat can advance the
+	// run independently while the shop is open.
+	if prep.runID != c.prep.runID || prep.timelapses-c.prep.timelapses != 1 ||
+		prep.Zone-c.prep.Zone < c.outcome.ZonesBeaten || prep.Rubies != c.outcome.Balance {
+		c.stop("Timelapse run, count, zones or balance differ from the receipt")
 		return errors.New(c.reason)
 	}
 	if err := c.budget.ConfirmSpent(c.reservation); err != nil {

@@ -131,6 +131,9 @@ func TestRubyDialogLocalFrames(t *testing.T) {
 		{"tl-price-again.png", rubyConfirm, rubyTimelapse},
 		{"tl-cancelled.png", "", ""},
 		{"tl-result.png", rubyResult, rubyTimelapse},
+		{"tl-after-okay.png", "", ""},
+		{"tl-fin-back.png", "", ""},
+		{"tl-fin-shop-back.png", "", ""},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			im, err := readPreviewScreenshot(filepath.Join(dir, tc.file))
@@ -140,12 +143,25 @@ func TestRubyDialogLocalFrames(t *testing.T) {
 			ui, err := readRubyDialog(t.Context(), im)
 			switch tc.dialog {
 			case "":
+				want := map[string]string{
+					"tl-offer.png": "timelapse", "tl-cancelled.png": "timelapse",
+					"tl-after-okay.png": "timelapse", "tl-fin-back.png": "shop", "tl-fin-shop-back.png": "",
+				}
+				if dialog, check := want[tc.file]; check {
+					shop, known := rubyShopControls(im)
+					if known != (dialog != "") || shop.Dialog != dialog || known && shop.Close == (image.Point{}) {
+						t.Fatalf("expected %q controls after transition, got %q", dialog, shop.Dialog)
+					}
+				}
 				if !errors.Is(err, errUnrecognizedRubyDialog) || ui != (rubyDialogObservation{}) {
 					t.Fatalf("accepted frame without a purchase dialog")
 				}
 			default:
 				if err != nil || ui.Dialog != tc.dialog || ui.Kind != tc.kind {
 					t.Fatalf("purchase dialog unreadable: %v", err)
+				}
+				if _, ok := rubyShopControls(im); ok {
+					t.Fatal("dimmed shop controls under a modal received input")
 				}
 				observed[tc.file] = ui
 				sizes := []image.Point{image.Pt(1280, 720)}

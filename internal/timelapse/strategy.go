@@ -235,18 +235,13 @@ func (p *Strategy) estimate(row Row, policy Policy) {
 func (p *Strategy) checkClickers(e StrategyEvidence) {
 	f := e.Preparation
 	s := p.State
-	age := e.Policy.MaxEvidenceAge
-	if age <= 0 {
-		age = 30 * time.Second
-	}
 	switch {
 	case s.AutoClickers == 0:
 		p.Blocked = append(p.Blocked, "no Auto Clicker owned for Nogardnit")
 	case e.Policy.ProtectedBuild != "" && s.Build != e.Policy.ProtectedBuild:
 		p.Blocked = append(p.Blocked, "Auto Clicker evidence is from an unsupported build")
 	case e.SaveHash != p.Hybrid.SaveHash || f.ProfileID != s.ProfileID || f.AscensionID != s.AscensionID || f.Build != s.Build ||
-		int64(f.Zone) != s.Zone || f.Rubies != s.Rubies || f.Generation == 0 || f.Scene == "" || f.ExportedAt.IsZero() ||
-		f.ObservedAt.Before(f.ExportedAt) || f.ObservedAt.After(e.Now) || e.Now.Sub(f.ExportedAt) > age || e.Now.Sub(f.ObservedAt) > 5*time.Second:
+		int64(f.Zone) != s.TimelapseStart() || f.Rubies != s.Rubies || !f.fresh(e.Now, e.Policy.MaxEvidenceAge):
 		p.Blocked = append(p.Blocked, "fresh same-export shared-frame Auto Clicker evidence required")
 	case !f.ClickerReservationActive || f.ClickerPlacementUncertain || f.FreeClickers < 1 || int64(f.FreeClickers) > s.AutoClickers:
 		p.Blocked = append(p.Blocked, "positively recognized reserved free Auto Clicker required")

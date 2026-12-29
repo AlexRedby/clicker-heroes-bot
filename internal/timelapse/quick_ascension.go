@@ -146,11 +146,7 @@ func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Prepa
 	if !policy.Enabled {
 		return fail("Quick Ascension disabled")
 	}
-	age := policy.MaxEvidenceAge
-	if age <= 0 {
-		age = 30 * time.Second
-	}
-	if prep.ProfileID == "" || prep.AscensionID == "" || prep.Generation == 0 || prep.Scene == "" || prep.ExportedAt.IsZero() || prep.ObservedAt.IsZero() || prep.ExportedAt.After(now) || prep.ObservedAt.After(now) || now.Sub(prep.ExportedAt) > age || now.Sub(prep.ObservedAt) > 5*time.Second {
+	if !prep.fresh(now, policy.MaxEvidenceAge) {
 		return fail("fresh export and shared-frame preparation required")
 	}
 	if prep.Build != QuickAscensionBuild || forecast.Build != prep.Build || forecast.Rubies != QuickAscensionRubyCost || prep.Zone < 1 || prep.Zone > prep.HighestZone+1 || forecast.HighestZone != prep.HighestZone || forecast.HighestZone < 0 || forecast.RewardZone != min(forecast.HighestZone, QuickAscensionRewardCeiling) || !validFloat(forecast.LogHeroSouls) || forecast.LogHeroSouls < math.Log10(7) {
@@ -165,8 +161,8 @@ func AssessQuickAscension(now time.Time, policy QuickAscensionPolicy, prep Prepa
 	if !validFloat(logCapital) || logCapital < 0 || !validFloat(policy.MinSoulGainRatio) || policy.MinSoulGainRatio <= 0 || forecast.LogHeroSouls-logCapital < math.Log10(policy.MinSoulGainRatio) {
 		return fail("insufficient or unknown useful soul gain")
 	}
-	if budget.ProfileID != prep.ProfileID {
-		return fail("ruby budget profile mismatch")
+	if !prep.matchesWallet(budget) {
+		return fail("ruby budget profile or balance mismatch")
 	}
 	if err := budget.Check(forecast.Rubies, prep.AscensionID, prep.Rubies); err != nil {
 		return fail(err.Error())

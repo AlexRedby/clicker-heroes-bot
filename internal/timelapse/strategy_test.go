@@ -133,6 +133,17 @@ func TestStrategyClickerEvidenceAndBenefit(t *testing.T) {
 		t.Fatal(err, p.Estimate, p.Blocked)
 	}
 	requireStrategyBlocks(t, p, "poor zones", "insufficient active time", "native Nogardnit")
+	// Steam can display an earlier farming zone while its offer still
+	// starts at the same first unfinished zone.
+	finished := s.Zone - 1
+	steam := Strategy{State: s, Hybrid: p.Hybrid}
+	steam.State.Build, steam.State.RunHighestFinished, steam.State.Zone = SteamBuild, &finished, s.Zone-1
+	matching := e
+	matching.Preparation.Build, matching.Policy.ProtectedBuild = SteamBuild, SteamBuild
+	steam.checkClickers(matching)
+	if steam.ObservedFreeClickers != 1 {
+		t.Fatal("HUD rollback lost matching saved clicker evidence", steam.Blocked)
+	}
 	for name, mutate := range map[string]func(*StrategyEvidence){
 		"stale":          func(e *StrategyEvidence) { e.Now = e.Now.Add(6 * time.Second) },
 		"different save": func(e *StrategyEvidence) { e.SaveHash = "other" },
