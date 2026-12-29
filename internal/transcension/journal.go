@@ -3,6 +3,7 @@ package transcension
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/statefile"
 )
 
 var (
@@ -55,8 +57,8 @@ type Journal struct {
 }
 
 var journalSyncFile = func(file *os.File) error { return file.Sync() }
-var journalRename = replaceJournalFile
-var journalSyncDirectory = syncJournalDirectory
+var journalRename = statefile.Replace
+var journalSyncDirectory = func(path string) error { return statefile.SyncDirectory(path, journalSyncFile) }
 
 func journalDigest(value string) bool {
 	decoded, err := hex.DecodeString(value)
@@ -71,7 +73,7 @@ func checkJournalFile(path string) error {
 	if !info.Mode().IsRegular() || info.Size() > maxJournalBytes {
 		return errors.New("journal must be a bounded regular file")
 	}
-	return checkJournalMode(info)
+	return statefile.CheckMode(info)
 }
 
 func OpenJournal(path, profileID string) (*Journal, error) {
@@ -85,24 +87,14 @@ func OpenJournal(path, profileID string) (*Journal, error) {
 	if err := checkJournalFile(lockPath); err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	file, _, err := statefile.OpenLock(lockPath)
+	if errors.Is(err, statefile.ErrLocked) {
+		return nil, ErrJournalLocked
+	}
 	if err != nil {
 		return nil, err
 	}
 	j := &Journal{path: path, profile: profileID, lock: file, state: journalState{ProfileID: profileID}}
-	fail := func(err error) (*Journal, error) { file.Close(); return nil, err }
-	// Opening a raced symlink must not grant ownership of its target.
-	opened, err := file.Stat()
-	named, namedErr := os.Lstat(lockPath)
-	if err != nil || namedErr != nil || !named.Mode().IsRegular() || !os.SameFile(opened, named) {
-		return fail(errors.New("journal lock changed during opening"))
-	}
-	if err := protectJournalFile(file); err != nil {
-		return fail(err)
-	}
-	if err := lockJournal(file); err != nil {
-		return fail(err)
-	}
 	if err := checkJournalFile(path); os.IsNotExist(err) {
 		if err := j.persist(j.state); err != nil {
 			j.Close()
@@ -116,11 +108,9 @@ func OpenJournal(path, profileID string) (*Journal, error) {
 	reader, err := os.Open(path)
 	var b []byte
 	if err == nil {
-		opened, statErr := reader.Stat()
-		named, namedErr := os.Lstat(path)
-		if statErr != nil || namedErr != nil || !named.Mode().IsRegular() || !os.SameFile(opened, named) || opened.Size() > maxJournalBytes {
+		if opened, statErr := reader.Stat(); statErr != nil || opened.Size() > maxJournalBytes {
 			err = errors.New("journal changed during opening")
-		} else if err = protectJournalFile(reader); err == nil {
+		} else if err = statefile.Protect(reader); err == nil {
 			b, err = io.ReadAll(io.LimitReader(reader, maxJournalBytes+1))
 		}
 		if closeErr := reader.Close(); err == nil {
@@ -303,12 +293,12 @@ func (j *Journal) persist(s journalState) error {
 		return errors.New("unsupported Transcension journal payload")
 	}
 	dir := filepath.Dir(j.path)
-	file, err := os.CreateTemp(dir, ".transcension-*")
+	file, err := statefile.Create(filepath.Join(dir, ".transcension-"+rand.Text()))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	if err = protectJournalFile(file); err == nil {
+	if err = statefile.Protect(file); err == nil {
 		_, err = file.Write(b)
 	}
 	if err == nil {
@@ -350,9 +340,5 @@ func (j *Journal) Close() error {
 		return nil
 	}
 	j.closed = true
-	err := unlockJournal(j.lock)
-	if closeErr := j.lock.Close(); err == nil {
-		err = closeErr
-	}
-	return err
+	return statefile.CloseLock(j.lock)
 }

@@ -322,10 +322,13 @@ func TestSummonNonpendingF8RecoveryClearsOldSelection(t *testing.T) {
 
 func TestSteamQuickCreditDuringSummon(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		pending, otherChange bool
+		name                          string
+		pending, otherChange, restart bool
 	}{
-		{"only selected", false, false}, {"other change", false, true}, {"submitted", true, false},
+		{"only selected", false, false, false},
+		{"other change", false, true, false},
+		{"submitted", true, false, false},
+		{"submitted before restart", true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, offer := summonFixture()
@@ -340,6 +343,9 @@ func TestSteamQuickCreditDuringSummon(t *testing.T) {
 				reserveSummon(t, p, s.ExportedAt, ConfirmAncientSummon)
 			}
 			p.Interrupt()
+			if tc.restart {
+				p = reopenedSummon(t, p)
+			}
 			after := quickCredit(s)
 			if tc.otherChange {
 				after.State.Ancients = []ancientcalc.Level{{ID: 19, Name: "Fragsworth", Level: "1"}}

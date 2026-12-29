@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"clicker-heroes-bot/internal/statefile"
 )
 
 var (
@@ -190,17 +192,7 @@ type Ledger struct {
 }
 
 var syncFile = func(f *os.File) error { return f.Sync() }
-var renameFile = replaceStateFile
-
-// Verify the named file against the open handle before changing permissions.
-func protectOpenedFile(f *os.File) error {
-	opened, err := f.Stat()
-	named, nameErr := os.Lstat(f.Name())
-	if err != nil || nameErr != nil || !named.Mode().IsRegular() || !os.SameFile(opened, named) || checkStateFileMode(opened) != nil {
-		return errors.New("invalid or replaced ruby budget file")
-	}
-	return protectStateFile(f)
-}
+var renameFile = statefile.Replace
 
 func Open(cfg Config) (*Ledger, error) {
 	if cfg.Path == "" || cfg.ProfileID == "" || filepath.Base(cfg.Path) == "." {
@@ -218,26 +210,11 @@ func Open(cfg Config) (*Ledger, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.Path), 0700); err != nil {
 		return nil, err
 	}
-	lockPath := cfg.Path + ".lock"
-	if info, statErr := os.Lstat(lockPath); statErr == nil && (!info.Mode().IsRegular() || checkStateFileMode(info) != nil) {
-		return nil, errors.New("ruby budget lock must have mode 0600")
-	} else if statErr != nil && !os.IsNotExist(statErr) {
-		return nil, statErr
-	}
-	lf, err := createStateFile(lockPath)
-	newLock := err == nil
-	if os.IsExist(err) {
-		lf, err = os.OpenFile(lockPath, os.O_RDWR, 0600)
+	lf, newLock, err := statefile.OpenLock(cfg.Path + ".lock")
+	if errors.Is(err, statefile.ErrLocked) {
+		return nil, ErrLocked
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err = protectOpenedFile(lf); err != nil {
-		lf.Close()
-		return nil, err
-	}
-	if err = lockFile(lf); err != nil {
-		lf.Close()
 		return nil, err
 	}
 
@@ -261,7 +238,7 @@ func Open(cfg Config) (*Ledger, error) {
 		l.Close()
 		return nil, readErr
 	}
-	if !info.Mode().IsRegular() || checkStateFileMode(info) != nil {
+	if !info.Mode().IsRegular() || statefile.CheckMode(info) != nil {
 		l.Close()
 		return nil, errors.New("ruby budget must be a private regular file")
 	}
@@ -271,7 +248,7 @@ func Open(cfg Config) (*Ledger, error) {
 		return nil, err
 	}
 	defer reader.Close()
-	if err = protectOpenedFile(reader); err == nil {
+	if err = statefile.Protect(reader); err == nil {
 		err = decodeStrict(reader, &l.st)
 	}
 	if err != nil {
@@ -473,13 +450,13 @@ func (l *Ledger) persist() error {
 	}
 	b = append(b, '\n')
 	dir := filepath.Dir(l.cfg.Path)
-	f, err := createStateFile(filepath.Join(dir, ".rubybudget-"+rand.Text()))
+	f, err := statefile.Create(filepath.Join(dir, ".rubybudget-"+rand.Text()))
 	if err != nil {
 		return err
 	}
 	name := f.Name()
 	defer os.Remove(name)
-	if err = protectStateFile(f); err == nil {
+	if err = statefile.Protect(f); err == nil {
 		_, err = f.Write(b)
 	}
 	if err == nil {
@@ -494,7 +471,7 @@ func (l *Ledger) persist() error {
 	if err = renameFile(name, l.cfg.Path); err != nil {
 		return err
 	}
-	return syncDirectory(dir)
+	return statefile.SyncDirectory(dir, syncFile)
 }
 
 func (l *Ledger) Close() error {
@@ -507,10 +484,5 @@ func (l *Ledger) Close() error {
 		return nil
 	}
 	l.dead = true
-	uerr := unlockFile(l.lock)
-	cerr := l.lock.Close()
-	if uerr != nil {
-		return uerr
-	}
-	return cerr
+	return statefile.CloseLock(l.lock)
 }

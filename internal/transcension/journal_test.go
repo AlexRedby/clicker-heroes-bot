@@ -138,8 +138,18 @@ func TestRecoveryDropsOnlyUnsubmittedDecisionsAfterQuickAscension(t *testing.T) 
 			c = reopenController(t, c)
 			fresh.Generation++
 			fresh.ExportedAt = fresh.ExportedAt.Add(time.Second)
-			if err := c.Recover(t.Context(), fresh.ExportedAt, fresh); err != nil || c.Stage() != AwaitFirstSouls {
+			if err := c.Recover(t.Context(), fresh.ExportedAt, fresh); err != nil || c.Stage() != AwaitFirstSouls || !c.HoldsAncientAllocation() {
 				t.Fatal("restart retried a purchase", err, c.Stage())
+			}
+			ordinary := cloneSnapshot(fresh)
+			ordinary.ExportedAt = fresh.ExportedAt.Add(time.Second)
+			ordinary.State.Ascensions++
+			ordinary.State.AscensionsThisTranscension++
+			*ordinary.State.CurrentAscensionID = ordinary.State.AscensionsThisTranscension
+			ordinary.State.HeroSouls = "850"
+			ordinary.State.SaveHash = strings.Repeat("e", 64)
+			if err := c.AcceptExport(t.Context(), ordinary.ExportedAt, ordinary); err != nil || c.Stage() != AwaitAncients || c.journal.state.Stage != AwaitAncients || c.pending != (Command{}) {
+				t.Fatal("fresh ordinary reset did not resume restoration", err, c.Stage())
 			}
 		}
 	}
@@ -178,10 +188,18 @@ func TestQuickCreditCannotConfirmReset(t *testing.T) {
 	c.snapshot, c.stage, c.inputAt = cloneSnapshot(s), AwaitResetReceipt, s.ExportedAt
 	c.pending = Command{Action: ConfirmReset, SaveHash: s.State.SaveHash, Generation: s.Generation, Frame: 1}
 	c.reward = 20
+	if err := c.commit(); err != nil {
+		t.Fatal(err)
+	}
 	c.Interrupt()
 	fresh := quickCredit(s)
-	if c.Recover(t.Context(), fresh.ExportedAt, fresh) == nil || c.Stage() != Uncertain || c.pending.Action != ConfirmReset {
-		t.Fatal("paid credit cleared a pending reset")
+	for _, mode := range []string{"pause", "restart"} {
+		if mode == "restart" {
+			c = reopenController(t, c)
+		}
+		if c.Recover(t.Context(), fresh.ExportedAt, fresh) == nil || c.Stage() != Uncertain || c.pending.Action != ConfirmReset || c.journal.state.Pending != c.pending || c.Next(fresh.ExportedAt).Action != NoAction {
+			t.Fatal("paid credit cleared a pending reset after", mode)
+		}
 	}
 }
 

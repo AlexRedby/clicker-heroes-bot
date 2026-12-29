@@ -1,19 +1,24 @@
 //go:build windows
 
-package rubybudget
+package statefile_test
 
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"clicker-heroes-bot/internal/rubybudget"
+	"clicker-heroes-bot/internal/statefile"
+	"clicker-heroes-bot/internal/transcension"
 )
 
 func TestWindowsNewLedgerFilesArePrivate(t *testing.T) {
-	cfg := testConfig(t, 0, 0, 1)
-	l, err := Open(cfg)
+	cfg := rubybudget.Config{Path: filepath.Join(t.TempDir(), "ruby.json"), ProfileID: "test-profile", PerAscensionCap: 1}
+	l, err := rubybudget.Open(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +28,22 @@ func TestWindowsNewLedgerFilesArePrivate(t *testing.T) {
 	}
 	for _, path := range []string{cfg.Path, cfg.Path + ".lock"} {
 		checkPrivateState(t, path)
+	}
+}
+
+func TestWindowsNewJournalFilesArePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "transcension.json")
+	profile := strings.Repeat("b", 64)
+	for range 2 {
+		j, err := transcension.OpenJournal(path, profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := j.Close(); err != nil {
+			t.Fatal(err)
+		}
+		checkPrivateState(t, path)
+		checkPrivateState(t, path+".lock")
 	}
 }
 
@@ -48,13 +69,13 @@ func TestWindowsExistingForeignOwnerRejected(t *testing.T) {
 	if owner.Equals(user.User.Sid) {
 		t.Skip("default owner is already the current user")
 	}
-	if err := protectOpenedFile(f); err == nil {
-		t.Fatal("accepted a ledger owned by a different principal")
+	if err := statefile.Protect(f); err == nil {
+		t.Fatal("accepted a state file owned by a different principal")
 	}
 }
 
 func TestWindowsProtectStateFileRemovesBroadAccess(t *testing.T) {
-	file, err := createStateFile(filepath.Join(t.TempDir(), "state"))
+	file, err := statefile.Create(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +95,7 @@ func TestWindowsProtectStateFileRemovesBroadAccess(t *testing.T) {
 		nil, nil, acl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := protectStateFile(file); err != nil {
+	if err := statefile.Protect(file); err != nil {
 		t.Fatal(err)
 	}
 	checkPrivateState(t, file.Name())
@@ -98,11 +119,11 @@ func checkPrivateState(t *testing.T, path string) {
 	// Check the protected bit and the actual grants independently of SDDL text.
 	control, _, err := descriptor.Control()
 	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
-		t.Fatalf("unprotected ledger DACL (control=%#x): %v", control, err)
+		t.Fatalf("unprotected state DACL (control=%#x): %v", control, err)
 	}
 	acl, _, err := descriptor.DACL()
 	if err != nil || acl == nil || acl.AceCount != 1 {
-		t.Fatalf("expected exactly one ledger access entry: %v", err)
+		t.Fatalf("expected exactly one state access entry: %v", err)
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
 	if err := windows.GetAce(acl, 0, &ace); err != nil {
@@ -110,10 +131,10 @@ func checkPrivateState(t *testing.T, path string) {
 	}
 	const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
 	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != 0 || ace.Mask != fileAllAccess {
-		t.Fatalf("unexpected ledger access entry: type=%d flags=%#x mask=%#x", ace.Header.AceType, ace.Header.AceFlags, ace.Mask)
+		t.Fatalf("unexpected state access entry: type=%d flags=%#x mask=%#x", ace.Header.AceType, ace.Header.AceFlags, ace.Mask)
 	}
 	if !(*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(user.User.Sid) {
-		t.Fatal("ledger access granted to another principal")
+		t.Fatal("state access granted to another principal")
 	}
 }
 
@@ -138,10 +159,10 @@ func TestWindowsProtectStateFileRejectsMismatchedPath(t *testing.T) {
 	// The handle and its name deliberately identify different files.
 	file := os.NewFile(uintptr(handle), other)
 	defer file.Close()
-	if err := protectStateFile(file); err == nil {
+	if err := statefile.Protect(file); err == nil {
 		t.Fatal("mismatched security handle was accepted")
 	}
-	if err := protectStateFile(nil); err == nil {
+	if err := statefile.Protect(nil); err == nil {
 		t.Fatal("nil state file was accepted")
 	}
 }
@@ -154,7 +175,7 @@ func TestWindowsReplaceStateFileCreatesAndOverwrites(t *testing.T) {
 		if err := os.WriteFile(source, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := replaceStateFile(source, destination); err != nil {
+		if err := statefile.Replace(source, destination); err != nil {
 			t.Fatal(err)
 		}
 		got, err := os.ReadFile(destination)
@@ -165,7 +186,7 @@ func TestWindowsReplaceStateFileCreatesAndOverwrites(t *testing.T) {
 			t.Fatalf("replacement retained source: %v", err)
 		}
 	}
-	if err := replaceStateFile(filepath.Join(dir, "missing"), destination); err == nil {
+	if err := statefile.Replace(filepath.Join(dir, "missing"), destination); err == nil {
 		t.Fatal("replacement with missing source succeeded")
 	}
 	got, err := os.ReadFile(destination)

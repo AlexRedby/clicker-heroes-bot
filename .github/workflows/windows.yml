@@ -58,16 +58,16 @@ jobs:
             }
           }
           exit $status
-      - name: Test ruby ledger recovery after process termination
+      - name: Test private state files and ruby ledger recovery
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          go test -count=1 -v -timeout=2m ./internal/rubybudget 2>&1 | Tee-Object -Variable report
+          go test -count=1 -v -timeout=2m ./internal/rubybudget ./internal/statefile 2>&1 | Tee-Object -Variable report
           $status = $LASTEXITCODE
-          foreach ($name in 'TestLedgerSurvivesProcessInterruption', 'TestWindowsNewLedgerFilesArePrivate', 'TestWindowsProtectStateFileRemovesBroadAccess', 'TestWindowsReplaceStateFileCreatesAndOverwrites', 'TestUnsupportedPlatformFailsClosedAndZeroPreviewReopens') {
+          foreach ($name in 'TestLedgerSurvivesProcessInterruption', 'TestWindowsNewLedgerFilesArePrivate', 'TestWindowsNewJournalFilesArePrivate', 'TestWindowsProtectStateFileRemovesBroadAccess', 'TestWindowsReplaceStateFileCreatesAndOverwrites', 'TestUnsupportedPlatformFailsClosedAndZeroPreviewReopens') {
             if ($report -match "^--- PASS: $name ") {
-              Write-Output "::notice title=Ruby ledger::$name passed"
+              Write-Output "::notice title=State files::$name passed"
             } else {
-              Write-Output "::error title=Ruby ledger::$name did not pass"
+              Write-Output "::error title=State files::$name did not pass"
               $status = 1
             }
           }
@@ -76,14 +76,16 @@ jobs:
             foreach ($line in $report) {
               if ($line -match '^\s*\S+\.go:\d+:') { $detail = $line }
               if ($line -match '^\s*--- FAIL:|^panic:') {
-                Write-Output "::error title=Ruby ledger::$line $detail"
+                Write-Output "::error title=State files::$line $detail"
                 $detail = ''
               }
             }
           }
           exit $status
-      - name: Vet capture and ruby ledger
-        run: go vet ./internal/windowcapture ./internal/rubybudget
+      - name: Verify Quick Ascension, ordinary resets and journal recovery
+        run: go test -count=1 -timeout=3m ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+      - name: Vet capture, private state files and progression
+        run: go vet ./internal/windowcapture ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
 
   bot:
     name: Build and test the bot
@@ -155,10 +157,10 @@ jobs:
           go test -count=1 -v -tags customenv
           -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
           ./internal/bot
-      - name: Test missed mercenary clicks and stale rewards
+      - name: Test mercenary clicks and Ascension receipts
         run: >-
           go test -count=1 -tags customenv
-          -run '^(TestMercenaryMissedTabReturnsControlToHeroes|TestMercenaryRecruitmentCollectRequiresCurrentButton)$'
+          -run '^Test(MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|SteamQuick.*|QuickReplan.*|SavedOfferQuick.*|QuickResultMatches.*|PendingTranscensionFeedExportPrecedesStartup)$'
           ./internal/bot
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision

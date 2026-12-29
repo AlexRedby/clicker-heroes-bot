@@ -1,6 +1,6 @@
 //go:build !windows
 
-package rubybudget
+package statefile
 
 import (
 	"errors"

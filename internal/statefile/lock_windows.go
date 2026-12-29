@@ -1,10 +1,11 @@
 //go:build windows
 
-package rubybudget
+package statefile
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
+
+	"golang.org/x/sys/windows"
 )
 
 func lockFile(f *os.File) error {
