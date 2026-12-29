@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -33,6 +34,16 @@ var (
 
 func snapshotExports(dir string) (exportSnapshot, error) {
 	entries, err := os.ReadDir(dir)
+	if runtime.GOOS == "darwin" && os.IsNotExist(err) && filepath.Base(dir) == "export" {
+		// Steam creates this directory on the first Save. Keep an empty
+		// baseline for that transaction without creating any game files.
+		path := filepath.Clean(dir)
+		_, pathErr := os.Lstat(path)
+		save, saveErr := os.Lstat(filepath.Join(filepath.Dir(path), "playerSaveData.txt"))
+		if os.IsNotExist(pathErr) && saveErr == nil && save.Mode().IsRegular() {
+			return make(exportSnapshot), nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

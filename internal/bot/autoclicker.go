@@ -176,7 +176,10 @@ func (p *autoClickerPlanner) recover(frame gameFrame, pool autoClickerPool) bool
 		return false
 	}
 	p.rememberPool(frame, pool)
-	changed := p.blocked || p.footerAttempted || p.footerPasses != 0
+	changed := p.blocked || p.upgrades || p.footerAttempted || p.footerPasses != 0
+	// The same free count can mean the footer clicker moved to a monster.
+	// Let the next regular upgrade check rediscover its assignment.
+	p.upgrades = false
 	p.blocked = false
 	p.footerAttempted = false
 	p.footerPasses = 0

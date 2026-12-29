@@ -77,6 +77,7 @@ type mercenaryPlanner struct {
 	returnHeroes        bool
 	topVisited          bool
 	bottomVisited       bool
+	scrollRetried       bool
 	aborting            bool
 	collectOnly         bool
 	vacancy, recruiting bool
@@ -244,13 +245,16 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 			}
 		} else {
 			switch a.mercenary.step {
-			case scrollMercenariesTop:
+			case scrollMercenariesTop, scrollMercenariesBottom:
+				p.scrollRetried = false
 				p.nextScan = now
-				p.topVisited = true
-			case scrollMercenariesBottom:
-				p.nextScan = now
-				p.bottomVisited = true
+				if a.mercenary.step == scrollMercenariesTop {
+					p.topVisited = true
+				} else {
+					p.bottomVisited = true
+				}
 			case returnToHeroes:
+				p.scrollRetried = false
 				p.active = false
 				p.returnHeroes = false
 				p.questRow = image.Point{}
@@ -529,6 +533,17 @@ func (p *mercenaryPlanner) action(now time.Time) (gameAction, bool) {
 	return a, false
 }
 
+func (p *mercenaryPlanner) scrollRejected(now time.Time) {
+	p.roster = nil
+	p.latest = mercenaryObservation{}
+	p.nextScan = now.Add(listScrollSettle)
+	if p.scrollRetried {
+		p.aborting, p.collectOnly = true, false
+		fmt.Println("mercenary scroll interrupted again; returning to Heroes until the next check")
+	}
+	p.scrollRetried = true
+}
+
 func (p *mercenaryPlanner) sent(a gameAction, now time.Time) {
 	prompt := p.latest.recovery
 	p.choice = nil
@@ -599,11 +614,24 @@ func mercenaryPoint(b image.Rectangle, x, y int) image.Point {
 	return b.Min.Add(image.Pt(b.Dx()*x/1000, b.Dy()*y/1000))
 }
 
+func (cmd mercenaryCommand) scroll() bool {
+	return cmd.step == scrollMercenariesTop || cmd.step == scrollMercenariesBottom
+}
+
 // Recheck the clickable region against the latest frame. OCR may finish after
 // several captures; a user click or popup change must invalidate its decision.
 func mercenaryActionStable(a gameAction, current gameFrame) bool {
 	if a.frame.context != current.context {
 		return false
+	}
+	if a.mercenary.scroll() {
+		// Cached rows can be attached to a newer capture after a manual scroll.
+		if current.image == nil {
+			return false
+		}
+		thumb, found, top, bottom := mercenaryScrollbar(current.image)
+		return found && !(top && a.mercenary.step == scrollMercenariesTop || bottom && a.mercenary.step == scrollMercenariesBottom) &&
+			thumb.X == a.point.X && absDiff(thumb.Y, a.point.Y) <= max(2, current.context.bounds.Dy()/100)
 	}
 	if a.mercenary.step == openMercenaries {
 		// The tab stays fixed while its notification moves between captures.

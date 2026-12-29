@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -498,11 +499,46 @@ func TestInitialHeroesHUDWithoutProgressionControl(t *testing.T) {
 	}
 }
 
+func TestSaveWithForegroundGame(t *testing.T) {
+	menu := exportFixture(t, "save-menu.png", 1280)
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
+	now := time.Now()
+	f := gameFrame{id: 1, at: now, image: menu, context: gameContext{window: "game", known: true, saveMenu: true, bounds: menu.Bounds()}}
+	p.frame = f
+	p.export = saveExporter{active: true, requested: true, step: exportSave, window: "game"}
+	p.export.sent(gameAction{kind: handleExport, frame: f, export: &exportCommand{step: exportSave, before: exportSnapshot{}}}, now)
+	if runtime.GOOS != "darwin" {
+		if p.export.step != exportWaitForExplorer {
+			t.Fatal("Save must allow Explorer to open before restoring focus")
+		}
+		p.export.step = afterSave("darwin")
+	}
+	now = now.Add(2 * time.Second)
+	p.frame.id++
+	p.planExport(now)
+	if a, ok := p.nextAction(now); !ok || a.kind != handleExport || a.export.step != exportCloseMenu {
+		t.Fatal("foreground Save must proceed straight to the recognized close control")
+	}
+	// A temporary focus loss may resolve before the restore command runs.
+	p.frame.id++
+	p.frame.context.window = "!outside-game"
+	p.planExport(now)
+	if a, ok := p.nextAction(now); !ok || a.kind != handleExport || a.export.step != exportRestoreGame {
+		t.Fatal("missing restoration when a window did take focus")
+	}
+	p.frame.id++
+	p.frame.context.window = "game"
+	p.planExport(now)
+	if a, ok := p.nextAction(now); !ok || a.kind != handleExport || a.export.step != exportCloseMenu {
+		t.Fatal("spontaneous focus return left Save waiting on another focus change")
+	}
+}
+
 func TestExportWaitsForDelayedExplorer(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
 	p.frame = testPipelineFrame()
 	p.layout = p.frame.layout
-	p.export = saveExporter{active: true, requested: true, step: exportRestoreGame, window: p.frame.context.window, deadline: time.Now().Add(time.Second)}
+	p.export = saveExporter{active: true, requested: true, step: afterSave("windows"), window: p.frame.context.window, deadline: time.Now().Add(time.Second)}
 	now := time.Now()
 	p.planExport(now)
 	if len(p.queue) != 0 {

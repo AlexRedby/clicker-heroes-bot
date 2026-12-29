@@ -3,8 +3,11 @@ package bot
 import (
 	"context"
 	"image"
+	"image/color"
 	"strconv"
 	"strings"
+
+	"clicker-heroes-bot/internal/vision"
 )
 
 // Official client 6144 bulk entry (WASM 27529) calls the chain buyer (27528),
@@ -69,8 +72,47 @@ func clickHeroUpgrades(ctx context.Context, input heroInput, point image.Point) 
 	return clickHeroModified(ctx, input, point, "")
 }
 
-// A disabled footer still identifies a completed upgrade check; no click is needed.
+// The footer template records the light lettering and dark outline. Map both
+// the active and disabled fill colors to the same neutral gray.
+type heroFooterContrast struct {
+	image.Image
+}
+
+func (s heroFooterContrast) At(x, y int) color.Color {
+	r, g, b := rgb(s.Image.At(x, y))
+	low, high := min(r, g, b), max(r, g, b)
+	switch {
+	case high < 60:
+		return color.Gray{Y: 0}
+	case low > 155 && high-low < 25:
+		return color.Gray{Y: 255}
+	default:
+		return color.Gray{Y: 128}
+	}
+}
+
+// The assigned hand covers the right half of the button. Use its visible
+// left edge and caption to verify the footer on the same row as the hand.
+func heroFooterClicker(screen image.Image) bool {
+	if !heroQuantityBarPresent(screen) {
+		return false
+	}
+	hand, found, err := vision.FindControl(screen, image.Rect(463, 270, 509, 708), image.Pt(33, 24), "ui/autoclicker-assigned.png")
+	if err != nil || !found {
+		return false
+	}
+	b := screen.Bounds()
+	y := (hand.Min.Y + hand.Dy()/2 - b.Min.Y) * 720 / b.Dy()
+	found, err = vision.MatchSmoothedControl(heroFooterContrast{screen}, image.Rect(343, y-18, 425, y+18), "ui/hero-upgrade-footer-left.png")
+	return err == nil && found
+}
+
+// A disabled footer has a placement target. An assigned clicker covers the
+// caption and proves the list end, but supplies no target for either action.
 func readHeroUpgradeFooter(ctx context.Context, screen image.Image) (image.Point, bool, bool, error) {
+	if heroFooterClicker(screen) {
+		return image.Point{}, true, false, nil
+	}
 	point, available, err := readHeroUpgradeButton(ctx, screen)
 	if err != nil || available {
 		return point, available, available, err

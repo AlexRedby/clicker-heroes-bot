@@ -48,7 +48,7 @@ func readGildRedistribution(ctx context.Context, frame gameFrame, target ancient
 		return u, err
 	}
 	u.close = point
-	found, err = vision.MatchControl(s, image.Rect(1120, 493, 1142, 516), "gilds/scroll-down.png")
+	found, err = vision.MatchControl(s, gildRosterDownRegion, "gilds/scroll-down.png")
 	if err != nil {
 		return u, err
 	}

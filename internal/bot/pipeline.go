@@ -267,6 +267,7 @@ type gamePipeline struct {
 	settleUntil                                         time.Time
 	diagnostics                                         chan heroDiagnostic
 	progressionJobs                                     chan analysisJob
+	progressionJobFrame                                 uint64
 	focusFallback                                       bool
 	heroJobFrame                                        uint64
 	mercenaryJobFrame                                   uint64
@@ -382,6 +383,19 @@ func readGameContext(screen image.Image, requireHUD bool) (gameContext, error) {
 	return c, err
 }
 
+func (p *gamePipeline) scheduleProgressionRead(now time.Time, ch chan analysisJob, job analysisJob, interval time.Duration) {
+	if ch == nil || p.progressionJobFrame != 0 || now.Before(p.nextProgression) || job.frame.id < p.barriers[progressionAnalysis] {
+		return
+	}
+	// A numeric read can outlast the poll interval. Only queue the next
+	// frame after its result, so a failed read cannot leave stale OCR behind.
+	if !job.modeOnly {
+		p.progressionJobFrame = job.frame.id
+	}
+	replaceJob(ch, job)
+	p.nextProgression = now.Add(interval)
+}
+
 func (p *gamePipeline) scheduleMercenaryRead(now time.Time, jobs []chan analysisJob) {
 	c := p.frame.context
 	if p.options.mercenaries && c.known && (c.heroes || c.mercenaries) && p.mercenary.needsRead(c) && p.mercenaryJobFrame == 0 && !now.Before(p.mercenary.nextScan) && !now.Before(p.nextMercenary) {
@@ -401,7 +415,10 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 	case autoClickerAnalysis:
 		out.clickerPool, out.err = p.readers.autoClickers(ctx, job.frame)
 		if out.err == nil && job.upgrades && out.clickerPool.known && out.clickerPool.available > 0 && out.clickerPool.total > 1 {
-			out.point, out.found, _, _ = readHeroUpgradeFooter(ctx, job.frame.image)
+			// A disabled button is still a placement target. A covered one
+			// has no target. Neither changes the independently read pool.
+			out.point, out.upgradesKnown, _, _ = readHeroUpgradeFooter(ctx, job.frame.image)
+			out.found = out.upgradesKnown && out.point != (image.Point{})
 		}
 	case relicAnalysis:
 		out.relic, out.err = readRelicObservation(ctx, job.frame, job.relicSnapshot, job.relicHover)
@@ -547,7 +564,7 @@ func (p *gamePipeline) reset(generation uint64) {
 	}
 	p.gild.interrupt()
 	p.gildJobFrame, p.nextGildRead = 0, time.Time{}
-	p.heroJobFrame = 0
+	p.heroJobFrame, p.progressionJobFrame = 0, 0
 	p.clickerJobFrame = 0
 	p.nextClickerRead = time.Time{}
 	p.clickers.interrupt()
@@ -780,6 +797,19 @@ func (p *gamePipeline) acknowledgeInput(ctx context.Context, done actionResult, 
 }
 
 func (p *gamePipeline) requirePostInputFrame(done actionResult) {
+	if done.action.kind == handleMercenary && errors.Is(done.err, errInputContext) &&
+		done.action.frame.generation == p.generation && done.action.frame.layout == p.layout {
+		switch done.action.mercenary.step {
+		case scrollMercenariesTop, scrollMercenariesBottom:
+			// A refused drag may have partially moved the list. A new capture
+			// alone would just put the cached roster on a newer frame.
+			p.mercenary.scrollRejected(time.Now())
+			p.barriers[mercenaryAnalysis] = p.frame.id + 1
+			p.state[mercenaryAnalysis] = observation{}
+			p.nextMercenary = time.Time{}
+			delete(p.queue, handleMercenary)
+		}
+	}
 	// Repeated monster and tree clicks have their own cadence. For other
 	// gestures, even an error may mean the UI changed. A late analysis must
 	// not dispatch another action before a post-settle frame is accepted.
@@ -950,7 +980,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			p.queue = make(map[actionKind]gameAction)
 			p.state = [analysisCount]observation{}
 			p.hero.interrupt()
-			p.heroJobFrame = 0
+			p.heroJobFrame, p.progressionJobFrame = 0, 0
 			p.skill.interrupt()
 			p.progression.invalidateCombat()
 			p.progression.pending = nil
@@ -1046,9 +1076,8 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 			}
 			return nil
 		}
-		if p.options.ascension && p.ascension.firstRun && c.heroes && !p.ascension.active && !now.Before(p.nextProgression) {
-			replaceJob(jobs[progressionAnalysis], analysisJob{frame: p.frame, zoneOnly: true})
-			p.nextProgression = now.Add(time.Second)
+		if p.options.ascension && p.ascension.firstRun && c.heroes && !p.ascension.active {
+			p.scheduleProgressionRead(now, jobs[progressionAnalysis], analysisJob{frame: p.frame, zoneOnly: true}, time.Second)
 		}
 		if !p.relic.active && p.startup != noStartup && p.startup != startupSave {
 			if bootstrapHeroes(c) {
@@ -1056,9 +1085,8 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 					p.heroJobFrame = p.frame.id
 					replaceJob(jobs[heroAnalysis], analysisJob{frame: p.frame, startup: p.startup, heroBefore: p.hero.before(), sweep: p.hero.sweep})
 				}
-				if p.options.progression && !(p.options.ascension && p.ascension.firstRun) && !now.Before(p.nextProgression) {
-					replaceJob(jobs[progressionAnalysis], analysisJob{frame: p.frame, modeOnly: true})
-					p.nextProgression = now.Add(300 * time.Millisecond)
+				if p.options.progression && !(p.options.ascension && p.ascension.firstRun) {
+					p.scheduleProgressionRead(now, jobs[progressionAnalysis], analysisJob{frame: p.frame, modeOnly: true}, 300*time.Millisecond)
 				}
 			}
 			return nil
@@ -1117,9 +1145,8 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time, jobs []chan a
 		if c.questDialog || c.mercenaryDialog {
 			return nil
 		}
-		if p.options.progression && p.progression.pending != nil && !now.Before(p.nextProgression) {
-			replaceJob(jobs[progressionAnalysis], analysisJob{frame: p.frame, modeOnly: true})
-			p.nextProgression = now.Add(150 * time.Millisecond)
+		if p.options.progression && p.progression.pending != nil {
+			p.scheduleProgressionRead(now, jobs[progressionAnalysis], analysisJob{frame: p.frame, modeOnly: true}, 150*time.Millisecond)
 		}
 		if p.options.skills || p.options.progression {
 			replaceJob(jobs[skillAnalysis], analysisJob{frame: p.frame})
@@ -1167,6 +1194,9 @@ func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Tim
 	if out.kind == autoClickerAnalysis && out.frame.id == p.clickerJobFrame {
 		p.clickerJobFrame = 0
 	}
+	if out.kind == progressionAnalysis && out.frame.id == p.progressionJobFrame {
+		p.progressionJobFrame = 0
+	}
 	if out.kind == heroAnalysis && out.frame.id == p.heroJobFrame {
 		p.heroJobFrame = 0
 	}
@@ -1188,6 +1218,18 @@ func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Tim
 		file.cleanup(ctx)
 	}
 	return err
+}
+
+// A timeout may be transient CPU contention. Retry once on a newer frame.
+// A successful observation or a layout reset clears the previous error.
+func (p *gamePipeline) readRetryDelay(out observation) time.Duration {
+	previous := p.state[out.kind].err
+	p.state[out.kind] = observation{err: out.err}
+	p.barriers[out.kind] = max(p.frame.id, out.frame.id) + 1
+	if previous == nil && errors.Is(out.err, context.DeadlineExceeded) {
+		return 2 * time.Second
+	}
+	return 30 * time.Second
 }
 
 func (p *gamePipeline) applyObservation(ctx context.Context, out observation, now time.Time) error {
@@ -1273,6 +1315,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 				}
 			}
 		}
+		p.observeFooterClicker(out)
 		p.state[autoClickerAnalysis] = out
 		p.checkTimelapsePool(out, now)
 		if out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked && p.clickers.pending == nil) {
@@ -1408,18 +1451,25 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			out.mercenary = mercenaryObservation{frame: out.frame, selected: -1}
 			fmt.Printf("mercenary panel unreadable: %v\n", out.err)
 		case heroAnalysis:
-			p.state[heroAnalysis] = observation{}
 			if p.hero.pending == nil {
 				hero := out.hero
 				hero.frame = out.frame
-				p.hero.readFailed(out.err, hero, now)
+				p.hero.readFailed(out.err, hero, now, p.readRetryDelay(out))
+				if out.upgrades {
+					p.nextUpgrades = p.hero.nextScan
+				}
+				delete(p.queue, buyHero)
+				delete(p.queue, buyHeroUpgrades)
 				return nil
 			}
 		case progressionAnalysis:
 			p.ascension.invalidate()
 			p.progression.invalidateCombat()
-			p.nextProgression = now.Add(30 * time.Second)
-			fmt.Printf("progression numbers unreadable: %v; retrying in 30s\n", out.err)
+			p.progression.wantAction = false
+			delete(p.queue, enableProgression)
+			delay := p.readRetryDelay(out)
+			p.nextProgression = now.Add(delay)
+			fmt.Printf("progression numbers unreadable: %v; retrying in %s\n", out.err, delay)
 			return nil
 		default:
 			return out.err
@@ -1433,6 +1483,12 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 			p.ascension.firstRun = false
 			p.skill.reset()
 		}
+	}
+	if out.kind == heroAnalysis && !p.observeFooterClicker(out) {
+		// The clicker moved while the worker was reading the footer.
+		p.metrics.dropped++
+		p.nextUpgrades = time.Time{}
+		return nil
 	}
 	p.state[out.kind] = out
 	switch out.kind {
@@ -1460,13 +1516,8 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 				fmt.Printf("saved skill failure screenshot: %s\n", path)
 			}
 		}
-		if p.options.progression && !(p.options.ascension && p.ascension.firstRun) && p.progression.pending == nil && !now.Before(p.nextProgression) && p.progressionJobs != nil {
-			replaceJob(p.progressionJobs, analysisJob{frame: out.frame, skills: out.skills, modeOnly: p.progression.pending != nil})
-			delay := 2 * time.Second
-			if p.progression.pending != nil {
-				delay = 150 * time.Millisecond
-			}
-			p.nextProgression = now.Add(delay)
+		if p.options.progression && !(p.options.ascension && p.ascension.firstRun) && p.progression.pending == nil {
+			p.scheduleProgressionRead(now, p.progressionJobs, analysisJob{frame: out.frame, skills: out.skills}, 2*time.Second)
 		}
 	case heroAnalysis:
 		if out.upgrades {
@@ -1595,6 +1646,11 @@ func (p *gamePipeline) plan(now time.Time) {
 		return
 	}
 	if p.planNavigation(now) {
+		return
+	}
+	// A gift may already be open when F8 starts the bot. Finish that
+	// transaction before startup waits for Heroes or opens Settings.
+	if (p.gild.active || p.startupCheck && p.frame.context.modal != noGiftModal) && p.planGilds(now) {
 		return
 	}
 	if p.options.achievements != nil {
@@ -1870,6 +1926,10 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 		if kind == handleMercenary {
 			if p.mercenary.pending != nil || p.mercenary.latest.frame.id != action.frame.id || !mercenaryActionStable(action, p.frame) {
 				delete(p.queue, kind)
+				if action.mercenary.scroll() && p.mercenary.pending == nil {
+					p.mercenary.roster = nil
+					p.barriers[mercenaryAnalysis] = p.frame.id
+				}
 				p.mercenary.latest = mercenaryObservation{}
 				p.mercenary.nextScan = now
 				p.nextMercenary = time.Time{}

@@ -68,8 +68,8 @@ func runBot(options pipelineOptions, duration time.Duration, stats bool) error {
 			robotgo.Scroll(0, -direction, 150)
 			return ctx.Err()
 		},
-		keyTap:    func(key string) error { return robotgo.KeyTap(key) },
-		keyToggle: func(key, state string) error { return robotgo.KeyToggle(key, state) },
+		keyTap:    gameKeyTap,
+		keyToggle: gameKeyToggle,
 		typeText:  func(text string) error { robotgo.TypeStr(text); return nil },
 		drag: func(from, to image.Point) error {
 			return runNativeDrag(ctx, from, to, robotDragInput(moveAt, mousePoint, nil, nil))

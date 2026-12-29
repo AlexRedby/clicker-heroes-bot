@@ -82,7 +82,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 			p.state = [analysisCount]observation{}
 			p.queue = make(map[actionKind]gameAction)
 			p.export.requested = p.options.export != nil && !p.startupExported
-			fmt.Println("startup: heroes and upgrades ready; continuing automation")
+			fmt.Println("startup: continuing automation")
 			return true
 		}
 		if p.options.progression && !progress.progression.Enabled && p.progression.pending == nil && !now.Before(p.progression.nextAttempt) {
@@ -147,7 +147,7 @@ func (p *gamePipeline) finishStartupUpgradePass(now time.Time) {
 	}
 	p.clickerFooterUntil = time.Time{}
 	p.startup = startupProgression
-	fmt.Println("startup: upgrades handled; waiting for progression")
+	fmt.Println("startup: waiting for progression")
 	p.startupDeadline = time.Time{}
 	p.state[progressionAnalysis] = observation{}
 	p.barriers[progressionAnalysis] = p.frame.id + 1

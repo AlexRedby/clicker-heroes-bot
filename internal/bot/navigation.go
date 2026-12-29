@@ -176,7 +176,7 @@ func navigationControl(f gameFrame, step navigationStep) (image.Point, bool, err
 		}
 	case navigationGildRoster:
 		if c.modal == gildRosterModal {
-			region = image.Rect(1137, 27, 1161, 51)
+			region = gildRosterCloseRegion
 		}
 	case navigationHeroes:
 		if gameScreenVisible(c) && !c.heroes {
@@ -285,7 +285,9 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		if p.gildMoving && p.gildMove.active && c.modal == gildRosterModal {
 			return false
 		}
-		if p.options.gilds && (p.gild.active || c.modal == gildChestModal || c.modal == gildRewardModal) && (p.gild.deadline.IsZero() || now.Before(p.gild.deadline)) && p.gild.attempts < 3 {
+		// Once setup has started, it owns the queue. Dismiss an unexpected
+		// gift there through navigation instead of waiting for the collector.
+		if p.options.gilds && p.startup == noStartup && (p.gild.active || c.modal == gildChestModal || c.modal == gildRewardModal) && (p.gild.deadline.IsZero() || now.Before(p.gild.deadline)) && p.gild.attempts < 3 {
 			return false
 		}
 		p.gild = gildCollector{nextCheck: now.Add(time.Minute)}

@@ -11,6 +11,133 @@ import (
 	"time"
 )
 
+func TestPipelineOCRTimeoutRetriesFreshFrameOnce(t *testing.T) {
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, progression: true})
+	p.frame = testPipelineFrame()
+	p.frame.context.heroes, p.layout, p.startupCheck = true, p.frame.layout, false
+	now := p.frame.at
+	accept := func(kind analysisKind, err error) time.Duration {
+		t.Helper()
+		p.frame.id++
+		p.frame.at = now
+		out := observation{kind: kind, frame: p.frame, hero: heroObservation{frame: p.frame}, err: err}
+		if e := p.accept(t.Context(), out, now); e != nil {
+			t.Fatal(e)
+		}
+		next := p.nextProgression
+		if kind == heroAnalysis {
+			next = p.hero.nextScan
+		}
+		if err != nil && (p.state[kind].frame.id != 0 || p.barriers[kind] <= p.frame.id) {
+			t.Fatalf("failed %v result allowed a stale read", kind)
+		}
+		return next.Sub(now)
+	}
+	timeout := errors.Join(errors.New("hero gold"), context.DeadlineExceeded)
+	p.progression.wantAction = true
+	p.queue[enableProgression] = gameAction{kind: enableProgression, frame: p.frame}
+	p.queue[buyHero] = gameAction{kind: buyHero, frame: p.frame}
+	for _, kind := range []analysisKind{heroAnalysis, progressionAnalysis} {
+		if delay := accept(kind, timeout); delay != 2*time.Second {
+			t.Fatalf("first %v timeout delayed by %s", kind, delay)
+		}
+	}
+	if len(p.queue) != 0 || p.progression.wantAction || p.hero.latest.frame.id != 0 {
+		t.Fatal("actions survived a failed read")
+	}
+	now = now.Add(2 * time.Second)
+	for _, kind := range []analysisKind{heroAnalysis, progressionAnalysis} {
+		if delay := accept(kind, timeout); delay != 30*time.Second {
+			t.Fatalf("repeated %v timeout delayed by %s", kind, delay)
+		}
+		now = now.Add(30 * time.Second)
+		accept(kind, nil)
+		if delay := accept(kind, timeout); delay != 2*time.Second {
+			t.Fatalf("retry not restored after successful %v read: %s", kind, delay)
+		}
+		now = now.Add(2 * time.Second)
+		if delay := accept(kind, errUnreadableGameNumber); delay != 30*time.Second {
+			t.Fatalf("invalid number used a short timeout retry for %v", kind)
+		}
+	}
+}
+
+func TestPipelineTimeoutReschedulesSameRead(t *testing.T) {
+	f := testPipelineFrame()
+	f.context.heroes = true
+	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return f.image, nil }},
+		pipelineReaders{context: func(image.Image) (gameContext, error) { return f.context, nil }},
+		pipelineOptions{heroes: true, progression: true, fishInterval: time.Second})
+	p.startupCheck = false
+	jobs := make([]chan analysisJob, analysisCount)
+	for i := range jobs {
+		jobs[i] = make(chan analysisJob, 1)
+	}
+	capture := func(now time.Time) {
+		t.Helper()
+		if err := p.capture(t.Context(), now, jobs); err != nil {
+			t.Fatal(err)
+		}
+		if len(jobs[skillAnalysis]) == 0 {
+			t.Fatal("missing shared skill frame")
+		}
+		skill := <-jobs[skillAnalysis]
+		if err := p.accept(t.Context(), observation{kind: skillAnalysis, frame: skill.frame}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := f.at
+	capture(now)
+	if len(jobs[heroAnalysis]) == 0 || len(jobs[progressionAnalysis]) == 0 {
+		t.Fatal("initial reads not scheduled")
+	}
+	hero, zone := <-jobs[heroAnalysis], <-jobs[progressionAnalysis]
+	if !hero.upgrades || zone.modeOnly {
+		t.Fatal("expected ordinary upgrade and numeric zone reads")
+	}
+	capture(now.Add(2500 * time.Millisecond))
+	if len(jobs[progressionAnalysis]) != 0 {
+		t.Error("queued duplicate zone OCR while the worker was busy")
+	}
+	now = now.Add(3 * time.Second)
+	for _, out := range []observation{
+		{kind: heroAnalysis, frame: hero.frame, upgrades: true, err: context.DeadlineExceeded},
+		{kind: progressionAnalysis, frame: zone.frame, err: context.DeadlineExceeded},
+	} {
+		if err := p.accept(t.Context(), out, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture(now.Add(time.Second))
+	if len(jobs[heroAnalysis]) != 0 || len(jobs[progressionAnalysis]) != 0 {
+		t.Error("scheduled OCR before the retry delay")
+	}
+	capture(now.Add(2 * time.Second))
+	if len(jobs[heroAnalysis]) == 0 || len(jobs[progressionAnalysis]) == 0 {
+		t.Fatal("missing fresh retry")
+	}
+	hero, zone = <-jobs[heroAnalysis], <-jobs[progressionAnalysis]
+	if !hero.upgrades || zone.modeOnly || hero.frame.id != p.frame.id || zone.frame.id != p.frame.id {
+		t.Fatalf("wrong retry job: upgrades=%v modeOnly=%v hero=%d zone=%d now=%d", hero.upgrades, zone.modeOnly, hero.frame.id, zone.frame.id, p.frame.id)
+	}
+	// Discard the outstanding retry on F8. A late reply cannot mark the
+	// next session as timed out or release a job from its new generation.
+	p.controls.toggle()
+	p.controls.toggle()
+	p.reset(p.controls.snapshot())
+	capture(now.Add(3 * time.Second))
+	if len(jobs[progressionAnalysis]) != 1 {
+		t.Fatal("a cancelled zone read blocked the next run")
+	}
+	fresh := <-jobs[progressionAnalysis]
+	if err := p.accept(t.Context(), observation{kind: progressionAnalysis, frame: zone.frame, err: context.DeadlineExceeded}, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.frame.generation == zone.frame.generation || p.progressionJobFrame != fresh.frame.id || p.state[progressionAnalysis].err != nil {
+		t.Fatal("late timeout affected the new read after resume")
+	}
+}
+
 func TestHeroUnreadableDiagnosticsUseSharedFrame(t *testing.T) {
 	screen := loadTestImage(t, "../../testdata/hero-startup-gold.png")
 	now := time.Now()

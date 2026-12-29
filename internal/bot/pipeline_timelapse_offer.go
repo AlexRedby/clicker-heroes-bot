@@ -248,7 +248,7 @@ func (p *gamePipeline) timelapseOfferActionCurrent(a gameAction, now time.Time) 
 // A newer HUD frame can arrive while OCR runs. Compare the same zone label
 // before using its reading to open the store.
 func sameOfferZone(before, after image.Image) bool {
-	return before != nil && sameGameText(before, after, progressionZoneRegion(before), -150)
+	return before != nil && sameGameText(before, after, progressionZoneRegion(before), zoneWhiteThreshold)
 }
 
 // A late frame can invalidate the wallet or pool independently of the price.

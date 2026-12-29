@@ -615,6 +615,89 @@ func TestMercenaryConfirmationNeedsFreshMatchingSelection(t *testing.T) {
 	}
 }
 
+func TestMercenaryLateScrollRejectionAfterPause(t *testing.T) {
+	fresh := false
+	p := newGamePipeline(&pauseControl{}, heroInput{afterInput: func() { fresh = true }}, pipelineReaders{}, pipelineOptions{mercenaries: true})
+	a := gameAction{kind: handleMercenary, frame: p.frame, mercenary: mercenaryCommand{step: scrollMercenariesTop}}
+	p.reset(p.generation + 1)
+	p.requirePostInputFrame(actionResult{action: a, err: errInputContext})
+	if p.mercenary.scrollRetried || !fresh || !p.awaitingFrame {
+		t.Fatal("late input must refresh the capture without consuming a retry in the new session")
+	}
+}
+
+func TestMercenaryCachedScrollRequiresCurrentThumb(t *testing.T) {
+	bottom := loadTestImage(t, "../../testdata/mercenary-bottom-idle.png")
+	top := loadTestImage(t, "../../testdata/mercenary-mixed-roster.png")
+	f := gameFrame{id: 1, image: bottom, at: time.Now(), context: gameContext{known: true, mercenaries: true, bounds: bottom.Bounds()}}
+	thumb, found, _, atEnd := mercenaryScrollbar(bottom)
+	if !found || !atEnd || top.Bounds() != bottom.Bounds() {
+		t.Fatal("expected matching roster viewports and a bottom scrollbar")
+	}
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{mercenaries: true})
+	p.mercenary.observe(mercenaryObservation{frame: f, readable: true, thumb: thumb, thumbFound: true, bottom: true}, f.at)
+	p.frame = f
+	p.frame.id++
+	p.frame.image = top
+	p.mercenary.captured(p.frame, f.at)
+	a, ok := p.mercenary.action(f.at)
+	if !ok || a.mercenary.step != scrollMercenariesTop || !mercenaryActionStable(a, f) {
+		t.Fatal("expected scroll on the original roster")
+	}
+	p.enqueue(a, f.at)
+	if _, ok := p.nextAction(f.at); ok || !p.mercenary.needsRead(f.context) || p.mercenary.scrollRetried {
+		t.Fatal("movement must invalidate cached coordinates without consuming an input retry")
+	}
+}
+
+func TestMercenaryRejectedScrollRefreshesRoster(t *testing.T) {
+	now := time.Now()
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{mercenaries: true, windowed: true})
+	f := gameFrame{id: 1, layout: 1, at: now, context: gameContext{known: true, mercenaries: true, bounds: image.Rect(0, 0, 2560, 1440)}}
+	p.frame, p.layout = f, 1
+	read := func(y int) gameAction {
+		t.Helper()
+		o := mercenaryObservation{frame: f, readable: true, thumbFound: true, bottom: true, thumb: image.Pt(1172, y)}
+		p.mercenary.observe(o, now)
+		a, ok := p.mercenary.action(now)
+		if !ok {
+			t.Fatal("missing roster decision")
+		}
+		return a
+	}
+	reject := func(a gameAction) {
+		t.Helper()
+		p.requirePostInputFrame(actionResult{action: a, err: errInputContext})
+		now = now.Add(time.Second)
+		f.id++
+		f.at = now
+		p.frame = f
+		p.mercenary.captured(f, now)
+		if _, ok := p.mercenary.action(now); ok || !p.mercenary.needsRead(f.context) {
+			t.Fatal("rejected drag reused cached coordinates on a newer frame")
+		}
+		if err := p.accept(t.Context(), observation{kind: mercenaryAnalysis, frame: a.frame, mercenary: mercenaryObservation{frame: a.frame, readable: true, top: true}}, now); err != nil {
+			t.Fatal(err)
+		}
+		if p.mercenary.roster != nil {
+			t.Fatal("late pre-drag OCR replaced fresh roster")
+		}
+	}
+	first := read(910)
+	if first.mercenary.step != scrollMercenariesTop {
+		t.Fatal("expected top scroll")
+	}
+	reject(first)
+	retry := read(970)
+	if retry.mercenary.step != scrollMercenariesTop || retry.point.Y != 970 {
+		t.Fatal("retry did not use the newly observed thumb")
+	}
+	reject(retry)
+	if got := read(970); got.mercenary.step != returnToHeroes {
+		t.Fatalf("repeated rejection kept scrolling: %v", got.mercenary.step)
+	}
+}
+
 func TestMercenaryScrollContextFlickerDoesNotRestartVisit(t *testing.T) {
 	ctx, now := context.Background(), time.Now()
 	im := loadTestImage(t, "../../testdata/mercenary-bottom-idle.png")

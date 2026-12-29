@@ -100,7 +100,7 @@ func readStartupHeroObservation(ctx context.Context, frame gameFrame, _ heroRead
 		}
 	}
 	clippedTop := false
-	for _, r := range rows {
+	for i, r := range rows {
 		y := r.button.Y
 		if out.sweep.y != 0 && y > out.sweep.y+b.Dy()/20 {
 			continue
@@ -140,7 +140,11 @@ func readStartupHeroObservation(ctx context.Context, frame gameFrame, _ heroRead
 			if !owned {
 				out.sweep.maxPending = false
 			}
-			if locked || !owned && r.available {
+			// Ordinary progression revisits the latest hero as gold arrives.
+			// Its locked tile after MAX does not require another full sweep.
+			latest := owned && !r.available && out.bottom && i == 1 && !rows[0].available &&
+				rows[0].kind == heroButtonHire && heroRowUnowned(frame.image, rows[0].button.Y)
+			if locked && !latest || !owned && r.available {
 				out.sweep.needsLevels = true
 				if out.sweep.retry == 0 {
 					out.sweep.retry = 1

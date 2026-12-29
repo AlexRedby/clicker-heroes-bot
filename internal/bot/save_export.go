@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"runtime"
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
@@ -79,13 +80,14 @@ type exportStep uint8
 const (
 	exportOpenMenu exportStep = iota
 	exportSave
+	exportWaitForExplorer
 	exportRestoreGame
 	exportCloseMenu
 	exportReadFile
 )
 
 func (step exportStep) String() string {
-	return [...]string{"open menu", "Save", "restore game focus", "close menu", "read fresh export"}[step]
+	return [...]string{"open menu", "Save", "wait for Explorer", "restore game focus", "close menu", "read fresh export"}[step]
 }
 
 type exportCommand struct {
@@ -154,9 +156,17 @@ type saveExporter struct {
 	cancel                     context.CancelFunc
 }
 
+func afterSave(platform string) exportStep {
+	// Steam on macOS writes the export without opening a Finder window.
+	if platform == "darwin" {
+		return exportCloseMenu
+	}
+	return exportWaitForExplorer
+}
+
 // An acknowledged Save still owns its menu while suspended across F8.
 func (e *saveExporter) ownsFocusHandoff() bool {
-	return (e.active || e.requested && e.before != nil) && (e.step == exportRestoreGame || e.step == exportCloseMenu)
+	return (e.active || e.requested && e.before != nil) && e.step >= exportWaitForExplorer && e.step < exportReadFile
 }
 
 func (e *saveExporter) interrupt() {
@@ -173,7 +183,7 @@ func (e *saveExporter) suspend() {
 	step, window, before, reason := e.step, e.window, e.before, e.reason
 	e.interrupt()
 	e.reason = reason
-	if step >= exportRestoreGame && step < exportReadFile && before != nil {
+	if step >= exportWaitForExplorer && step < exportReadFile && before != nil {
 		e.step, e.window, e.before = exportCloseMenu, window, before
 	} else {
 		e.step = exportOpenMenu
@@ -279,8 +289,14 @@ func (p *gamePipeline) planExport(now time.Time) bool {
 	c := p.frame.context
 	// Save opens Explorer asynchronously. Restoring focus before it opens
 	// would let its later activation steal focus during the purchase batch.
-	if e.step == exportRestoreGame && c.window == e.window {
-		return true
+	if e.step == exportWaitForExplorer {
+		if c.window == e.window {
+			return true
+		}
+		e.step = exportRestoreGame
+	} else if e.step == exportRestoreGame && c.window == e.window {
+		// The game recovered focus before the queued restore ran.
+		e.step = exportCloseMenu
 	}
 	if c.window != e.window && e.step != exportRestoreGame && e.step != exportCloseMenu {
 		p.exportFailed(fmt.Errorf("game window changed"))
@@ -345,7 +361,7 @@ func (e *saveExporter) sent(a gameAction, now time.Time) {
 	case exportSave:
 		e.deadline = now.Add(20 * time.Second)
 		e.before, e.saveGeneration = a.export.before, a.frame.generation
-		e.step, e.waiting = exportRestoreGame, false
+		e.step, e.waiting = afterSave(runtime.GOOS), false
 	case exportRestoreGame:
 		e.step, e.waiting = exportCloseMenu, false
 	}

@@ -18,6 +18,11 @@ const (
 	unknownGiftModal
 )
 
+var (
+	gildRosterCloseRegion = image.Rect(1137, 27, 1161, 51)
+	gildRosterDownRegion  = image.Rect(1120, 493, 1142, 516)
+)
+
 func readGiftModal(screen image.Image) (giftModal, error) {
 	if screen.Bounds().Dx() < 500 || screen.Bounds().Dy() < 360 {
 		return noGiftModal, nil
@@ -48,7 +53,15 @@ func readGiftModal(screen image.Image) (giftModal, error) {
 	}
 	if giftPanel {
 		// The title wraps differently and the chest animates; use the fixed prompt.
-		prompt, err := vision.MatchControl(screen, image.Rect(560, 504, 720, 530), "gilds/click-to-open.png")
+		region := image.Rect(560, 504, 720, 530)
+		const promptAsset = "gilds/click-to-open.png"
+		prompt, err := vision.MatchControl(screen, region, promptAsset)
+		if !prompt && err == nil {
+			// Native font rounding can shrink the caption by 2% without
+			// changing the panel size or the location of the chest.
+			size := vision.Rect(screen, region).Size()
+			prompt, err = vision.MatchTrimmedControl(screen, region, promptAsset, size.Div(50))
+		}
 		if err != nil || prompt {
 			return gildChestModal, err
 		}
@@ -58,6 +71,14 @@ func readGiftModal(screen image.Image) (giftModal, error) {
 		}
 	}
 	found, err := vision.MatchControl(screen, image.Rect(293, 54, 408, 71), "gilds/roster-title.png")
+	if !found && err == nil && rosterPanel {
+		// Native font metrics can shift the centered title. In that case
+		// require both fixed controls on the roster panel.
+		found, err = vision.MatchControl(screen, gildRosterCloseRegion, "gilds/close.png")
+		if found && err == nil {
+			found, err = vision.MatchControl(screen, gildRosterDownRegion, "gilds/scroll-down.png")
+		}
+	}
 	if found {
 		return gildRosterModal, err
 	}
@@ -76,14 +97,14 @@ func gildActionPoint(frame gameFrame) (image.Point, bool, error) {
 		return r.Min.Add(r.Size().Div(2)), true, nil
 	case gildRewardModal:
 		region, name = image.Rect(891, 534, 984, 579), "gilds/open-all.png"
-		found, err := vision.MatchControl(frame.image, region, name)
+		found, err := vision.MatchSmoothedControl(frame.image, region, name)
 		if found || err != nil {
 			return vision.Rect(frame.image, region).Min.Add(vision.Rect(frame.image, region).Size().Div(2)), found, err
 		}
 		// One or two pending gifts may have no Open All; finish via the visible close button.
 		region, name = image.Rect(982, 116, 1006, 140), "gilds/close.png"
 	case gildRosterModal:
-		region, name = image.Rect(1137, 27, 1161, 51), "gilds/close.png"
+		region, name = gildRosterCloseRegion, "gilds/close.png"
 	default:
 		return image.Point{}, false, nil
 	}

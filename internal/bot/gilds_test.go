@@ -94,6 +94,31 @@ func TestGildScreenshotWorkflow(t *testing.T) {
 	}
 }
 
+func TestGildRosterWithShiftedTitle(t *testing.T) {
+	src := gildFixture(t, "roster")
+	blank := image.NewUniform(src.At(140, 70))
+	for _, missing := range []image.Rectangle{{}, image.Rect(1116, 489, 1146, 520), image.Rect(1120, 12, 1180, 65)} {
+		screen := image.NewRGBA(src.Bounds())
+		draw.Draw(screen, screen.Bounds(), src, image.Point{}, draw.Src)
+		draw.Draw(screen, image.Rect(275, 50, 1000, 109), blank, image.Point{}, draw.Src)
+		draw.Draw(screen, missing, blank, image.Point{}, draw.Src)
+		c := viewportContext(screen)
+		if !missing.Empty() {
+			if c.known || c.modal == gildRosterModal {
+				t.Fatalf("recognized roster with missing control %v: %+v", missing, c)
+			}
+			continue
+		}
+		if !c.known || c.modal != gildRosterModal {
+			t.Fatalf("missed roster with reflowed title: %+v", c)
+		}
+		point, found, err := gildActionPoint(gameFrame{image: screen, context: c})
+		if err != nil || !found || point != image.Pt(1149, 39) {
+			t.Fatalf("roster close = %v, %v, %v", point, found, err)
+		}
+	}
+}
+
 func TestGildDialogsIgnoreChangingTitle(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -126,6 +151,37 @@ func TestGildDialogsIgnoreChangingTitle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGildRewardCompactOpenAll(t *testing.T) {
+	src := gildFixture(t, "reward")
+	screen := image.NewRGBA(src.Bounds())
+	draw.Draw(screen, screen.Bounds(), src, image.Point{}, draw.Src)
+	// A slightly smaller caption must not make us close a batch as a single gift.
+	button := image.Rect(891, 534, 984, 579)
+	xdraw.CatmullRom.Scale(screen, button.Inset(1), src, button, draw.Src, nil)
+	point, found, err := gildActionPoint(gameFrame{image: screen, context: viewportContext(screen)})
+	if err != nil || !found || point != image.Pt(937, 556) {
+		t.Fatalf("Open All = %v, %v, %v", point, found, err)
+	}
+}
+
+func TestGildChestNarrowPrompt(t *testing.T) {
+	// Native text can be slightly narrower than the surrounding HUD.
+	src := exportFixture(t, "gild-chest-first-zone.png", 2560)
+	screen := image.NewRGBA(src.Bounds())
+	draw.Draw(screen, screen.Bounds(), src, src.Bounds().Min, draw.Src)
+	region := image.Rect(1120, 1008, 1440, 1060)
+	draw.Draw(screen, region, image.NewUniform(src.At(region.Min.X, region.Min.Y)), image.Point{}, draw.Src)
+	xdraw.CatmullRom.Scale(screen, image.Rect(1123, 1009, 1437, 1059), src, region, draw.Src, nil)
+	c := viewportContext(screen)
+	if !c.known || c.modal != gildChestModal {
+		t.Fatalf("missed the narrow chest prompt: %+v", c)
+	}
+	draw.Draw(screen, region, image.NewUniform(src.At(region.Min.X, region.Min.Y)), image.Point{}, draw.Src)
+	if viewportContext(screen).known {
+		t.Fatal("an unlabelled gift panel must not authorize input")
 	}
 }
 
@@ -218,6 +274,67 @@ func TestGildGiftOnBrightScenery(t *testing.T) {
 				t.Fatalf("empty bright scenery: found=%v err=%v", found, err)
 			}
 		})
+	}
+}
+
+func TestStartupRecoversGiftInterruptingSetup(t *testing.T) {
+	for _, step := range []startupPhase{startupSave, startupHeroes} {
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{
+			heroes: true, gilds: true, export: &saveExportOptions{dir: t.TempDir()},
+		})
+		p.startupCheck, p.startup = false, step
+		p.export.requested = step == startupSave
+		now := time.Now()
+		for i, name := range []string{"chest", "reward"} {
+			screen := gildFixture(t, name)
+			c, err := recognizedGame(screen)
+			if err != nil || !c.known {
+				t.Fatal(name, c, err)
+			}
+			p.frame = gameFrame{id: uint64(i + 1), at: now, image: screen, context: c}
+			p.plan(now)
+			a, ok := p.nextAction(now)
+			want := []navigationStep{navigationGildChest, navigationGildReward}[i]
+			if !ok || a.kind != navigateGame || a.navigation != want || p.startup != step || p.gild.active {
+				t.Fatalf("startup %d blocked by %s: action=%v navigation=%v ok=%v", step, name, a.kind, a.navigation, ok)
+			}
+			p.actionCompleted(actionResult{action: a, acted: true}, now)
+			now = now.Add(2 * time.Second)
+		}
+	}
+}
+
+func TestStartupFinishesOpenGildBeforeExport(t *testing.T) {
+	now := time.Now()
+	var screen image.Image
+	p := newGamePipeline(&pauseControl{}, heroInput{
+		capture: func() (image.Image, error) { return screen, nil },
+	}, pipelineReaders{context: recognizedGame, window: func() string { return "game" }}, pipelineOptions{
+		gilds: true, heroes: true, progression: true, gildInterval: time.Minute,
+		export: &saveExportOptions{dir: t.TempDir()},
+	})
+	jobs := make([]chan analysisJob, analysisCount)
+	for i := range jobs {
+		jobs[i] = make(chan analysisJob, 1)
+	}
+	for _, name := range []string{"chest", "reward", "roster", "hud"} {
+		screen = gildFixture(t, name)
+		if err := p.capture(t.Context(), now, jobs); err != nil {
+			t.Fatal(name, err)
+		}
+		p.plan(now)
+		a, ok := p.nextAction(now)
+		if name == "hud" {
+			if p.gild.active || p.startup != startupSave || !p.export.initialSetup || !ok || a.kind != handleExport || a.export.step != exportOpenMenu {
+				t.Fatalf("the gift blocked the initial export: active=%v startup=%v action=%v ok=%v", p.gild.active, p.startup, a.kind, ok)
+			}
+			return
+		}
+		if !ok || a.kind != collectGilds || !p.startupCheck || !p.export.requested || p.export.active {
+			t.Fatalf("%s: expected gift input before startup, got %v ok=%v", name, a.kind, ok)
+		}
+		p.actionCompleted(actionResult{action: a, acted: true}, now)
+		now = now.Add(2 * time.Second)
 	}
 }
 

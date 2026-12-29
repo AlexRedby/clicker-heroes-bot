@@ -23,6 +23,19 @@ func TestProgressionZoneOCRLabels(t *testing.T) {
 		{"Desert LVL 2109", 2109},
 		{"Drylands LviI 1984\n", 1984},
 		{"Forest ivI 42", 42},
+		{"Rocklands Lv1I922", 922},
+		{"Rocklands Lv1927", 927},
+		{"Rocklands Lvl1927", 1927},
+		{"Rocklands LvI1927", 1927},
+		{"Rocklands Lv11927", 1927},
+		{"Rocklands Lv1", 0},
+		{"Rocklands Lv10", 0},
+		{"Rocklands Lv1 927", 0},
+		{"Rocklands Lv1II927", 0},
+		{"Rocklands Lv1927 Lv1928", 0},
+		{"Rocklands notLv1927", 0},
+		{"o TundraLlvi2 03", 0},
+		{"o Tundralvl2 09", 0},
 		{"Desert 2109", 0},
 		{"Desert LVIL 0", 0},
 		{"Desert LVIL -2109", 0},
@@ -45,6 +58,22 @@ func TestProgressionZoneOCRLabels(t *testing.T) {
 	}
 }
 
+func TestProgressionZoneOnBrightScenery(t *testing.T) {
+	requireAncientOCR(t)
+	// At a lower white threshold the final 6 joins the snow at the crop
+	// boundary and is discarded, leaving the plausible but wrong zone 172.
+	label := loadTestImage(t, "../../testdata/zone-tundra.png")
+	screen := image.NewRGBA(image.Rect(0, 0, 3408, 1917))
+	region := progressionZoneRegion(screen)
+	if region.Size() != label.Bounds().Size() {
+		t.Fatalf("zone crop %v does not match fixture %v", region, label.Bounds())
+	}
+	draw.Draw(screen, region, label, label.Bounds().Min, draw.Src)
+	if zone, err := readProgressionZone(t.Context(), screen); err != nil || zone != 1726 {
+		t.Fatalf("Tundra: zone=%d, err=%v, want 1726", zone, err)
+	}
+}
+
 func TestCompactProgressionZone(t *testing.T) {
 	requireAncientOCR(t)
 	for _, tc := range []struct {
@@ -52,6 +81,7 @@ func TestCompactProgressionZone(t *testing.T) {
 		width, zone int
 	}{
 		{"hero-owned-disabled.png", 640, 5707},
+		{"hero-owned-disabled.png", 1920, 5707},
 		{"hero-panel-max.png", 640, 5595},
 		{"fish-over-scrollbar.png", 640, 8171},
 		{"hero-economy-x1.png", 960, 6344},

@@ -17,6 +17,10 @@ import (
 
 var zoneLabel = regexp.MustCompile(`(?i)[li]v[li]{1,2}\s*([0-9]+)\s*$`)
 
+// OCR can read the last letter of Lvl as 1, including a split 1I stroke.
+// Only accept that spelling as a separate label with an attached zone number.
+var digitZoneLabel = regexp.MustCompile(`(?i)^(?:[a-z]+[ \t]+)*[li]v1[li]?([1-9][0-9]*)$`)
+
 func progressionMode(screen image.Image) (known, enabled bool, err error) {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return false, false, nil
@@ -132,6 +136,10 @@ func progressionDamage(raw string) (float64, bool) {
 	return max(a, b), true
 }
 
+// Separate the white glyphs from bright scenery before removing components
+// touching the crop edge. Otherwise snow can erase an entire digit.
+const zoneWhiteThreshold = -220
+
 func progressionZoneRegion(screen image.Image) image.Rectangle {
 	b := screen.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -140,7 +148,7 @@ func progressionZoneRegion(screen image.Image) image.Rectangle {
 
 func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
 	region := progressionZoneRegion(screen)
-	scale, threshold := max(3, 8192/screen.Bounds().Dx()), -150
+	scale, threshold := max(3, 8192/screen.Bounds().Dx()), zoneWhiteThreshold
 	if screen.Bounds().Dx() < 1280 {
 		// Preserve the Lvl prefix and fine digit strokes before removing the scenery.
 		screen = scaleTextCrop(screen, region, region.Size().Mul(4))
@@ -150,9 +158,13 @@ func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	match := zoneLabel.FindStringSubmatch(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	match := zoneLabel.FindStringSubmatch(raw)
 	if match == nil {
-		return 0, fmt.Errorf("unreadable zone %q", strings.TrimSpace(raw))
+		match = digitZoneLabel.FindStringSubmatch(raw)
+	}
+	if match == nil {
+		return 0, fmt.Errorf("unreadable zone %q", raw)
 	}
 	zone, err := strconv.Atoi(match[1])
 	if err != nil || zone <= 0 {

@@ -837,6 +837,35 @@ func startupThumbAtTop(t *testing.T, screen image.Image) image.Image {
 	return startupShiftThumbBy(t, screen, b.Min.Y+b.Dy()*420/1000+height/2-thumb.Y)
 }
 
+func TestStartupLatestHeroLeavesLockedUpgradesToProgression(t *testing.T) {
+	f := startupFrame(t, "../../testdata/hero-nongilded-successor.jpg")
+	// A still-enabled MAX after two missed attempts has not spent the gold.
+	unconfirmed, err := readStartupHeroObservation(t.Context(), f, noStartupOCR(t), nil, startupSweep{bottom: true, boosted: true, y: 446, attempts: 2})
+	if err != nil || !unconfirmed.sweep.needsLevels || unconfirmed.sweep.retry != 1 {
+		t.Fatal("lost the retry for an unconfirmed MAX", err)
+	}
+	s := image.NewRGBA(f.image.Bounds())
+	draw.Draw(s, s.Bounds(), f.image, f.image.Bounds().Min, draw.Src)
+	// MAX spent the available gold. The latest hero still has a dark tile.
+	for y := 406; y < 486; y++ {
+		for x := 70; x < 179; x++ {
+			r, g, blue := rgb(s.At(x, y))
+			if blue > 150 && blue > r+40 && blue >= g-10 && g > 90 {
+				s.Set(x, y, color.RGBA{45, 60, 70, 255})
+			}
+		}
+	}
+	f.image = s
+	maxed := startupSweep{bottom: true, boosted: true, y: 446, attempts: 1}
+	out, err := readStartupHeroObservation(t.Context(), f, noStartupOCR(t), nil, maxed)
+	if err != nil || !out.bottom || !out.passiveReady || out.found || out.startupScroll.Y >= out.thumb.Y {
+		t.Fatalf("the initial pass must still check earlier heroes: %+v %v", out, err)
+	}
+	if out.sweep.needsLevels || out.sweep.retry != 0 {
+		t.Fatal("a disabled latest hero with a visible successor restarted the whole sweep")
+	}
+}
+
 func TestStartupUnavailableLatestMAXRequestsLaterRetry(t *testing.T) {
 	s := startupTranslatedCard(t, "../../testdata/hero-startup-cid-locked.png", 655, 900, true)
 	f := gameFrame{image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}

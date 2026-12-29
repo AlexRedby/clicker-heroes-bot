@@ -42,7 +42,7 @@ func bindNativeInput(ctx context.Context, base heroInput, g viewportGeometry, cu
 			return image.Point{}, err
 		}
 		if !visible(desktop) {
-			return image.Point{}, errInputContext
+			return image.Point{}, fmt.Errorf("%w: game window does not cover target %v", errInputContext, p)
 		}
 		return nativeMouseArgument(desktop)
 	}
@@ -70,7 +70,7 @@ func bindNativeInput(ctx context.Context, base heroInput, g viewportGeometry, cu
 			return fmt.Errorf("%w: native cursor %v did not reach %v", errInputContext, actual, want)
 		}
 		if actual != want && !visible(actual) {
-			return errInputContext
+			return fmt.Errorf("%w: game window does not cover cursor at %v", errInputContext, actual)
 		}
 		return nil
 	}

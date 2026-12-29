@@ -7,6 +7,8 @@ import (
 	"image/draw"
 	"testing"
 	"time"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 func TestClippedFooterNeedsEndScroll(t *testing.T) {
@@ -92,6 +94,164 @@ func TestOrdinaryFooterScrollAcknowledgement(t *testing.T) {
 	a, ok = p.nextAction(p.frame.at)
 	if !ok || a.kind != buyHeroUpgrades {
 		t.Fatal("fresh complete footer did not queue bulk upgrades", a.kind, ok)
+	}
+}
+
+func TestAssignedFooterPositionAndScale(t *testing.T) {
+	for _, w := range []int{1280, 1920, 2560, 3408} {
+		if !heroFooterClicker(exportFixture(t, "hero-scrollbar-before.png", w)) {
+			t.Errorf("missing assigned clicker at width %d", w)
+		}
+	}
+	for _, name := range []string{"hero-footer-clipped-bottom.png", "hero-panel-max.png", "hero-startup-zero.png"} {
+		if heroFooterClicker(exportFixture(t, name, 2560)) {
+			t.Errorf("%s unexpectedly had a footer clicker", name)
+		}
+	}
+}
+
+func TestAssignedFooterWithDisabledButton(t *testing.T) {
+	assigned := loadTestImage(t, "../../testdata/hero-scrollbar-before.png")
+	screen := compactCrop(assigned, assigned.Bounds())
+	button := image.Rect(686, 1300, 1059, 1374)
+	for y := button.Min.Y; y < button.Max.Y; y++ {
+		for x := button.Min.X; x < button.Max.X; x++ {
+			r, g, b := rgb(assigned.At(x, y))
+			if g > 100 && g > r+50 && g > b+50 {
+				screen.Set(x, y, color.Gray{Y: 60})
+			}
+		}
+	}
+	if !heroFooterClicker(screen) {
+		t.Fatal("disabled button hid an assigned footer clicker")
+	}
+}
+
+func TestShortListWithAssignedFooter(t *testing.T) {
+	f := startupFrame(t, "../../testdata/hero-post-transcension-start.png")
+	img := compactCrop(f.image, f.image.Bounds())
+	requireAncientOCR(t)
+	button, found, err := readHeroUpgradeButton(t.Context(), img)
+	if err != nil || !found {
+		t.Fatal("expected an upgrade button in the short list", err)
+	}
+	hand := image.Rect(938, 1312, 1004, 1360)
+	dest := hand.Add(image.Pt(0, button.Y-(hand.Min.Y+hand.Dy()/2)))
+	draw.Draw(img, dest, loadTestImage(t, "../../testdata/hero-scrollbar-before.png"), hand.Min, draw.Src)
+	for _, width := range []int{1280, 1920, 2560, 3408} {
+		scaled := image.NewRGBA(image.Rect(0, 0, width, width*img.Bounds().Dy()/img.Bounds().Dx()))
+		xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), img, img.Bounds(), draw.Src, nil)
+		if !heroFooterClicker(scaled) {
+			t.Errorf("missing assigned clicker on the short list at width %d", width)
+		}
+	}
+	occupied := f
+	occupied.image = img
+	out, err := readHeroObservation(t.Context(), occupied, noStartupOCR(t), nil)
+	if err != nil || !out.found || !out.bottom || out.thumbFound || out.footer != (image.Point{}) || !heroViewportStable(out, occupied) {
+		t.Fatalf("short list lost the visible hero with an assigned clicker, err=%v bottom=%v found=%v", err, out.bottom, out.found)
+	}
+	if heroViewportStable(out, f) {
+		t.Fatal("reused a covered footer after the clicker moved")
+	}
+}
+
+func TestAssignedFooterRequiresButtonOnSameRow(t *testing.T) {
+	assigned := loadTestImage(t, "../../testdata/hero-scrollbar-before.png")
+	hand := image.Rect(938, 1312, 1004, 1360)
+	t.Run("hero row", func(t *testing.T) {
+		short := loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
+		screen := compactCrop(short, short.Bounds())
+		draw.Draw(screen, hand.Add(image.Pt(0, -250)), assigned, hand.Min, draw.Src)
+		if heroFooterClicker(screen) {
+			t.Fatal("a hand above the visible footer proved an assignment")
+		}
+	})
+	t.Run("covered button", func(t *testing.T) {
+		screen := compactCrop(assigned, assigned.Bounds())
+		draw.Draw(screen, image.Rect(686, 1295, 854, 1377), image.Black, image.Point{}, draw.Src)
+		if heroFooterClicker(screen) {
+			t.Fatal("a hand and Gilded entry without the upgrade button proved an assignment")
+		}
+	})
+	t.Run("clipped button", func(t *testing.T) {
+		clipped := loadTestImage(t, "../../testdata/hero-footer-clipped-bottom.png")
+		screen := compactCrop(clipped, clipped.Bounds())
+		draw.Draw(screen, hand.Add(image.Pt(0, 78)), assigned, hand.Min, draw.Src)
+		if heroFooterClicker(screen) {
+			t.Fatal("a hand next to a clipped upgrade button proved an assignment")
+		}
+	})
+}
+
+func TestStaleOccupiedFooterDoesNotSkipPurchase(t *testing.T) {
+	requireAncientOCR(t)
+	f := startupFrame(t, "../../testdata/hero-scrollbar-before.png")
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
+	p.frame, p.startup, p.startupCheck = f, startupUpgrades, false
+	out := p.analyze(t.Context(), heroAnalysis, analysisJob{frame: f, startup: startupUpgrades})
+	p.frame.id++
+	p.frame.image = loadTestImage(t, "../../testdata/hero-startup-zero.png")
+	p.state[autoClickerAnalysis] = observation{frame: p.frame, clickerPool: autoClickerPool{known: true, total: 3}}
+	if err := p.accept(t.Context(), out, f.at); err != nil {
+		t.Fatal(err)
+	}
+	p.plan(f.at)
+	if p.startup != startupUpgrades || p.clickers.upgrades || p.state[heroAnalysis].frame.id != 0 {
+		t.Fatal("stale occupancy skipped a newly available upgrade")
+	}
+	out = p.analyze(t.Context(), heroAnalysis, analysisJob{frame: p.frame, startup: startupUpgrades})
+	if err := p.accept(t.Context(), out, f.at); err != nil {
+		t.Fatal(err)
+	}
+	p.plan(f.at)
+	if a, ok := p.nextAction(f.at); !ok || a.kind != buyHeroUpgrades {
+		t.Fatal("a fresh unobstructed upgrade button must allow a manual purchase")
+	}
+}
+
+func TestAutoClickerRecheckWithUnchangedPool(t *testing.T) {
+	f := startupFrame(t, "../../testdata/hero-scrollbar-before.png")
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
+	p.frame, p.startupCheck = f, false
+	pool := autoClickerPool{known: true, total: 3}
+	if err := p.accept(t.Context(), observation{kind: autoClickerAnalysis, frame: f, clickerPool: pool}, f.at); err != nil {
+		t.Fatal(err)
+	}
+	out := p.analyze(t.Context(), heroAnalysis, analysisJob{frame: f, upgrades: true})
+	if err := p.accept(t.Context(), out, f.at); err != nil || !p.clickers.upgrades {
+		t.Fatal("missing visible assignment", err)
+	}
+	f.id++
+	f.at = f.at.Add(5 * time.Minute)
+	f.image = loadTestImage(t, "../../testdata/hero-startup-zero.png")
+	p.frame = f
+	if err := p.accept(t.Context(), observation{kind: autoClickerAnalysis, frame: f, clickerPool: pool}, f.at); err != nil {
+		t.Fatal(err)
+	}
+	if p.clickers.upgrades {
+		t.Fatal("a 0/3 pool cannot prove a previous footer assignment still exists")
+	}
+}
+
+func TestStartupRecognizesAssignedFooter(t *testing.T) {
+	f := startupFrame(t, "../../testdata/hero-scrollbar-before.png")
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{heroes: noStartupOCR(t)}, pipelineOptions{heroes: true, autoClickers: true})
+	p.frame, p.startup, p.startupCheck, p.startupPassive = f, startupUpgrades, false, true
+	out := p.analyze(t.Context(), heroAnalysis, analysisJob{frame: f, startup: startupUpgrades})
+	if out.err != nil || !out.upgradesKnown || out.found || out.point != (image.Point{}) {
+		t.Fatalf("occupied footer should be known without a click target: known=%t found=%t point=%v err=%v", out.upgradesKnown, out.found, out.point, out.err)
+	}
+	if err := p.accept(t.Context(), out, f.at); err != nil {
+		t.Fatal(err)
+	}
+	p.plan(f.at)
+	if p.startup != startupProgression || len(p.queue) > 0 {
+		t.Fatal("occupied footer waited for the clicker pool or queued another click")
+	}
+	p.plan(f.at.Add(time.Second))
+	if p.startup != noStartup || p.controls.isPaused() {
+		t.Fatal("occupied footer stalled startup")
 	}
 }
 

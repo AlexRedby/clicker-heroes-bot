@@ -5,6 +5,27 @@ import (
 	"time"
 )
 
+// A known footer with no click target is covered by an assigned clicker.
+// A late observation must not complete startup after the clicker moved.
+func (p *gamePipeline) observeFooterClicker(out observation) bool {
+	if !out.upgradesKnown || out.point != (image.Point{}) {
+		return true
+	}
+	if out.frame.context != p.frame.context || out.frame.id != p.frame.id && !heroFooterClicker(p.frame.image) {
+		return false
+	}
+	if p.clickers.pending != nil {
+		return true
+	}
+	p.clickers.upgrades, p.clickers.footerAttempted = true, true
+	p.clickerFooterUntil = time.Time{}
+	delete(p.queue, buyHeroUpgrades)
+	if a, ok := p.queue[placeOwnedClicker]; ok && a.clicker.target == autoClickerUpgrades {
+		delete(p.queue, placeOwnedClicker)
+	}
+	return true
+}
+
 // Pool and footer recognition share ordinary captures; placement uses the common queue.
 func (p *gamePipeline) planAutoClickers(now time.Time) {
 	if !p.options.autoClickers || !bootstrapHeroes(p.frame.context) || p.export.active || p.ancient.active || p.ascension.active {

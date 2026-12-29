@@ -5,12 +5,58 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 )
+
+func TestFirstSteamExport(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Steam export directory")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "export")
+	if _, err := snapshotExports(dir); !os.IsNotExist(err) {
+		t.Fatal("missing game directory accepted")
+	}
+	if err := os.WriteFile(filepath.Join(root, "playerSaveData.txt"), []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshotExports(filepath.Join(root, "other")); !os.IsNotExist(err) {
+		t.Fatal("accepted incorrect export folder")
+	}
+	before, err := snapshotExports(dir)
+	if err != nil || before == nil || len(before) != 0 {
+		t.Fatal("expected a non-nil empty snapshot before first Save", err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatal("preflight created an export directory")
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshotExports(dir); !os.IsNotExist(err) {
+		t.Fatal("dangling link accepted as the first export directory")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "clickerHeroSave-new.txt"), []byte("first"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	f, err := readFreshExport(ctx, dir, before)
+	if err != nil || string(f.data) != "first" {
+		t.Fatal("missing newly created export", err)
+	}
+}
 
 func TestReadFreshExportIgnoresStaleAndFindsNew(t *testing.T) {
 	dir := t.TempDir()

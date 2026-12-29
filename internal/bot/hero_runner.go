@@ -82,15 +82,15 @@ func (p *heroRunner) obstructed(now time.Time) {
 	p.latest = heroObservation{}
 	p.nextScan = now.Add(5 * time.Second)
 }
-func (p *heroRunner) readFailed(err error, out heroObservation, now time.Time) {
+func (p *heroRunner) readFailed(err error, out heroObservation, now time.Time, delay time.Duration) {
 	if p.pending != nil && p.pending.action.kind == buyHero {
 		return
 	}
 	if message := err.Error(); message != p.lastReadError && (p.onDiagnostic == nil || p.onDiagnostic(heroDiagnostic{after: out, readError: err})) {
 		p.lastReadError = message
 	}
-	fmt.Printf("hero numbers unreadable: %v; retrying in 30s\n", err)
-	p.nextScan = now.Add(30 * time.Second)
+	fmt.Printf("hero numbers unreadable: %v; retrying in %s\n", err, delay)
+	p.nextScan = now.Add(delay)
 	p.latest = heroObservation{}
 }
 func readHeroObservation(ctx context.Context, frame gameFrame, read heroReaders, before *heroObservation) (heroObservation, error) {
@@ -172,8 +172,13 @@ func heroViewportStable(before heroObservation, current gameFrame) bool {
 	if before.startup {
 		return heroRowNameMatches(before.frame.image, current.image, before.button, before.button)
 	}
-	return before.bottom && before.footer != (image.Point{}) &&
-		heroUpgradeButtonStable(before.frame.image, current.image, before.footer)
+	if !before.bottom {
+		return false
+	}
+	if before.footer == (image.Point{}) {
+		return heroFooterClicker(current.image)
+	}
+	return heroUpgradeButtonStable(before.frame.image, current.image, before.footer)
 }
 
 func (p *heroRunner) observe(out heroObservation, fish observation, now time.Time) {

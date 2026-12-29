@@ -54,8 +54,8 @@ func MatchControl(screen image.Image, region image.Rectangle, name string) (bool
 	return matchControl(screen, region, name, image.Point{}, false)
 }
 
-// MatchTrimmedControl retries artwork that occupies one pixel less on a small
-// display. Apply the trim in capture pixels, keeping the search area fixed.
+// MatchTrimmedControl shrinks the reference by the given capture pixels
+// while keeping the search area fixed.
 func MatchTrimmedControl(screen image.Image, region image.Rectangle, name string, trim image.Point) (bool, error) {
 	return matchControl(screen, region, name, trim, false)
 }
