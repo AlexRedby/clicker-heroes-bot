@@ -160,8 +160,15 @@ func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bo
 // The initial request waits for the first Heroes frame. Until then an
 // already open gift can finish without competing with Save for the screen.
 func (p *gamePipeline) exportDue() bool {
-	return p.options.export != nil && p.export.requested &&
-		(p.export.active || p.prestige.exclusive() || p.startup == startupSave || p.startup == noStartup && !p.startupCheck)
+	if p.options.export == nil || !p.export.requested {
+		return false
+	}
+	// Equipment can change during setup. Verify the result before resuming
+	// hero setup or acting on a cached Ancient plan.
+	if p.relic.active && p.export.purpose == exportRelics {
+		return true
+	}
+	return p.export.active || p.prestige.exclusive() || p.startup == startupSave || p.startup == noStartup && !p.startupCheck
 }
 
 func (p *gamePipeline) exportOwnsUI() bool {
