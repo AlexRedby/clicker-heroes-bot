@@ -69,8 +69,10 @@ func saveMenu(screen image.Image) bool {
 
 type saveExportOptions struct {
 	dir, reserve, planOutput string
-	skillRate                float64
-	beyond8k                 bool
+	// A later export has its own source. The original run inputs remain protected.
+	baselinePath, goalsPath string
+	skillRate               float64
+	beyond8k                bool
 }
 
 type exportStep uint8

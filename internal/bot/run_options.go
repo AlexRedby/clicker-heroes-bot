@@ -58,6 +58,11 @@ func (c command) ancientPlan(ctx context.Context, path string) (ancientPlan, err
 // installing input hooks. Only -ancients-save authorizes a startup batch.
 func (c command) runOptions(ctx context.Context, stdout io.Writer) (pipelineOptions, error) {
 	options := c.run
+	if c.export.dir != "" || c.ancientSave != "" {
+		if err := c.export.checkPlanOutput(c.ancientSave); err != nil {
+			return options, err
+		}
+	}
 	if c.export.dir != "" {
 		if _, err := snapshotExports(c.export.dir); err != nil {
 			return options, fmt.Errorf("export directory: %w", err)

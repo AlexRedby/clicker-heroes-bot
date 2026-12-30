@@ -76,6 +76,9 @@ func parseCommand(flags *flag.FlagSet, args []string) (command, error) {
 		}
 	})
 	c.run.monster = c.mode == "run" && x && y
+	if c.mode == "run" {
+		c.export.baselinePath, c.export.goalsPath = c.inputs.save, c.goals
+	}
 	if !out && c.mode != "shot" {
 		c.output = ""
 	}

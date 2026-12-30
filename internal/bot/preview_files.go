@@ -73,6 +73,36 @@ func readPreviewScreenshot(path string) (image.Image, error) {
 	return screen, err
 }
 
+// Resolve both names and compare file identity for relative paths, symlinks
+// and hard links. A new output is valid even when it does not exist yet.
+func outputAliases(output, input string) (bool, error) {
+	target, err := filepath.Abs(output)
+	if err != nil {
+		return false, err
+	}
+	source, err := filepath.Abs(input)
+	if err != nil {
+		return false, err
+	}
+	if target == source {
+		return true, nil
+	}
+	// Stat the names used for I/O. Cleaning ".." across a symlink can
+	// otherwise point at a different file.
+	info, err := os.Stat(input)
+	if err != nil {
+		return false, err
+	}
+	out, err := os.Stat(output)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(info, out), nil
+}
+
 func writeReadOnlyPreview(ctx context.Context, preview any, output string, stdout io.Writer, inputs []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -93,17 +123,12 @@ func writeReadOnlyPreview(ctx context.Context, preview any, output string, stdou
 	if err != nil {
 		return err
 	}
-	targetInfo, _ := os.Stat(target)
 	for _, input := range inputs {
-		source, err := filepath.Abs(input)
+		same, err := outputAliases(target, input)
 		if err != nil {
 			return err
 		}
-		info, err := os.Stat(source)
-		if err != nil {
-			return err
-		}
-		if source == target || (targetInfo != nil && os.SameFile(info, targetInfo)) {
+		if same {
 			return errors.New("preview output must not overwrite an input file")
 		}
 	}

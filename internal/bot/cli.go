@@ -58,7 +58,7 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 			return err
 		}
 		if options.ancientPlan != nil {
-			if err := writeAncientPlan(c.export.planOutput, *options.ancientPlan, stdout); err != nil {
+			if err := c.export.writeAncientPlan(*options.ancientPlan, stdout); err != nil {
 				return err
 			}
 		}
@@ -70,7 +70,7 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return writeAncientPlan(c.export.planOutput, plan, stdout)
+		return c.export.writeAncientPlan(plan, stdout)
 	case "relics-plan":
 		return previewRelics(ctx, c.inputs.save, stdout)
 	default:

@@ -679,10 +679,10 @@ func TestAncientPlanExport(t *testing.T) {
 	if len(plan.Owned) != 26 || len(plan.Rows) != 22 || plan.Ascensions != 93 || plan.SaveHash == "" {
 		t.Fatalf("unexpected exported state: owned=%d purchases=%d ascensions=%d", len(plan.Owned), len(plan.Rows), plan.Ascensions)
 	}
-	if err := writeAncientPlan("../ancientcalc/testdata/ancient-save.txt", plan, io.Discard); err == nil {
+	if err := (saveExportOptions{planOutput: "../ancientcalc/testdata/ancient-save.txt"}).writeAncientPlan(plan, io.Discard); err == nil {
 		t.Fatal("export could be overwritten")
 	}
-	if err := writeAncientPlan(filepath.Join(t.TempDir(), "plan.json"), plan, io.Discard); err != nil {
+	if err := (saveExportOptions{planOutput: filepath.Join(t.TempDir(), "plan.json")}).writeAncientPlan(plan, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range plan.Rows {
@@ -718,7 +718,7 @@ func TestAncientPlanIncludesReadOnlyGildPreview(t *testing.T) {
 		t.Fatalf("save hash=%q", plan.SaveHash)
 	}
 	out := filepath.Join(t.TempDir(), "plan.json")
-	if err := writeAncientPlan(out, plan, io.Discard); err != nil {
+	if err := (saveExportOptions{planOutput: out}).writeAncientPlan(plan, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := os.ReadFile(out)

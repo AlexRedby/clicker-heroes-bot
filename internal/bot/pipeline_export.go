@@ -135,7 +135,7 @@ func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bo
 	}
 	p.options.ascensionCapital = math.Inf(-1)
 	if result.plan != nil {
-		if err := writeAncientPlan(p.options.export.planOutput, *result.plan, os.Stdout); err != nil {
+		if err := p.options.export.writeAncientPlan(*result.plan, os.Stdout); err != nil {
 			p.export.suspend()
 			p.controls.pauseLocked("save export plan output failed: "+err.Error(), false)
 			return false, nil

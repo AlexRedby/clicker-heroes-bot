@@ -105,18 +105,28 @@ func calculateAncientPlan(ctx context.Context, save *ancientcalc.DecodedSave, sa
 	return plan, err
 }
 
-func writeAncientPlan(path string, plan ancientPlan, stdout io.Writer) error {
-	if plan.savePath != "" {
-		output, err := filepath.Abs(path)
-		if err != nil {
+func (o saveExportOptions) checkPlanOutput(savePath string) error {
+	for _, path := range []string{savePath, o.baselinePath, o.goalsPath} {
+		if path == "" {
+			continue
+		}
+		same, err := outputAliases(o.planOutput, path)
+		// An accepted export may already have been cleaned up.
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		sourceInfo, _ := os.Stat(plan.savePath)
-		outputInfo, _ := os.Stat(output)
-		if output == plan.savePath || (sourceInfo != nil && outputInfo != nil && os.SameFile(sourceInfo, outputInfo)) {
-			return errors.New("plan output must not overwrite the exported save")
+		if same {
+			return errors.New("plan output must not overwrite an input file")
 		}
 	}
+	return nil
+}
+
+func (o saveExportOptions) writeAncientPlan(plan ancientPlan, stdout io.Writer) error {
+	if err := o.checkPlanOutput(plan.savePath); err != nil {
+		return err
+	}
+	path := o.planOutput
 	data, err := json.MarshalIndent(plan, "", "  ")
 	if err != nil {
 		return err
