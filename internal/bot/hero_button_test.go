@@ -89,9 +89,7 @@ func heroButtonResized(source image.Image, width int) image.Image {
 }
 
 func TestHeroButtonDoesNotStartOCR(t *testing.T) {
-	original := tesseractExecutable
-	tesseractExecutable = "/missing/hero-caption-must-not-use-ocr"
-	t.Cleanup(func() { tesseractExecutable = original })
+	t.Setenv("PATH", t.TempDir())
 	s := loadTestImage(t, "../../testdata/hero-startup-alexa-unreadable.png")
 	for _, tc := range []struct {
 		y    int

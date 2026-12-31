@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"clicker-heroes-bot/internal/ocr"
 )
 
 // Keep flag values local to a single invocation. Parsing neither opens a
@@ -57,7 +59,7 @@ func parseCommand(flags *flag.FlagSet, args []string) (command, error) {
 	flags.BoolVar(&c.stats, "stats", false, "print pipeline timing and analysis counters when run stops")
 	flags.BoolVar(&c.run.windowed, "windowed", false, "detect a visible game viewport on Windows/macOS; -x/-y use viewport screenshot pixels")
 	flags.DurationVar(&c.delay, "delay", 5*time.Second, "time to focus the game before shot or click (run waits for F8)")
-	flags.DurationVar(&c.ocrTimeout, "ocr-timeout", defaultOCRTimeout, "maximum time per Tesseract execution (excluding queue wait)")
+	flags.DurationVar(&c.ocrTimeout, "ocr-timeout", ocr.DefaultTimeout, "maximum time per Tesseract execution (excluding queue wait)")
 	if err := flags.Parse(args); err != nil || c.mode == "help" {
 		return c, err
 	}
@@ -107,6 +109,9 @@ func (c command) validate(hasX, hasY bool) error {
 	if c.run.windowed && c.mode != "shot" && c.mode != "click" && c.mode != "run" {
 		return errors.New("-windowed requires shot, click or run mode")
 	}
+	if (c.mode == "run" || in.screenshot != "") && c.ocrTimeout <= 0 {
+		return errors.New("-ocr-timeout must be positive")
+	}
 	switch c.mode {
 	case "shot", "click":
 		if c.mode == "click" && (!hasX || !hasY) {
@@ -121,9 +126,6 @@ func (c command) validate(hasX, hasY bool) error {
 		}
 		if c.duration < 0 {
 			return errors.New("-duration must be non-negative")
-		}
-		if c.ocrTimeout <= 0 {
-			return errors.New("-ocr-timeout must be positive")
 		}
 		if c.export.dir != "" && c.ancientSave != "" {
 			return errors.New("use either -export-dir or -ancients-save")

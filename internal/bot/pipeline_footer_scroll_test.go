@@ -12,7 +12,7 @@ import (
 )
 
 func TestClippedFooterNeedsEndScroll(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	f := startupFrame(t, "../../testdata/hero-footer-clipped-bottom.png")
 	thumb, height, found := heroScrollbarThumb(f.image)
 	t.Logf("thumb=%v height=%d gap=%d", thumb, height, f.image.Bounds().Dy()*965/1000-thumb.Y-height/2)
@@ -42,7 +42,7 @@ func TestClippedFooterNeedsEndScroll(t *testing.T) {
 // The footer path must consume its own settled scroll acknowledgement, rather
 // than switch to numeric hero OCR or wait for the next 30-second maintenance tick.
 func TestOrdinaryFooterScrollAcknowledgement(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	f := startupFrame(t, "../../testdata/hero-footer-clipped-bottom.png")
 	screen := f.image
@@ -126,7 +126,7 @@ func TestAssignedFooterWithDisabledButton(t *testing.T) {
 func TestShortListWithAssignedFooter(t *testing.T) {
 	f := startupFrame(t, "../../testdata/hero-post-transcension-start.png")
 	img := compactCrop(f.image, f.image.Bounds())
-	requireAncientOCR(t)
+	requireOCR(t)
 	button, found, err := readHeroUpgradeButton(t.Context(), img)
 	if err != nil || !found {
 		t.Fatal("expected an upgrade button in the short list", err)
@@ -181,7 +181,7 @@ func TestAssignedFooterRequiresButtonOnSameRow(t *testing.T) {
 }
 
 func TestStaleOccupiedFooterDoesNotSkipPurchase(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	f := startupFrame(t, "../../testdata/hero-scrollbar-before.png")
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
 	p.frame, p.startup, p.startupCheck = f, startupUpgrades, false
@@ -252,7 +252,7 @@ func TestStartupRecognizesAssignedFooter(t *testing.T) {
 }
 
 func TestFooterCompleteBottomTolerance(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, path := range []string{"../../testdata/hero-scrollbar-before.png", "../../testdata/hero-panel-max.png"} {
 		f := startupFrame(t, path)
 		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
@@ -264,7 +264,7 @@ func TestFooterCompleteBottomTolerance(t *testing.T) {
 }
 
 func TestStartupFooterDeadlineWaitsForSettledScroll(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	f := startupFrame(t, "../../testdata/hero-footer-clipped-bottom.png")
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})

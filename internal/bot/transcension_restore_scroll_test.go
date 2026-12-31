@@ -15,7 +15,7 @@ import (
 )
 
 func TestRestoredTranscensionScrollsNativeOutsiders(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			ctx := context.Background()

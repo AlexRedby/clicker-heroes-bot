@@ -48,7 +48,7 @@ func ascensionUnlockFixture(t *testing.T, path string, y int, available bool) ga
 }
 
 func TestAscensionUnlockTargetsOnlyAmenhotep(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, tc := range []struct {
 		name, path              string
 		y, level                int
@@ -79,7 +79,7 @@ func TestAscensionUnlockTargetsOnlyAmenhotep(t *testing.T) {
 }
 
 func TestAscensionUnlockNativeNamesAndSearch(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	white := startupFrame(t, "../../testdata/hero-early-large-scrollbar.png")
 	whiteName, whiteErr := readAscensionUnlockName(context.Background(), white.image, ascensionUnlockNameRegion(white.image, image.Pt(204, 865)))
 	if whiteErr != nil || whiteName != "Treebeast" {
@@ -100,7 +100,7 @@ func TestAscensionUnlockNativeNamesAndSearch(t *testing.T) {
 }
 
 func TestAscensionUnlockRejectsChangedRowAndGeneration(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	f := ascensionUnlockFixture(t, "../../testdata/hero-startup-fisherman-after.png", 943, true)
 	out, err := readAscensionUnlockObservation(context.Background(), f, heroReaders{level: func(context.Context, image.Image, image.Point) (int, error) { return 149, nil }}, false)
 	if err != nil || !out.hero.found || !ascensionUnlockHeroStable(out.hero, f) {

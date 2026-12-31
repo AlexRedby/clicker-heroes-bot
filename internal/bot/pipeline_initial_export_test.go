@@ -463,7 +463,7 @@ func TestMercenaryStartupAfterNotificationCleared(t *testing.T) {
 }
 
 func TestSavedReadySetupUsesOnlyOptionalFreeFooterClicker(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, available := range []int{0, 1} {
 		t.Run(fmt.Sprint(available), func(t *testing.T) {
 			f := startupFrame(t, "../../testdata/hero-startup-zero.png")
@@ -537,7 +537,7 @@ func TestInitialSaveF8RetainsPurposeAndRejectsOldPlan(t *testing.T) {
 }
 
 func TestInitialExportRoutesSupportedPartialAndUnknownSetup(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, tc := range []struct {
 		name    string
 		setup   *ancientcalc.StartupPlan

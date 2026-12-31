@@ -7,11 +7,6 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -32,12 +27,7 @@ func TestGameNumberAndCroppedOCR(t *testing.T) {
 			t.Fatalf("accepted %q", input)
 		}
 	}
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal("required Tesseract is not installed")
-		}
-		t.Skip("Tesseract is not installed")
-	}
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/no-fish-game-screen.jpg")
 	gold, err := readHeroGold(context.Background(), screen)
 	if err != nil || math.Abs(gold-71.1000258) > 0.001 {
@@ -66,13 +56,13 @@ func TestGameNumberAndCroppedOCR(t *testing.T) {
 	if level, err := readHeroLevel(context.Background(), screen, image.Pt(81, 210)); err != nil || level != 1300 {
 		t.Fatalf("Frostleaf level = %d, error = %v", level, err)
 	}
-	if err := checkHeroOCR(context.Background()); err != nil {
+	if err := ocrFor(t.Context()).CheckEnglish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestHeroShortHirePrices(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
 	for _, tc := range []struct {
 		button image.Point
@@ -89,12 +79,7 @@ func TestHeroShortHirePrices(t *testing.T) {
 }
 
 func TestHeroLevelOnRealScreensAndOverlay(t *testing.T) {
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
+	requireOCR(t)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		path    string
@@ -137,7 +122,7 @@ func TestHeroLevelOnRealScreensAndOverlay(t *testing.T) {
 }
 
 func TestAlabasterWhiteArtworkObservation(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/hero-alabaster-white-artwork.png")
 	frame := gameFrame{image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
 	readers := heroReaders{readHeroGold, readHeroPrice, readHeroLevel}
@@ -159,46 +144,8 @@ func TestAlabasterWhiteArtworkObservation(t *testing.T) {
 	}
 }
 
-func TestOCRCancellationAndDiagnostics(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture is Unix only")
-	}
-	original := tesseractExecutable
-	t.Cleanup(func() { tesseractExecutable = original })
-	fake := filepath.Join(t.TempDir(), "tesseract")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexec sleep 10\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	tesseractExecutable = fake
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := runTesseract(ctx, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
-		t.Fatalf("slow OCR cancellation: %v elapsed=%s", err, time.Since(start))
-	}
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho missing-traineddata >&2\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	_, err = runTesseract(context.Background(), nil)
-	if err == nil || !strings.Contains(err.Error(), "missing-traineddata") {
-		t.Fatalf("OCR diagnostics lost: %v", err)
-	}
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho 'List of available languages (1):'\necho osd\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkHeroOCR(context.Background()); err == nil {
-		t.Fatal("missing English data accepted")
-	}
-}
-
 func TestHeroEconomyOnUserScreens(t *testing.T) {
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
+	requireOCR(t)
 	ctx := context.Background()
 	for _, tc := range []struct {
 		path     string
@@ -255,54 +202,8 @@ func TestHeroEconomyOnUserScreens(t *testing.T) {
 	}
 }
 
-func TestOCRProcessBudget(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell fixture is Unix only")
-	}
-	original := tesseractExecutable
-	t.Cleanup(func() { tesseractExecutable = original })
-	t.Setenv("OMP_THREAD_LIMIT", "999")
-	t.Setenv("CH_OCR_TEST_ENV", "preserved")
-	fake := filepath.Join(t.TempDir(), "tesseract")
-	tesseractExecutable = fake
-	write := func(script string) {
-		t.Helper()
-		if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+script), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("printf '%s:%s' \"$OMP_THREAD_LIMIT\" \"$CH_OCR_TEST_ENV\"\n")
-	out, err := runTesseract(context.Background(), nil)
-	if err != nil || out != "1:preserved" {
-		t.Fatalf("child environment: %q %v", out, err)
-	}
-	// A valid slow execution must survive the old one-second deadline.
-	write("sleep 1.1\necho done\n")
-	out, err = runTesseract(context.Background(), nil)
-	if err != nil || strings.TrimSpace(out) != "done" {
-		t.Fatalf("slow valid OCR: %q %v", out, err)
-	}
-	write("exec sleep 10\n")
-	budget := withOCRBudget(t.Context(), 30*time.Millisecond)
-	start := time.Now()
-	_, err = runTesseract(budget, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
-		t.Fatalf("execution budget not honored: %v", err)
-	}
-	// Cancellation remains effective before an execution slot is available.
-	ocrSlots <- struct{}{}
-	ocrSlots <- struct{}{}
-	defer func() { <-ocrSlots; <-ocrSlots }()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	_, err = runTesseract(ctx, nil)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("queued cancellation: %v", err)
-	}
-}
-
 func TestHeroGoldWithBrightScenery(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	source := loadTestImage(t, "../../testdata/hero-economy-x1.png")
 	b := source.Bounds()
 	screen := image.NewRGBA(b)
@@ -318,12 +219,10 @@ func TestHeroGoldWithBrightScenery(t *testing.T) {
 
 func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
 	screen := loadTestImage(t, "../../testdata/hero-tsuchi-x1.png")
-	original := tesseractExecutable
-	t.Cleanup(func() { tesseractExecutable = original })
-	// Expire the execution budget after acquiring the slot. Count attempts
-	// at the caller, even if the child never gets scheduled.
-	tesseractExecutable = filepath.Join(t.TempDir(), "unused-tesseract")
-	ctx := withOCRBudget(t.Context(), 0)
+	// An expired execution budget must not trigger the alternate mask.
+	engine := ocrFor(t.Context())
+	engine.Timeout = -time.Second
+	ctx := withOCR(t.Context(), engine)
 	var wait, execution timingSamples
 	_, err := readHeroGold(withTimingCollector(ctx, &wait, &execution), screen)
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -335,12 +234,7 @@ func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
 }
 
 func TestNonGildedSuccessorPurchaseDecision(t *testing.T) {
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/hero-nongilded-successor.jpg")
 	now := time.Now()
 	frame := gameFrame{id: 1, layout: 1, at: now, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
@@ -360,12 +254,7 @@ func TestNonGildedSuccessorPurchaseDecision(t *testing.T) {
 }
 
 func TestSkogurHirePriceAndTsuchiDecision(t *testing.T) {
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/hero-skogur-hire.png")
 	now := time.Now()
 	c, err := recognizedGame(screen)
@@ -401,26 +290,7 @@ func TestSkogurHirePriceAndTsuchiDecision(t *testing.T) {
 }
 
 func TestGoldOCRSingleProcessAndObstruction(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("process-count wrapper is Unix only")
-	}
-	realTesseract, err := exec.LookPath("tesseract")
-	if err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
-	original := tesseractExecutable
-	t.Cleanup(func() { tesseractExecutable = original })
-	calls := filepath.Join(t.TempDir(), "calls")
-	t.Setenv("CH_OCR_TEST_CALLS", calls)
-	t.Setenv("CH_OCR_REAL_TESSERACT", realTesseract)
-	tesseractExecutable = filepath.Join(t.TempDir(), "tesseract")
-	wrapper := "#!/bin/sh\necho call >> \"$CH_OCR_TEST_CALLS\"\nexec \"$CH_OCR_REAL_TESSERACT\" \"$@\"\n"
-	if err := os.WriteFile(tesseractExecutable, []byte(wrapper), 0700); err != nil {
-		t.Fatal(err)
-	}
+	requireOCR(t)
 	for _, tc := range []struct {
 		path string
 		want float64
@@ -428,17 +298,15 @@ func TestGoldOCRSingleProcessAndObstruction(t *testing.T) {
 		{"../../testdata/no-fish-game-screen.jpg", 71 + math.Log10(1.259)},
 		{"../../testdata/hero-tsuchi-x1.png", 848 + math.Log10(8.465)},
 	} {
-		if err := os.WriteFile(calls, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+		var wait, execution timingSamples
+		ctx := withTimingCollector(t.Context(), &wait, &execution)
 		screen := loadTestImage(t, tc.path)
-		gold, err := readHeroGold(context.Background(), screen)
+		gold, err := readHeroGold(ctx, screen)
 		if err != nil || math.Abs(gold-tc.want) > 0.001 {
 			t.Fatalf("%s gold=%v error=%v", tc.path, gold, err)
 		}
-		data, err := os.ReadFile(calls)
-		if err != nil || string(data) != "call\n" {
-			t.Fatalf("%s required an extra OCR process: %q %v", tc.path, data, err)
+		if count := execution.Snapshot().Count; count != 1 {
+			t.Fatalf("%s used %d OCR processes", tc.path, count)
 		}
 	}
 	screen := loadTestImage(t, "../../testdata/hero-tsuchi-x1.png")

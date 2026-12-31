@@ -162,7 +162,7 @@ func readAdmissionScreens(t *testing.T, after transcension.Snapshot) admissionSc
 }
 
 func TestOptInTranscensionProductionAdmission(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
 			var screens admissionScreens

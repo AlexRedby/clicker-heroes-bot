@@ -11,7 +11,7 @@ import (
 // Exercise the public progression bundle through startup/export and back into
 // ordinary workers, rather than enabling isolated feature flags in the test.
 func TestProgressionCycleResumesAllWorkers(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")

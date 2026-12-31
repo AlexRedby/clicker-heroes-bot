@@ -94,7 +94,7 @@ func TestTimelapseOfferChooserReplay(t *testing.T) {
 	if dir == "" {
 		t.Skip("local Ruby Shop frames unavailable")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	screen, err := readPreviewScreenshot(filepath.Join(dir, "tl-offer.png"))
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	if dir == "" {
 		t.Skip("set CH_OFFER_SCREEN_DIR to replay local Timelapse shop captures")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	now := time.Now()
 	var screen image.Image
 	var clicks []image.Point
@@ -339,7 +339,7 @@ func TestCompactTimelapseOffer(t *testing.T) {
 	if dir == "" {
 		t.Skip("set CH_OFFER_SCREEN_DIR to replay local Timelapse shop captures")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, name := range []string{"offer-shop", "offer-durations"} {
 		raw := loadTestImage(t, filepath.Join(dir, name+".png"))
 		roi, err := findViewport(raw, raw.Bounds())

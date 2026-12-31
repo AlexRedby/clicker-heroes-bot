@@ -228,7 +228,7 @@ func TestHeroTopScrollbarAfterAncientBatch(t *testing.T) {
 }
 
 func TestHeroFooterDoesNotProveLastHero(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	f := startupFrame(t, "../../testdata/hero-economy-x1.png")
 	current, ok := findHeroLevelButton(f.image)
 	bands := findHeroButtonBands(f.image, false)

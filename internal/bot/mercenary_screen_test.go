@@ -1,14 +1,11 @@
 package bot
 
 import (
-	"context"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +159,7 @@ func TestMercenaryScreenRecognizers(t *testing.T) {
 			if contextErr != nil || !c.known || !c.mercenaries || c.heroes || c.questDialog {
 				t.Fatalf("roster context=%+v err=%v", c, contextErr)
 			}
-			o, err := readMercenaryObservation(context.Background(), gameFrame{image: im})
+			o, err := readMercenaryObservation(t.Context(), gameFrame{image: im})
 			if err != nil || !o.readable {
 				t.Fatalf("%s scale%d observation=%+v err=%v", path, scale, o, err)
 			}
@@ -186,7 +183,7 @@ func TestMercenaryButtonOCRAt640(t *testing.T) {
 	}
 	for _, path := range []string{"../../testdata/mercenary-collect.png", "../../testdata/mercenary-idle.png"} {
 		im := mercenaryScaled(t, path, 4)
-		o, err := readMercenaryObservation(context.Background(), gameFrame{image: im})
+		o, err := readMercenaryObservation(t.Context(), gameFrame{image: im})
 		wantCollect, wantStart := 3, 0
 		if path == "../../testdata/mercenary-idle.png" {
 			wantCollect, wantStart = 0, 3
@@ -201,55 +198,27 @@ func TestMercenaryBatchOCRKeepsLabelsAtTheirRows(t *testing.T) {
 	if os.Getenv("REQUIRE_OCR_TESTS") == "" {
 		t.Skip("set REQUIRE_OCR_TESTS=1")
 	}
-	original := tesseractExecutable
-	real, err := exec.LookPath(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { tesseractExecutable = original })
-	dir := t.TempDir()
-	calls := filepath.Join(dir, "calls")
-	t.Setenv("CH_MERCENARY_OCR_CALLS", calls)
-	t.Setenv("CH_MERCENARY_OCR_REAL", real)
-	wrapper := filepath.Join(dir, "tesseract")
-	script := `#!/bin/sh
-echo call >> "$CH_MERCENARY_OCR_CALLS"
-for arg do
-    if [ "$arg" = tsv ] && [ -n "$CH_MERCENARY_OCR_TSV" ]; then
-        printf '%s\n' "$CH_MERCENARY_OCR_TSV"
-        exit 0
-    fi
-done
-exec "$CH_MERCENARY_OCR_REAL" "$@"
-`
-	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
+	requireOCR(t)
 	for _, divisor := range []int{1, 4} {
-		tesseractExecutable = wrapper
-		if err := os.WriteFile(calls, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+		var wait, execution timingSamples
+		ctx := withTimingCollector(t.Context(), &wait, &execution)
 		im := mercenaryScaled(t, "../../testdata/mercenary-collect.png", divisor)
 		frame := gameFrame{image: im, context: gameContext{known: true, mercenaries: true, bounds: im.Bounds()}}
 		before, err := readMercenaryObservation(ctx, frame)
 		if err != nil {
 			t.Fatal(err)
 		}
-		count, err := os.ReadFile(calls)
-		if err != nil || strings.Count(string(count), "call") != 1 {
-			t.Fatalf("four visible buttons needed more than one OCR process: %q err=%v", count, err)
+		if count := execution.Snapshot().Count; count != 1 {
+			t.Fatalf("four visible buttons used %d OCR processes", count)
 		}
 		// Missing first-row text must not shift the later Collect labels upward.
-		tesseractExecutable = original
 		blank := image.NewRGBA(im.Bounds())
 		draw.Draw(blank, blank.Bounds(), im, im.Bounds().Min, draw.Src)
 		row := before.collect[0]
 		region := image.Rect(im.Bounds().Dx()*237/1000, row.Y-im.Bounds().Dy()*27/1000, im.Bounds().Dx()*371/1000, row.Y+im.Bounds().Dy()*27/1000)
 		draw.Draw(blank, region, image.NewUniform(color.Black), image.Point{}, draw.Src)
 		frame.image = blank
-		if o, err := readMercenaryObservation(ctx, frame); err == nil || o.readable {
+		if o, err := readMercenaryObservation(t.Context(), frame); err == nil || o.readable {
 			t.Fatal("a blank first button was given another row's label")
 		}
 	}
@@ -266,18 +235,15 @@ exec "$CH_MERCENARY_OCR_REAL" "$@"
 		{"paid hire", "HireNewMercenary", "unreadable mercenary row button", gameTextPadding + 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("CH_MERCENARY_OCR_TSV", fmt.Sprintf("5\t1\t1\t1\t1\t1\t20\t%d\t60\t8\t90\t%s", tc.top, tc.label))
-			if err := os.WriteFile(calls, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
-			tesseractExecutable = wrapper
-			o, err := readMercenaryObservation(ctx, frame)
+			output := fmt.Sprintf("5\t1\t1\t1\t1\t1\t20\t%d\t60\t8\t90\t%s\n", tc.top, tc.label)
+			var wait, execution timingSamples
+			ctx := withTestTesseract(t.Context(), fakeMercenaryTesseract(t, output))
+			o, err := readMercenaryObservation(withTimingCollector(ctx, &wait, &execution), frame)
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) || o.readable || len(o.collect) != 0 || len(o.start) != 0 {
 				t.Fatalf("unsafe batch result accepted: %+v err=%v", o, err)
 			}
-			count, err := os.ReadFile(calls)
-			if err != nil || strings.Count(string(count), "call") != 1 {
-				t.Fatalf("unsafe batch result was retried: %q err=%v", count, err)
+			if count := execution.Snapshot().Count; count != 1 {
+				t.Fatalf("unsafe batch used %d OCR processes", count)
 			}
 		})
 	}
@@ -297,7 +263,7 @@ func TestMercenaryQuestOCR(t *testing.T) {
 			if contextErr != nil || !c.known || !c.questDialog || c.heroes {
 				t.Fatalf("dimmed dialog context=%+v err=%v", c, contextErr)
 			}
-			o, err := readMercenaryObservation(context.Background(), gameFrame{image: im, context: c})
+			o, err := readMercenaryObservation(t.Context(), gameFrame{image: im, context: c})
 			if err != nil {
 				t.Fatalf("%s scale%d: %v", tc.path, scale, err)
 			}
@@ -351,7 +317,7 @@ func TestMercenaryBottomRosterOCRAndDispatch(t *testing.T) {
 			t.Fatalf("bottom roster context=%+v err=%v", c, err)
 		}
 		now := time.Now()
-		o, err := readMercenaryObservation(context.Background(), gameFrame{id: 1, at: now, image: im, context: c})
+		o, err := readMercenaryObservation(t.Context(), gameFrame{id: 1, at: now, image: im, context: c})
 		if err != nil || !o.readable || len(o.running) != 3 || len(o.start) != 1 || len(o.collect) != 0 || !o.bottom || o.top {
 			t.Fatalf("bottom roster at scale1/%d: observation=%+v err=%v", scale, o, err)
 		}
@@ -421,7 +387,7 @@ func TestMercenaryManuallyOpenedMixedRoster(t *testing.T) {
 			t.Fatalf("context=%+v err=%v", c, err)
 		}
 		now := time.Now()
-		o, err := readMercenaryObservation(context.Background(), gameFrame{id: 1, at: now, image: im, context: c})
+		o, err := readMercenaryObservation(t.Context(), gameFrame{id: 1, at: now, image: im, context: c})
 		if err != nil || !o.readable || len(o.collect) != 2 || len(o.start) != 1 || len(o.running) != 1 || !o.top || o.bottom {
 			t.Fatalf("mixed roster=%+v err=%v", o, err)
 		}

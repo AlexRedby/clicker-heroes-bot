@@ -83,7 +83,7 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 }
 
 func TestStartupVisualAffordabilityAndOwnershipNeedNoNumericalOCR(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	source := loadTestImage(t, "../../testdata/hero-startup-gold.png")
 	frame := func(s image.Image) gameFrame {
 		return gameFrame{id: 1, image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}

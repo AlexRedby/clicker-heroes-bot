@@ -14,7 +14,7 @@ import (
 )
 
 func TestAncientArgaivBudgetScreenshot(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, divisor := range []int{1, 2} {
 		for _, hideBudget := range []bool{false, true} {
 			s := mercenaryScaled(t, "../../testdata/ancient-budget-argaiv.png", divisor)

@@ -2,17 +2,12 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
-
-// Only the OCR execution budget sets this cause. A parent deadline may stop
-// the whole run while Tesseract is waiting or executing.
-var errOCRBudget = errors.New("OCR execution budget exceeded")
 
 type responseMetrics struct {
 	fishSource time.Time
@@ -31,15 +26,11 @@ func (m *responseMetrics) String() string {
 	return fmt.Sprintf("fish-frame-to-input={%s} hero-buy-frame-to-input={%s}", m.fish.Snapshot(), m.hero.Snapshot())
 }
 
-type timingCollectorKey struct{}
-
 func withTimingCollector(ctx context.Context, wait, execution *timingSamples) context.Context {
-	return context.WithValue(ctx, timingCollectorKey{}, [2]*timingSamples{wait, execution})
-}
-
-func timingCollector(ctx context.Context) (*timingSamples, *timingSamples) {
-	v, _ := ctx.Value(timingCollectorKey{}).([2]*timingSamples)
-	return v[0], v[1]
+	engine := ocrFor(ctx)
+	engine.RecordWait = wait.Record
+	engine.RecordExecution = execution.record
+	return withOCR(ctx, engine)
 }
 
 const timingSampleWindow = 256
@@ -56,10 +47,6 @@ type timingSamples struct {
 
 func (s *timingSamples) Record(d time.Duration) {
 	s.record(d, false)
-}
-
-func (s *timingSamples) recordOCR(ctx context.Context, d time.Duration, err error) {
-	s.record(d, err != nil && context.Cause(ctx) == errOCRBudget)
 }
 
 func (s *timingSamples) record(d time.Duration, timedOut bool) {

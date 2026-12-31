@@ -97,7 +97,7 @@ func TestTimelapsePreviewIsAdvisoryAndProtectsSave(t *testing.T) {
 		if dir == "" {
 			t.Skip("set CH_SCREEN_DIR to replay local macOS window captures")
 		}
-		requireAncientOCR(t)
+		requireOCR(t)
 		screenshot := filepath.Join(dir, "shop.png")
 		for _, balance := range []int{5639, 5638} {
 			save["rubies"] = balance
@@ -134,7 +134,7 @@ func TestTimelapsePreviewShopScreenshot(t *testing.T) {
 	if dir == "" {
 		t.Skip("set CH_SCREEN_DIR to replay local macOS window captures")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	path := filepath.Join(dir, "shop.png")
 	var stdout bytes.Buffer
 	options := ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, SkillRate: 1}

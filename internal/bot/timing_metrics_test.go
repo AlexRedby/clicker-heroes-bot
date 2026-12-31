@@ -1,28 +1,21 @@
 package bot
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-func TestOCRTimeoutRateUsesOnlyExecutionBudget(t *testing.T) {
+func TestOCRTimeoutRateIncludesOlderExecutions(t *testing.T) {
 	var samples timingSamples
 	if got := samples.timeoutRate(); got != "ocr-timeouts=0/0" {
 		t.Fatal(got)
 	}
-	parent, cancel := context.WithTimeout(context.Background(), -1)
-	defer cancel()
-	stopped, cancelStopped := context.WithTimeoutCause(parent, time.Second, errOCRBudget)
-	defer cancelStopped()
-	expired, cancelExpired := context.WithTimeoutCause(context.Background(), -1, errOCRBudget)
-	defer cancelExpired()
-	samples.recordOCR(stopped, time.Millisecond, stopped.Err())
-	samples.recordOCR(expired, time.Second, expired.Err())
+	samples.record(time.Millisecond, false)
+	samples.record(time.Second, true)
 	for range timingSampleWindow {
-		samples.recordOCR(context.Background(), time.Millisecond, nil)
+		samples.Record(time.Millisecond)
 	}
 	if got := samples.timeoutRate(); got != "ocr-timeouts=1/258 (0.39%)" {
 		t.Fatal(got)
@@ -41,25 +34,19 @@ func TestCachedFishResponseUsesOriginalFrameOnce(t *testing.T) {
 
 func TestTimingCollectorIsolatedByContext(t *testing.T) {
 	var waitA, execA, waitB, execB timingSamples
-	ctxA := withTimingCollector(context.Background(), &waitA, &execA)
-	ctxB := withTimingCollector(context.Background(), &waitB, &execB)
-	wait, execution := timingCollector(ctxA)
-	if wait != &waitA || execution != &execA {
-		t.Fatalf("context A collector pointers changed")
+	ctxA := withTimingCollector(withTestTesseract(t.Context(), "a"), &waitA, &execA)
+	ctxB := withTimingCollector(withTestTesseract(t.Context(), "b"), &waitB, &execB)
+	a, b := ocrFor(ctxA), ocrFor(ctxB)
+	a.RecordWait(time.Millisecond)
+	a.RecordExecution(2*time.Millisecond, true)
+	b.RecordWait(3 * time.Millisecond)
+	b.RecordExecution(4*time.Millisecond, false)
+	if a.Executable != "a" || b.Executable != "b" || waitA.Snapshot().P50 != time.Millisecond || waitB.Snapshot().P50 != 3*time.Millisecond ||
+		execA.timeoutRate() != "ocr-timeouts=1/1 (100.00%)" || execB.timeoutRate() != "ocr-timeouts=0/1 (0.00%)" {
+		t.Fatal("OCR configuration or measurements crossed contexts")
 	}
-	wait.Record(time.Millisecond)
-	execution.Record(2 * time.Millisecond)
-	wait, execution = timingCollector(ctxB)
-	if wait != &waitB || execution != &execB {
-		t.Fatalf("context B collector pointers changed")
-	}
-	wait.Record(3 * time.Millisecond)
-	execution.Record(4 * time.Millisecond)
-	if waitA.Snapshot().Count != 1 || execA.Snapshot().Count != 1 || waitB.Snapshot().Count != 1 || execB.Snapshot().Count != 1 {
-		t.Fatalf("timing collectors crossed contexts")
-	}
-	if wait, execution = timingCollector(context.Background()); wait != nil || execution != nil {
-		t.Fatalf("background context unexpectedly has collector")
+	if base := ocrFor(t.Context()); base.RecordWait != nil || base.RecordExecution != nil || base.Executable != "" {
+		t.Fatal("child settings affected the parent")
 	}
 }
 

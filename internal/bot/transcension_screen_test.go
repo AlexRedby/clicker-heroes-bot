@@ -16,7 +16,7 @@ import (
 )
 
 func TestTranscensionNativeConfirmation(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "transcension-confirm.png", width)
@@ -69,7 +69,7 @@ func TestTranscensionLiveAcceptanceIsNotInferred(t *testing.T) {
 }
 
 func TestOutsiderNativeBottomAndUnaffordableFeed(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560, 3200, 3408, 3456, 3840} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-bottom.png", width)

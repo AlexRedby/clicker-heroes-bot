@@ -55,7 +55,7 @@ func TestStartupClippedPriceSharedPipeline(t *testing.T) {
 }
 
 func TestStartupCoveredFooterContinues(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")

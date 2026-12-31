@@ -90,10 +90,10 @@ jobs:
             }
           }
           exit $status
-      - name: Verify Quick Ascension, ordinary resets and journal recovery
-        run: go test -count=1 -timeout=3m ./internal/ancientcalc ./internal/timelapse ./internal/transcension
-      - name: Vet capture, private state files and progression
-        run: go vet ./internal/windowcapture ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+      - name: Verify OCR execution, Quick Ascension, ordinary resets and journal recovery
+        run: go test -count=1 -timeout=3m ./internal/ocr ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+      - name: Vet capture, OCR, private state files and progression
+        run: go vet ./internal/windowcapture ./internal/ocr ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
 
   bot:
     name: Build and test the bot
@@ -165,10 +165,10 @@ jobs:
           go test -count=1 -v -tags customenv
           -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
           ./internal/bot
-      - name: Test mercenary clicks and Ascension receipts
+      - name: Test zone labels, mercenary clicks and Ascension receipts
         run: >-
           go test -count=1 -tags customenv
-          -run '^Test(MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
+          -run '^Test(ProgressionZoneOCRLabels|MercenaryCancellationStopsOptionalReads|MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
           ./internal/bot
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision

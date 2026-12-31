@@ -59,7 +59,7 @@ func TestAutoClickerSharedPipeline(t *testing.T) {
 }
 
 func TestAutoClickerFooterPriorityAndF8(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
 	c := gameContext{known: true, heroes: true, bounds: screen.Bounds(), window: "game"}
@@ -89,7 +89,7 @@ func TestAutoClickerFooterPriorityAndF8(t *testing.T) {
 }
 
 func TestAutoClickerFooterStartupHandoff(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, tc := range []struct {
 		name      string
 		confirmed bool
@@ -327,7 +327,7 @@ func TestAutoClickerPeriodicPoolRecovery(t *testing.T) {
 }
 
 func TestStartupBulkWaitsForFooterPool(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
 	point, found, err := readHeroUpgradeButton(context.Background(), screen)
 	if err != nil || !found {
@@ -415,7 +415,7 @@ func TestStartupBulkWaitsForFooterPool(t *testing.T) {
 }
 
 func TestAutoClickerFooterPendingAfterMonsterFailure(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	s := loadTestImage(t, "../../testdata/hero-startup-zero.png")
 	point, found, err := readHeroUpgradeButton(context.Background(), s)
 	if err != nil || !found {
@@ -463,7 +463,7 @@ func TestAutoClickerFooterPendingAfterMonsterFailure(t *testing.T) {
 }
 
 func TestAutoClickerVisibleFooterBeforeHeroSetup(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	s := loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
 	c, err := recognizedGame(s)
 	if err != nil {

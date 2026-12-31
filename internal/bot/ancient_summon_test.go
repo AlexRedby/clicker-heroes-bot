@@ -11,7 +11,7 @@ import (
 )
 
 func TestAncientSummonNativeNavigationUsesSharedActions(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			for _, tc := range []struct {
@@ -67,7 +67,7 @@ func TestAncientSummonNativeNavigationUsesSharedActions(t *testing.T) {
 }
 
 func TestAncientSummonDoesNotNavigateThroughOtherModals(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, fixture := range []string{"ancient-quantity.png", "ascension-confirm.png", "transcension-confirm.png", "relic-salvage-dialog.png", "mercenary-quests.png", "save-menu.png"} {
 		screen := exportFixture(t, fixture, 1280)
 		c, _ := recognizedGame(screen)

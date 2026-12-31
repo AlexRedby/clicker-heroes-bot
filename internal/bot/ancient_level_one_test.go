@@ -14,7 +14,7 @@ import (
 )
 
 func TestNewlySummonedAncientLevelOne(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	original := loadTestImage(t, "../../testdata/ancient-summoned-level-one.png")
 	for _, width := range []int{640, 960, 1280, 1920, 2560} {
 		screen := image.NewRGBA(image.Rect(0, 0, width, width*9/16))

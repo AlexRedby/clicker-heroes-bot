@@ -35,7 +35,7 @@ func runBot(parent context.Context, options pipelineOptions, duration time.Durat
 		ctx, cancel = context.WithCancel(parent)
 	}
 	if options.heroes || options.progression || options.mercenaries || options.ancientPlan != nil || options.export != nil {
-		if err := checkHeroOCR(ctx); err != nil {
+		if err := ocrFor(ctx).CheckEnglish(ctx); err != nil {
 			cancel()
 			return err
 		}

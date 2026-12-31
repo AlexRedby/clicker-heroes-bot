@@ -41,7 +41,7 @@ func TestMercenaryRecruitmentLocalFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip("local mercenary recruitment frames unavailable")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 
 	const buttonX = 1022
 	assertRows := func(t *testing.T, label string, got []image.Point, wantY []int) {

@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"context"
 	"fmt"
 	"image"
 	"os"
@@ -11,7 +10,7 @@ import (
 	"testing"
 )
 
-func fakeMercenaryTesseract(t *testing.T, output string) {
+func fakeMercenaryTesseract(t *testing.T, output string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture is Unix only")
@@ -23,9 +22,7 @@ func fakeMercenaryTesseract(t *testing.T, output string) {
 	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	original := tesseractExecutable
-	tesseractExecutable = path
-	t.Cleanup(func() { tesseractExecutable = original })
+	return path
 }
 
 func mercenaryTSVLine(y, height int, text string) string {
@@ -51,8 +48,8 @@ func TestReadMercenaryTimerTSVPositionAndTrailingColon(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			output := timerLine + mercenaryTSVLine(20, 20, "Collect") + mercenaryTSVLine(332, 20, "Start Quest") + mercenaryTSVLine(488, 20, "Start Quest")
-			fakeMercenaryTesseract(t, output)
-			o, err := readMercenaryObservation(context.Background(), frame)
+			ctx := withTestTesseract(t.Context(), fakeMercenaryTesseract(t, output))
+			o, err := readMercenaryObservation(ctx, frame)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,8 +76,8 @@ func TestReadMercenaryRejectsMalformedOrAmbiguousTimerTSV(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			output := timerLine + mercenaryTSVLine(20, 20, "Collect") + mercenaryTSVLine(332, 20, "Start Quest") + mercenaryTSVLine(488, 20, "Start Quest")
-			fakeMercenaryTesseract(t, output)
-			if o, err := readMercenaryObservation(context.Background(), frame); err == nil || o.readable {
+			ctx := withTestTesseract(t.Context(), fakeMercenaryTesseract(t, output))
+			if o, err := readMercenaryObservation(ctx, frame); err == nil || o.readable {
 				t.Fatalf("accepted invalid OCR: observation=%+v err=%v", o, err)
 			}
 		})

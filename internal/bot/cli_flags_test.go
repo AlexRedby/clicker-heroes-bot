@@ -6,6 +6,8 @@ import (
 	"io"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ocr"
 )
 
 func parseTestCommand(args ...string) (command, error) {
@@ -78,6 +80,8 @@ func TestParseCommandRejectsInvalidCombinations(t *testing.T) {
 		{"unknown mode", []string{"-mode", "unknown"}},
 		{"negative duration", []string{"-mode", "run", "-duration", "-1s"}},
 		{"no OCR budget", []string{"-mode", "run", "-ocr-timeout", "0s"}},
+		{"no Outsider OCR budget", []string{"-mode", "transcension-plan", "-screenshot", "outsiders.png", "-ocr-timeout", "0s"}},
+		{"negative shop OCR budget", []string{"-mode", "timelapse-plan", "-screenshot", "shop.png", "-ocr-timeout", "-1s"}},
 		{"conflicting inputs", []string{"-mode", "run", "-ancients-save", "save.txt", "-export-dir", "export"}},
 		{"unknown flag", []string{"-unknown"}},
 		{"windowed preview", []string{"-mode", "timelapse-plan", "-windowed"}},
@@ -114,14 +118,14 @@ func TestParseCommandIsIndependent(t *testing.T) {
 	if !first.run.windowed || !first.run.monster || first.run.clickInterval != 2*time.Second || first.ocrTimeout != 7*time.Second {
 		t.Fatalf("first command has unexpected run options or OCR timeout: %+v", first)
 	}
-	if flag.CommandLine != originalFlags || ocrBudget(t.Context()) != defaultOCRTimeout {
+	if flag.CommandLine != originalFlags || ocrFor(t.Context()).Timeout != 0 {
 		t.Fatal("parsing changed process defaults")
 	}
 	second, err := parseTestCommand("-mode", "run")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.run.windowed || second.run.monster || second.run.clickInterval != 100*time.Millisecond || second.ocrTimeout != defaultOCRTimeout {
+	if second.run.windowed || second.run.monster || second.run.clickInterval != 100*time.Millisecond || second.ocrTimeout != ocr.DefaultTimeout {
 		t.Fatalf("second command inherited previous flags: %+v", second)
 	}
 }

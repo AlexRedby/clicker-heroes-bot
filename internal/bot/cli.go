@@ -44,7 +44,9 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ctx = withOCRBudget(ctx, c.ocrTimeout)
+	engine := ocrFor(ctx)
+	engine.Timeout = c.ocrTimeout
+	ctx = withOCR(ctx, engine)
 	switch c.mode {
 	case "run":
 		options, err := c.runOptions(ctx, stdout)

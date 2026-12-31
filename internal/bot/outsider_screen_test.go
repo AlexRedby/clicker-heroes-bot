@@ -16,7 +16,7 @@ import (
 )
 
 func TestOutsiderRealScreen(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-top.png", width)
@@ -40,7 +40,7 @@ func TestOutsiderRealScreen(t *testing.T) {
 }
 
 func TestOutsiderPostTranscensionScreen(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-post-transcension.png", width)
@@ -61,7 +61,7 @@ func TestOutsiderPostTranscensionScreen(t *testing.T) {
 }
 
 func TestOutsiderRejectsOtherTabsAndUnreadableFields(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, name := range []string{"hero-economy-x1.png", "ascension-ancients.png", "save-menu.png", "ancient-quantity-filled.png"} {
 		if outsiderTabSelected(exportFixture(t, name, 1280)) {
 			t.Fatal("unrelated screen recognized", name)
@@ -104,7 +104,7 @@ func TestOutsiderRejectsOtherTabsAndUnreadableFields(t *testing.T) {
 // The Steam build draws this whole line six reference pixels farther left.
 // Clipping the leading 2 used to produce a plausible but incorrect 1.789e78.
 func TestOutsiderSteamSacrificedSouls(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	im := exportFixture(t, "outsiders-post-transcension.png", 3408)
 	screen := compactCrop(im, im.Bounds())
 	line := vision.Rect(im, image.Rect(35, 216, 364, 235))
@@ -133,7 +133,7 @@ func TestOutsiderQuantityMetadata(t *testing.T) {
 }
 
 func TestOutsiderScrolledAndClippedCards(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	source := exportFixture(t, "outsiders-top.png", 1280)
 	screen := image.NewRGBA(source.Bounds())
 	draw.Draw(screen, screen.Bounds(), source, source.Bounds().Min, draw.Src)
@@ -271,7 +271,7 @@ func TestOutsiderPipelineReadOnlyAndContextOwnership(t *testing.T) {
 }
 
 func TestOutsiderFeedingMiddleScreen(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, width := range []int{1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			screen := exportFixture(t, "outsiders-feeding-middle.png", width)
@@ -292,7 +292,7 @@ func TestOutsiderFeedingMiddleScreen(t *testing.T) {
 }
 
 func TestOutsiderUnknownPricePreservesCardPositions(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	source := exportFixture(t, "outsiders-post-transcension.png", 1280)
 	screen := image.NewRGBA(source.Bounds())
 	draw.Draw(screen, screen.Bounds(), source, source.Bounds().Min, draw.Src)

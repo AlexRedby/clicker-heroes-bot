@@ -137,7 +137,7 @@ func readHeroObservation(ctx context.Context, frame gameFrame, read heroReaders,
 	if !found {
 		return out, nil
 	}
-	// Cropped reads share one frame; the global OCR semaphore bounds process concurrency.
+	// Crops share one frame and the OCR engine limits concurrent processes.
 	var wg sync.WaitGroup
 	var goldErr, priceErr, levelErr error
 	wg.Add(3)

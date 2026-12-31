@@ -126,7 +126,7 @@ func TestAchievementCombatRevocation(t *testing.T) {
 }
 
 func TestAchievementCombatEvidence(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	frame := startupFrame(t, "../../testdata/hero-panel-max.png")
 	progress, err := readProgressionState(context.Background(), frame, [9]skillState{}, false)
 	if err != nil || progress.Zone != 5595 {
@@ -163,7 +163,7 @@ func TestAchievementCombatEvidence(t *testing.T) {
 }
 
 func TestAchievementHeroAssistsOnlyWhileSaving(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	p, _ := combatFixture(t, 29, "totalHeroLevels", 99, startupFrame(t, "../../testdata/hero-economy-x1.png"))
 	h, err := readHeroObservation(context.Background(), p.frame, heroReaders{readHeroGold, readHeroPrice, readHeroLevel}, nil)
 	if err != nil || h.level != 6122 {

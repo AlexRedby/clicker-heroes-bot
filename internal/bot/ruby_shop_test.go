@@ -132,7 +132,7 @@ func TestRubyShopNative(t *testing.T) {
 				}
 				return
 			}
-			requireAncientOCR(t)
+			requireOCR(t)
 			out, err := readRubyShop(t.Context(), screen)
 			if err != nil || out.Dialog != tc.dialog || out.Hover != tc.hover || out.Rubies != 5639 {
 				t.Fatalf("observation %+v: %v", out, err)

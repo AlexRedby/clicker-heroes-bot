@@ -384,7 +384,7 @@ func TestSteamTimelapseLogNativeScreens(t *testing.T) {
 	if dir == "" {
 		t.Skip("local purchase dialogs unavailable")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	tmp := t.TempDir()
 	write := func(name string, data []byte) string {
 		t.Helper()
@@ -444,7 +444,7 @@ func TestRubyDialogPreviewOnly(t *testing.T) {
 	if dir == "" {
 		t.Skip("local purchase dialogs unavailable")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, tc := range []struct{ name, kind, dialog string }{{"tl-submit", rubyTimelapse, rubyConfirm}, {"tl-result", rubyTimelapse, rubyResult}, {"qa-submit", rubyQuick, rubyConfirm}, {"qa-result", rubyQuick, rubyResult}} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := timelapseInputs{screenshot: filepath.Join(dir, tc.name+".png")}
@@ -470,7 +470,7 @@ func TestQuickReceiptNativeActivePlan(t *testing.T) {
 	if dir == "" {
 		t.Skip("local purchase dialogs unavailable")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	write := func(name string, rubies, resets int, souls string) string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), name)
@@ -500,7 +500,7 @@ func TestShopOutcomeNativeScreensAndSyntheticSaves(t *testing.T) {
 	if dir == "" {
 		t.Skip("set CH_OFFER_SCREEN_DIR to replay local shop captures")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	const build = timelapse.SteamBuild
 	tmp := t.TempDir()
 	write := func(name string, data []byte) string {

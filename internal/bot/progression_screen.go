@@ -158,6 +158,10 @@ func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return parseProgressionZone(raw)
+}
+
+func parseProgressionZone(raw string) (int, error) {
 	raw = strings.TrimSpace(raw)
 	match := zoneLabel.FindStringSubmatch(raw)
 	if match == nil {

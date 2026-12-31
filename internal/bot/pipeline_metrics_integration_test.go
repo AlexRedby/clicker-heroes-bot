@@ -3,8 +3,6 @@ package bot
 import (
 	"context"
 	"math"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -48,12 +46,7 @@ func TestReplaceJobRefreshesQueueTimestamp(t *testing.T) {
 }
 
 func TestOCRTimingCollector(t *testing.T) {
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
+	requireOCR(t)
 	var wait, execution timingSamples
 	ctx := withTimingCollector(context.Background(), &wait, &execution)
 	gold, err := readHeroGold(ctx, loadTestImage(t, "../../testdata/no-fish-game-screen.jpg"))
@@ -62,19 +55,6 @@ func TestOCRTimingCollector(t *testing.T) {
 	}
 	if wait.Snapshot().Count == 0 || execution.Snapshot().Count == 0 {
 		t.Fatalf("OCR timing samples missing: wait=%+v execution=%+v", wait.Snapshot(), execution.Snapshot())
-	}
-}
-
-func TestOCRCanceledSemaphoreWaitIsRecorded(t *testing.T) {
-	ocrSlots <- struct{}{}
-	ocrSlots <- struct{}{}
-	defer func() { <-ocrSlots; <-ocrSlots }()
-	var wait, execution timingSamples
-	ctx, cancel := context.WithTimeout(withTimingCollector(context.Background(), &wait, &execution), 20*time.Millisecond)
-	defer cancel()
-	_, err := runTesseract(ctx, nil)
-	if err == nil || wait.Snapshot().Count != 1 || execution.Snapshot().Count != 0 {
-		t.Fatalf("canceled OCR wait samples: err=%v wait=%+v execution=%+v", err, wait.Snapshot(), execution.Snapshot())
 	}
 }
 

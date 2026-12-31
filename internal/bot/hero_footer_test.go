@@ -10,7 +10,7 @@ import (
 )
 
 func TestAutoClickerDisabledFooterPlacement(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	s := loadTestImage(t, "../../testdata/hero-startup-zero.png")
 	point, found, err := readHeroUpgradeButton(context.Background(), s)
 	if err != nil || !found {

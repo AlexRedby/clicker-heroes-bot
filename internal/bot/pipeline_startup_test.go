@@ -8,7 +8,7 @@ import (
 )
 
 func TestStartupPipelineHandoff(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
@@ -231,7 +231,7 @@ func TestStartupVisitsHeroesWithoutInputThroughModal(t *testing.T) {
 }
 
 func TestOrdinaryHeroUpgradeMaintenance(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
 	c, err := recognizedGame(screen)

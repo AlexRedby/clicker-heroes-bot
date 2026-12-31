@@ -20,7 +20,7 @@ import (
 )
 
 func TestCompactAutoClickerPool(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, tc := range []struct {
 		file string
 		free int
@@ -63,7 +63,7 @@ func TestTimelapsePoolNative(t *testing.T) {
 	if dir == "" {
 		t.Skip("set CH_OFFER_SCREEN_DIR to replay local Timelapse shop captures")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	path := filepath.Join(dir, "offer-durations.png")
 	raw, err := readPreviewScreenshot(path)
 	if err != nil {

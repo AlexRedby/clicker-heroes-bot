@@ -222,7 +222,7 @@ func TestGildRedistributionMissingControlsReleaseOwnership(t *testing.T) {
 }
 
 func TestGildRedistributionNativeEntryAndExactNames(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	now := time.Now()
 	entry := loadTestImage(t, "../../testdata/hero-startup-zero.png")

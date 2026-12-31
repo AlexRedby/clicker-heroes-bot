@@ -405,6 +405,9 @@ func parseMercenaryReward(raw string) (string, bool) {
 
 func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryObservation, error) {
 	out := mercenaryObservation{frame: frame, selected: -1}
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
 	if frame.image == nil {
 		return out, fmt.Errorf("nil mercenary screen")
 	}
@@ -412,6 +415,9 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 	b := screen.Bounds()
 	w := b.Dx()
 	if prompt, err := readMercenaryRecoveryPrompt(ctx, screen); prompt != nil {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
 		// A verified No button remains safe even if price/balance OCR fails.
 		out.recovery, out.readable = prompt, true
 		if err != nil {
@@ -430,11 +436,17 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 			return out, fmt.Errorf("mercenary roster cards not recognized")
 		}
 		out.vacancy, out.clippedHire = mercenaryVacancy(ctx, screen, rows[len(rows)-1])
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
 		living := rows[:0]
 		for _, point := range rows {
 			if mercenaryDead(screen, point) {
-				out.dead = append(out.dead, point)
 				card, err := readMercenaryDeadCard(ctx, screen, point)
+				if ctx.Err() != nil {
+					return out, ctx.Err()
+				}
+				out.dead = append(out.dead, point)
 				out.deadCards = append(out.deadCards, card)
 				if err != nil {
 					fmt.Printf("mercenary recovery deferred at %v: %v\n", point, err)

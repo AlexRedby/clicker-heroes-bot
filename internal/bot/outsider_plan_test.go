@@ -28,7 +28,7 @@ func outsiderPlanFixture(t *testing.T) (*ancientcalc.TranscensionPreview, outsid
 }
 
 func TestOutsiderAdviceRealFrameAndProjectedReward(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	source, _ := outsiderPlanFixture(t)
 	screen := exportFixture(t, "outsiders-top.png", 2560)
 	c, err := recognizedGame(screen)
@@ -161,7 +161,7 @@ func TestOutsiderPlanJobOwnsSourceAndNeverEnqueuesInput(t *testing.T) {
 }
 
 func TestOutsiderOfflinePreviewPreservesBothInputs(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	save := "../ancientcalc/testdata/prestige-save.txt"
 	shot := "../../testdata/outsiders-top.png"
 	var output bytes.Buffer

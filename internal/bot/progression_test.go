@@ -45,8 +45,7 @@ func TestProgressionZoneOCRLabels(t *testing.T) {
 		{"", 0},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
-			fakeMercenaryTesseract(t, tc.raw)
-			zone, err := readProgressionZone(context.Background(), image.NewRGBA(image.Rect(0, 0, 640, 360)))
+			zone, err := parseProgressionZone(tc.raw)
 			if tc.want == 0 {
 				if err == nil {
 					t.Fatalf("invalid zone label accepted: %q -> %d", tc.raw, zone)
@@ -59,7 +58,7 @@ func TestProgressionZoneOCRLabels(t *testing.T) {
 }
 
 func TestProgressionZoneOnBrightScenery(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	// At a lower white threshold the final 6 joins the snow at the crop
 	// boundary and is discarded, leaving the plausible but wrong zone 172.
 	label := loadTestImage(t, "../../testdata/zone-tundra.png")
@@ -75,7 +74,7 @@ func TestProgressionZoneOnBrightScenery(t *testing.T) {
 }
 
 func TestCompactProgressionZone(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, tc := range []struct {
 		file        string
 		width, zone int
@@ -114,7 +113,7 @@ func TestProgressionDamageRequiresBothAmounts(t *testing.T) {
 }
 
 func TestCompactProgressionWithoutDamage(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	s := exportFixture(t, "hero-tsuchi-x1.png", 960)
 	f := gameFrame{image: s, context: gameContext{known: true, heroes: true}}
 	visible, err := readProgressionState(t.Context(), f, [9]skillState{}, false)
@@ -430,7 +429,7 @@ func TestProgressionInput(t *testing.T) {
 }
 
 func TestProgressionUsesDamageOnlyOnHeroes(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	outsiders := loadTestImage(t, "../../testdata/outsiders-bottom.png")
 	ctx := t.Context()
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{progression: readProgressionState}, pipelineOptions{progression: true})

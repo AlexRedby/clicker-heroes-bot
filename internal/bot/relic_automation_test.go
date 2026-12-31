@@ -29,7 +29,7 @@ func relicEquipmentFixture() ancientcalc.RelicSnapshot {
 }
 
 func TestRelicEquipmentThroughSharedQueue(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	ctx := context.Background()
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/relic-inventory.png")
@@ -109,7 +109,7 @@ func TestRelicEquipmentThroughSharedQueue(t *testing.T) {
 }
 
 func TestRelicEquipmentRejectsMissedDragAndAmbiguousTooltip(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	now := time.Now()
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{progression: true})
 	s := relicEquipmentFixture()
@@ -746,7 +746,7 @@ func TestRelicTooltipDismissalThroughSharedQueue(t *testing.T) {
 }
 
 func TestRelicTooltipHiddenPanelStillSchedulesRead(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/relic-equipped-tooltip.png")
 	c, err := recognizedGame(screen)

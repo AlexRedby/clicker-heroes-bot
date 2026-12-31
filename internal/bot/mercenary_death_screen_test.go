@@ -2,12 +2,14 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestMercenaryDeadPortraitOnRealFrames(t *testing.T) {
@@ -33,7 +35,8 @@ func TestMercenaryDeadPortraitOnRealFrames(t *testing.T) {
 	}
 }
 
-func TestMercenaryAllDeadRosterWithUnreadableRecoveryTraits(t *testing.T) {
+func allDeadMercenaryScreen(t *testing.T) image.Image {
+	t.Helper()
 	im := loadTestImage(t, "../../testdata/mercenary-dead.png")
 	rows := mercenaryRows(im)
 	screen := image.NewRGBA(im.Bounds())
@@ -43,12 +46,42 @@ func TestMercenaryAllDeadRosterWithUnreadableRecoveryTraits(t *testing.T) {
 		target := portrait.Add(image.Pt(0, row.Y-rows[1].Y))
 		draw.Draw(screen, target, im, portrait.Min, draw.Src)
 	}
-	original := tesseractExecutable
-	tesseractExecutable = filepath.Join(t.TempDir(), "missing-ocr")
-	t.Cleanup(func() { tesseractExecutable = original })
-	o, err := readMercenaryObservation(context.Background(), gameFrame{image: screen})
+	return screen
+}
+
+func TestMercenaryAllDeadRosterWithUnreadableRecoveryTraits(t *testing.T) {
+	screen := allDeadMercenaryScreen(t)
+	rows := mercenaryRows(screen)
+	ctx := withTestTesseract(t.Context(), filepath.Join(t.TempDir(), "missing-ocr"))
+	o, err := readMercenaryObservation(ctx, gameFrame{image: screen})
 	if err != nil || !o.readable || len(o.dead) != len(rows) || len(o.collect)+len(o.start)+len(o.running) != 0 {
 		t.Fatalf("unreadable recovery traits blocked all-dead roster or exposed a target: %+v err=%v", o, err)
+	}
+}
+
+func TestMercenaryCancellationStopsOptionalReads(t *testing.T) {
+	for _, name := range []string{"revival prompt", "all dead"} {
+		t.Run(name, func(t *testing.T) {
+			var screen image.Image
+			if name == "all dead" {
+				screen = allDeadMercenaryScreen(t)
+			} else {
+				screen = loadTestImage(t, "../../testdata/mercenary-revive.png")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			engine := ocrFor(ctx)
+			engine.Executable = filepath.Join(t.TempDir(), "missing-ocr")
+			calls := 0
+			engine.RecordExecution = func(time.Duration, bool) {
+				calls++
+				cancel()
+			}
+			o, err := readMercenaryObservation(withOCR(ctx, engine), gameFrame{image: screen})
+			if !errors.Is(err, context.Canceled) || calls != 1 || o.readable || o.recovery != nil || len(o.deadCards) != 0 {
+				t.Fatalf("canceled read returned a decision: err=%v calls=%d readable=%t cards=%d", err, calls, o.readable, len(o.deadCards))
+			}
+		})
 	}
 }
 
@@ -67,7 +100,7 @@ func TestMercenaryDeadRowSkipsTimerOCR(t *testing.T) {
 		region := image.Rect(w*220/1000, rows[1].Y-h*30/1000, w*390/1000, rows[1].Y+h*60/1000)
 		draw.Draw(obscured, region, image.NewUniform(color.Black), image.Point{}, draw.Src)
 		for _, screen := range []image.Image{im, obscured} {
-			o, err := readMercenaryObservation(context.Background(), gameFrame{image: screen})
+			o, err := readMercenaryObservation(t.Context(), gameFrame{image: screen})
 			if err != nil || !o.readable {
 				t.Fatalf("scale 1/%d: readable=%t err=%v", divisor, o.readable, err)
 			}
@@ -88,7 +121,7 @@ func TestMercenaryRosterRetriesUnreadableBatchLabel(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("roster rows=%v", rows)
 	}
-	o, err := readMercenaryObservation(context.Background(), gameFrame{image: im})
+	o, err := readMercenaryObservation(t.Context(), gameFrame{image: im})
 	if err != nil || !o.readable {
 		t.Fatalf("roster unreadable: %v", err)
 	}

@@ -15,7 +15,6 @@ import (
 	"image/png"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -71,7 +70,7 @@ func testIntegratedGildSave(t *testing.T, includeGild bool) []byte {
 }
 
 func TestAncientNavigationControlsAndClipping(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, file := range []string{"ascension-ancients.png", "ancient-v-held.png", "ancient-dora-submitted.png", "ancient-energon-leveled.png", "ancient-kumawakamaru-leveled.png"} {
 		for _, width := range []int{1280, 2560} {
 			t.Run(fmt.Sprintf("%s/%d", file, width), func(t *testing.T) {
@@ -147,7 +146,7 @@ func TestAncientNavigationControlsAndClipping(t *testing.T) {
 }
 
 func TestAncientCompactNavigation(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	// At 704 pixels the first pass can read Dogcog as Degcog.
 	for _, width := range []int{640, 704, 800, 960} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
@@ -187,7 +186,7 @@ func TestAncientCompactNavigation(t *testing.T) {
 }
 
 func TestAncientCardTitleAnchors(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, w := range []int{640, 960, 1280, 1920, 2560, 3408} {
 		t.Run(fmt.Sprint(w), func(t *testing.T) {
 			screen := exportFixture(t, "ancient-kumawakamaru-leveled.png", w)
@@ -434,7 +433,7 @@ func TestAncientLongSeek(t *testing.T) {
 }
 
 func TestAncientFineSeekUsesNamesWithoutLevelOCR(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/ancient-dora-submitted.png")
 	frame := gameFrame{id: 1, image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}}
 	// Shift the real card crop down so Dora's button, rather than its portrait,
@@ -471,7 +470,7 @@ func TestAncientFineSeekUsesNamesWithoutLevelOCR(t *testing.T) {
 }
 
 func TestAncientClippedLevelKeepsNavigation(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	original := loadTestImage(t, "../../testdata/ancient-dora-clipped-level.png")
 	for _, width := range []int{640, 960, 1280, 2560} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
@@ -619,18 +618,8 @@ func TestAncientNavigationDispatchAndF8(t *testing.T) {
 	}
 }
 
-func requireAncientOCR(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("tesseract"); err != nil {
-		if os.Getenv("REQUIRE_OCR_TESTS") == "1" {
-			t.Fatal(err)
-		}
-		t.Skip("Tesseract is not installed")
-	}
-}
-
 func TestAncientRealScreen(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, name := range []string{"ascension-ancients.png", "ancient-v-held.png", "ancient-quantity.png"} {
 		t.Run(name, func(t *testing.T) {
 			f, err := os.Open("../../testdata/" + name)
@@ -903,7 +892,7 @@ func TestAncientHeldInputsReleaseOnFailure(t *testing.T) {
 }
 
 func TestAncientHalfSizeScreen(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	for _, name := range []string{"ascension-ancients.png", "ancient-quantity.png"} {
 		t.Run(name, func(t *testing.T) {
 			original := loadTestImage(t, "../../testdata/"+name)
@@ -1100,7 +1089,7 @@ func TestAncientCustomInputTiming(t *testing.T) {
 }
 
 func TestAncientOrdinaryPurchaseWithoutDialog(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/ancient-missed-v.png")
 	out, err := readAncientObservation(context.Background(), gameFrame{id: 2, image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}})
 	if err != nil || ancientQuantityDialog(screen) {
@@ -1134,7 +1123,7 @@ func TestAncientOrdinaryPurchaseWithoutDialog(t *testing.T) {
 }
 
 func TestAncientEnergonLevelRecognition(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	original := loadTestImage(t, "../../testdata/ancient-energon-leveled.png")
 	for _, width := range []int{original.Bounds().Dx(), 1280} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

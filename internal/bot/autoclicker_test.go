@@ -332,7 +332,7 @@ func TestAutoClickerFailureDoesNotSaveOtherContext(t *testing.T) {
 }
 
 func TestAutoClickerNativePlacedPoolAndScenery(t *testing.T) {
-	requireAncientOCR(t)
+	requireOCR(t)
 	s := loadTestImage(t, "../../testdata/hero-post-transcension-start.png")
 	c, err := recognizedGame(s)
 	if err != nil || !bootstrapHeroes(c) {

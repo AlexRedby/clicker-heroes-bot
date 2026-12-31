@@ -10,7 +10,7 @@ func TestNativeRosterFrames(t *testing.T) {
 	for _, name := range []string{"heroes", "heroes-bottom", "mercenaries", "mercenaries-bottom"} {
 		t.Run(name, func(t *testing.T) {
 			raw := nativeWindowFrame(t, name)
-			requireAncientOCR(t)
+			requireOCR(t)
 			client, err := findViewport(raw, raw.Bounds())
 			if err != nil {
 				t.Fatal(err)

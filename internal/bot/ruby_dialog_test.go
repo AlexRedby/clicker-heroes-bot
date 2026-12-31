@@ -119,7 +119,7 @@ func TestRubyDialogLocalFrames(t *testing.T) {
 	if dir == "" {
 		t.Skip("local Ruby Shop frames unavailable")
 	}
-	requireAncientOCR(t)
+	requireOCR(t)
 	observed := map[string]rubyDialogObservation{}
 	for _, tc := range []struct{ file, dialog, kind string }{
 		{"qa1-offer.png", "", ""},
