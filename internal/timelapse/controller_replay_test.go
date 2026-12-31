@@ -1,6 +1,7 @@
 package timelapse
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,11 @@ func TestTimelapseWalletDriftCancelsBeforeDebit(t *testing.T) {
 		c := fixtureController(t, now)
 		cmd := advanceToConfirmation(t, c, now, prep, row)
 		changed := prep
+		changed.saveHash = strings.Repeat("b", 64)
+		if c.Allowed(now, cmd, changed) {
+			t.Fatal("a different export with the same balance authorized the queued payment")
+		}
+		changed = prep
 		changed.Rubies = uint64(int(prep.Rubies) + change)
 		if c.Allowed(now, cmd, changed) {
 			t.Fatal("a different export still authorized the queued payment")
@@ -60,11 +66,13 @@ func TestSteamTimelapseReplay(t *testing.T) {
 	now := time.Now()
 	// The receipt covers 156 zones. Ordinary combat adds 26, and the
 	// displayed farming zone can be below the first unfinished one.
-	before, err := ancientcalc.ReadOfferState(t.Context(), savedSteamRoster(t, 188, false))
+	original := ancientcalc.DecodeSave(t.Context(), savedSteamRoster(t, 188, false))
+	before, err := original.ReadOfferState(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := ancientcalc.ReadOfferState(t.Context(), savedSteamRoster(t, 370, true))
+	updated := ancientcalc.DecodeSave(t.Context(), savedSteamRoster(t, 370, true))
+	after, err := updated.ReadOfferState(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +88,7 @@ func TestSteamTimelapseReplay(t *testing.T) {
 	start.IdleMechanicsVerified, start.ClickerReservationActive, start.FreeClickers = true, true, 3
 	start.Hero, start.HeroLevel = row.Hero, row.Level
 	row.StartZone, row.Zone = start.Zone, start.Zone+151
-	budget := offerLedger(t, start.ProfileID, start.AscensionID, 100, 100)
+	budget := offerLedger(t, start.wallet(), 100, 100)
 	c := NewController(p, nativeFor(start), budget)
 	if c.Begin(now, start, row).Ready {
 		t.Fatal("live payment recognition must stay disabled")
@@ -148,7 +156,7 @@ func TestSteamTimelapseReplay(t *testing.T) {
 	if err := c.CompletePreparation(now, fresh); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := budget.Snapshot(); err != nil || s.Pending != nil || s.Spent != chooser.Price || c.HoldsInputs() {
+	if s, err := budget.Snapshot(); err != nil || s.Pending != nil || s.Spent != chooser.Price || s.ObservedBalance != after.Rubies || c.HoldsInputs() {
 		t.Fatal("verified purchase not released", err)
 	}
 }
@@ -257,7 +265,10 @@ func TestTimelapseSharedBalanceChangedBeforeDispatch(t *testing.T) {
 	c := fixtureController(t, now)
 	cmd := advanceToConfirmation(t, c, now, prep, row)
 	l := c.budget.(*rubybudget.Ledger)
-	if err := l.Observe(prep.Rubies - 1); err != nil {
+	changed := prep.wallet()
+	changed.Balance--
+	changed.SaveHash = strings.Repeat("c", 64)
+	if err := l.Observe(changed); err != nil {
 		t.Fatal(err)
 	}
 	if c.Allowed(now, cmd, prep) || c.BeforeInput(now, cmd, prep) == nil {
@@ -283,11 +294,9 @@ func TestTimelapseForeignReservationBlocksCleanup(t *testing.T) {
 	if cmd.Action != DismissResult || !c.Allowed(now, cmd, prep) {
 		t.Fatal("a zero-gain purchase still has a receipt")
 	}
-	l := c.budget.(*rubybudget.Ledger)
-	if err := l.ProveCanceled(c.reservation); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := l.Reserve(cmd.Price, prep.AscensionID, prep.Rubies); err != nil {
+	// A different ledger can hold an otherwise identical order.
+	c.budget = ledger(t, 200, 100)
+	if _, err := c.budget.Reserve(prep.order(cmd.Hours, cmd.Price)); err != nil {
 		t.Fatal(err)
 	}
 	if c.Allowed(now, cmd, prep) || c.BeforeInput(now, cmd, prep) == nil {

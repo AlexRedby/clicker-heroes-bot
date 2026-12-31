@@ -46,8 +46,8 @@ type purchasePreparation struct {
 
 	// Only the saved run start and Timelapse counter can establish
 	// continuity of an offer. The visible HUD zone can move backward.
-	runID      string
-	timelapses int64
+	runID, saveHash string
+	timelapses      int64
 	// Quick Ascension uses the fresh highestFinishedZonePersist.
 	HighestZone int
 
@@ -56,13 +56,21 @@ type purchasePreparation struct {
 	HeroLevel                                                     int
 }
 
+func (p purchasePreparation) wallet() rubybudget.Wallet {
+	return rubybudget.Wallet{ProfileID: p.ProfileID, Current: p.AscensionID, Balance: p.Rubies, SaveHash: p.saveHash, Timelapses: p.timelapses}
+}
+
+func (p purchasePreparation) order(hours int, price uint64) rubybudget.Order {
+	return rubybudget.Order{Kind: rubybudget.Timelapse, Hours: hours, Amount: price, Before: p.wallet()}
+}
+
 func purchasePreparationFromSave(s ancientcalc.TimelapseState, exportedAt time.Time) purchasePreparation {
 	p := purchasePreparation{
 		Preparation: Preparation{
 			ProfileID: s.ProfileID, AscensionID: s.AscensionID, Build: s.Build, ExportedAt: exportedAt,
 			Zone: int(s.TimelapseStart()), Rubies: s.Rubies,
 		},
-		HighestZone: int(s.HighestZone),
+		HighestZone: int(s.HighestZone), saveHash: s.SaveHash,
 	}
 	if s.Timelapses != nil && *s.Timelapses >= 0 && (s.Build != SteamBuild || s.RunHighestFinished != nil) {
 		p.runID, p.timelapses = s.CurrentRunID, *s.Timelapses
@@ -107,7 +115,7 @@ func Assess(now time.Time, policy purchasePolicy, prep purchasePreparation, row 
 	if !prep.fresh(now, policy.MaxEvidenceAge) {
 		return fail("fresh export and shared-frame preparation required")
 	}
-	if prep.runID == "" {
+	if prep.runID == "" || prep.saveHash == "" {
 		return fail("saved run identity, progress and Timelapse count required")
 	}
 	if policy.ProtectedBuild == "" || prep.Build != policy.ProtectedBuild {
@@ -162,8 +170,8 @@ type Command struct {
 
 type Budget interface {
 	Snapshot() (rubybudget.Snapshot, error)
-	Reserve(uint64, string, uint64) (rubybudget.Reservation, error)
-	ConfirmSpent(string) error
+	Reserve(rubybudget.Order) (rubybudget.Reservation, error)
+	ConfirmSpent(string, rubybudget.Receipt) error
 }
 
 // Controller only returns abstract commands. The pipeline owns coordinate
@@ -426,7 +434,7 @@ func (c *Controller) Allowed(now time.Time, cmd Command, prep purchasePreparatio
 	}
 	if c.stage == AwaitFreshPreparation {
 		return c.reservation != "" && s.Pending != nil && s.Pending.ID == c.reservation &&
-			s.Pending.Amount == cmd.Price && s.Pending.Ascension == s.Run.Start &&
+			s.Pending.Order == c.prep.order(cmd.Hours, cmd.Price) && s.Pending.Ascension == s.Run.Start &&
 			(cmd.Action == DismissResult || cmd.Action == CloseDurations || cmd.Action == CloseShop)
 	}
 	if s.Pending != nil {
@@ -435,7 +443,7 @@ func (c *Controller) Allowed(now time.Time, cmd Command, prep purchasePreparatio
 	if cmd.Action == CancelOffer || cmd.Action == CloseDurations || cmd.Action == CloseShop {
 		return true
 	}
-	return prep.matchesWallet(s) && prep.runID == c.prep.runID && prep.timelapses == c.prep.timelapses &&
+	return prep.matchesWallet(s) && prep.saveHash == c.prep.saveHash && prep.runID == c.prep.runID && prep.timelapses == c.prep.timelapses &&
 		prep.Rubies == c.prep.Rubies && prep.FreeClickers == c.prep.FreeClickers &&
 		Assess(now, c.policy, prep, c.row).Ready && s.Check(cmd.Price, prep.AscensionID, prep.Rubies) == nil
 }
@@ -458,7 +466,7 @@ func (c *Controller) BeforeInput(now time.Time, cmd Command, prep purchasePrepar
 		}
 		c.openAttempts++
 	} else if cmd.Action == ConfirmPurchase {
-		r, err := c.budget.Reserve(cmd.Price, prep.AscensionID, c.latest.Balance)
+		r, err := c.budget.Reserve(prep.order(cmd.Hours, cmd.Price))
 		if err != nil {
 			c.stop(err.Error())
 			c.checkPending()
@@ -518,7 +526,8 @@ func (c *Controller) CompletePreparation(now time.Time, prep purchasePreparation
 		c.stop("Timelapse run, count, zones or balance differ from the receipt")
 		return errors.New(c.reason)
 	}
-	if err := c.budget.ConfirmSpent(c.reservation); err != nil {
+	receipt := rubybudget.Receipt{Order: c.prep.order(c.row.Hours, uint64(c.row.Rubies)), After: prep.wallet()}
+	if err := c.budget.ConfirmSpent(c.reservation, receipt); err != nil {
 		c.stop(fmt.Sprintf("Timelapse debit acknowledgement failed: %v", err))
 		return err
 	}

@@ -2,12 +2,11 @@ package bot
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
 
 	"clicker-heroes-bot/internal/ancientcalc"
 	"clicker-heroes-bot/internal/rubybudget"
+	"clicker-heroes-bot/internal/timelapse"
 )
 
 // rubyBudget connects fresh exports to the durable accounting ledger. The caller
@@ -19,25 +18,6 @@ type rubyBudget struct {
 	last   *ancientcalc.TimelapseState
 }
 
-func validRubyBudgetState(state ancientcalc.TimelapseState) bool {
-	const maxSaveInteger = uint64(1<<53 - 1)
-	if strings.TrimSpace(state.ProfileID) == "" || state.Zone < 1 ||
-		uint64(state.Zone) > maxSaveInteger || uint64(state.Zone) > uint64(^uint(0)>>1) || state.Rubies > maxSaveInteger {
-		return false
-	}
-	parts := strings.Split(state.AscensionID, "/")
-	if len(parts) != 2 {
-		return false
-	}
-	for _, part := range parts {
-		n, err := strconv.ParseUint(part, 10, 53)
-		if err != nil || strconv.FormatUint(n, 10) != part {
-			return false
-		}
-	}
-	return true
-}
-
 // observe accepts only fresh exports supplied by the pipeline. resetZone is zero
 // for ordinary exports, or one after an owned reset was observed at zone one.
 // The export itself may already show a later zone when startup resumes.
@@ -47,7 +27,9 @@ func (b *rubyBudget) observe(state ancientcalc.TimelapseState, resetZone int) (r
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !validRubyBudgetState(state) || (resetZone != 0 && resetZone != 1) ||
+	wallet := timelapse.OfferWallet(state)
+	if !wallet.Valid() || state.Zone < 1 || state.Zone > 1<<53-1 || int64(int(state.Zone)) != state.Zone ||
+		(resetZone != 0 && resetZone != 1) ||
 		(b.config.ProfileID != "" && b.config.ProfileID != state.ProfileID) ||
 		(b.last != nil && b.last.ProfileID != state.ProfileID) {
 		return rubybudget.Snapshot{}, rubybudget.ErrRun
@@ -66,14 +48,11 @@ func (b *rubyBudget) observe(state ancientcalc.TimelapseState, resetZone int) (r
 	}
 	var err error
 	if resetZone == 1 {
-		err = b.ledger.ConfirmReset(state.ProfileID, b.last.AscensionID, state.AscensionID, int(b.last.Zone), resetZone, true)
+		err = b.ledger.ConfirmReset(b.last.AscensionID, wallet, int(b.last.Zone), resetZone, true)
 	} else {
-		err = b.ledger.BindRun(state.ProfileID, state.AscensionID)
+		err = b.ledger.Observe(wallet)
 	}
 	if err != nil {
-		return rubybudget.Snapshot{}, fmt.Errorf("bind ruby budget run: %w", err)
-	}
-	if err := b.ledger.Observe(state.Rubies); err != nil {
 		return rubybudget.Snapshot{}, fmt.Errorf("observe ruby budget: %w", err)
 	}
 	snapshot, err := b.ledger.Snapshot()

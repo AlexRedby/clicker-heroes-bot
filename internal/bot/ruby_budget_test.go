@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"clicker-heroes-bot/internal/ancientcalc"
@@ -21,7 +22,7 @@ func newTestRubyBudget(t *testing.T, allowance uint64) *rubyBudget {
 }
 
 func rubyBudgetState(id string, zone int64) ancientcalc.TimelapseState {
-	return ancientcalc.TimelapseState{ProfileID: "profile", AscensionID: id, Zone: zone, Rubies: 1000}
+	return ancientcalc.TimelapseState{SaveHash: strings.Repeat("a", 64), Timelapses: new(int64(0)), ProfileID: "profile", AscensionID: id, Zone: zone, Rubies: 1000}
 }
 
 func observeRubyBudget(t *testing.T, b *rubyBudget, state ancientcalc.TimelapseState, resetZone int) rubybudget.Snapshot {
@@ -33,13 +34,22 @@ func observeRubyBudget(t *testing.T, b *rubyBudget, state ancientcalc.TimelapseS
 	return s
 }
 
+func testRubyOrder(amount uint64, id string) rubybudget.Order {
+	w := rubybudget.Wallet{ProfileID: "profile", Current: id, Balance: 1000, SaveHash: strings.Repeat("a", 64)}
+	return rubybudget.Order{Before: w, Amount: amount, Kind: rubybudget.Timelapse, Hours: 8}
+}
+
 func spendTestRubyBudget(t *testing.T, b *rubyBudget, amount uint64, id string) {
 	t.Helper()
-	r, err := b.ledger.Reserve(amount, id, 1000)
+	r, err := b.ledger.Reserve(testRubyOrder(amount, id))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.ledger.ConfirmSpent(r.ID); err != nil {
+	after := r.Before
+	after.Balance -= amount
+	after.Timelapses++
+	after.SaveHash = strings.Repeat("b", 64)
+	if err := b.ledger.ConfirmSpent(r.ID, rubybudget.Receipt{Order: r.Order, After: after}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -52,7 +62,10 @@ func TestRubyBudgetOrdinaryExportsAndReopenPreserveLimits(t *testing.T) {
 	}
 	spendTestRubyBudget(t, b, 50, "0/1")
 	// A failed boss may decrease the zone without changing counters.
-	observeRubyBudget(t, b, rubyBudgetState("0/1", 99), 0)
+	earned := rubyBudgetState("0/1", 99)
+	earned.Timelapses = new(int64(1))
+	earned.SaveHash = strings.Repeat("c", 64)
+	observeRubyBudget(t, b, earned, 0)
 	s = observeRubyBudget(t, b, rubyBudgetState("0/2", 100), 0)
 	if s.Run.Start != "0/1" || !errors.Is(s.Check(1, "0/2", 1000), rubybudget.ErrCap) {
 		t.Fatalf("ordinary increment replenished cap: %+v", s)
@@ -146,7 +159,7 @@ func TestRubyBudgetInvalidObservationsDoNotMutateLedger(t *testing.T) {
 func TestRubyBudgetPendingSurvivesReopenAndBlocksReset(t *testing.T) {
 	b := newTestRubyBudget(t, 100)
 	observeRubyBudget(t, b, rubyBudgetState("0/1", 100), 0)
-	if _, err := b.ledger.Reserve(50, "0/1", 1000); err != nil {
+	if _, err := b.ledger.Reserve(testRubyOrder(50, "0/1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.close(); err != nil {
@@ -162,6 +175,15 @@ func TestRubyBudgetPendingSurvivesReopenAndBlocksReset(t *testing.T) {
 	s, err := b.ledger.Snapshot()
 	if err != nil || s.Pending == nil || s.Run.Current != "0/1" || s.ObservedBalance != 1000 {
 		t.Fatalf("pending state changed: %+v, %v", s, err)
+	}
+}
+
+func TestRubyBudgetRequiresAnExportBeforeOpening(t *testing.T) {
+	b := newTestRubyBudget(t, 0)
+	state := rubyBudgetState("0/2", 1)
+	state.SaveHash = ""
+	if _, err := b.observe(state, 0); !errors.Is(err, rubybudget.ErrRun) || b.ledger != nil {
+		t.Fatal("opened the budget without a source export", err)
 	}
 }
 

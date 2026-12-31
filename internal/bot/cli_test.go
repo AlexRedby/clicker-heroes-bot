@@ -183,6 +183,69 @@ func TestCommandQuestGoalsNeedNoAncientReport(t *testing.T) {
 	}
 }
 
+func TestCommandProtectsRubyLedgerWithoutAllowance(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("artifacts", 0700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string) {
+		t.Helper()
+		if err := planfile.WritePreview(t.Context(), true, path, nil); err == nil || !strings.Contains(err.Error(), "ruby budget") {
+			t.Fatalf("preview at %q: %v", path, err)
+		}
+		if err := (planfile.Ancients{}).Write(t.Context(), path, nil); err == nil || !strings.Contains(err.Error(), "ruby budget") {
+			t.Fatalf("plan at %q: %v", path, err)
+		}
+		if err := writeScreenshot(path, []byte("screenshot")); err == nil || !strings.Contains(err.Error(), "ruby budget") {
+			t.Fatalf("shot at %q: %v", path, err)
+		}
+	}
+	if err := os.Symlink("new-report.json", "completed.link"); err == nil {
+		if err := planfile.WritePreview(t.Context(), true, "completed.link", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"ruby-budget.json", "ruby-budget.json.lock"} {
+		target := filepath.Join("artifacts", name)
+		check(target)
+		check(filepath.Join(target, "report.json"))
+		if err := os.Symlink("artifacts", name+".dir"); err == nil {
+			check(filepath.Join(name+".dir", name, "report.json"))
+		}
+		if err := os.Symlink(target, name+".link"); err == nil {
+			check(name + ".link")
+		}
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatal("created a budget file", err)
+		}
+		if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(target)
+		alias := name + ".alias"
+		if err := os.Link(target, alias); err == nil {
+			check(alias)
+		}
+		if _, err := os.Lstat(name + ".link"); err == nil {
+			check(name + ".link")
+		}
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir("artifacts")
+		check(name)
+		check(filepath.Join(dir, target))
+		t.Chdir(dir)
+		if data, err := os.ReadFile(target); err != nil || string(data) != "original" {
+			t.Fatal("changed the budget", err)
+		}
+		if err := planfile.WritePreview(t.Context(), true, filepath.Join("reports", name), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCommandRechecksPlanOutputBeforeWrite(t *testing.T) {
 	dir := t.TempDir()
 	path, out := filepath.Join(dir, "baseline.txt"), filepath.Join(dir, "plan.json")

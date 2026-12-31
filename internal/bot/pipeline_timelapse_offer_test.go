@@ -437,9 +437,13 @@ func TestTimelapseOfferExportIsIsolated(t *testing.T) {
 		t.Fatal("failed optional export blocked or retried immediately")
 	}
 	save := ancientcalc.DecodeSave(t.Context(), steamOfferSave(t, 700))
+	wallet, err := save.ReadRubyState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	p.export = saveExporter{purpose: exportOffer, active: true, step: exportReadFile, window: "game", jobFrame: f.id, requested: true}
 	if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: exportResult{at: now, forecast: &timelapseSource{
-		wallet: rubyBudgetState("1/1", 41), save: save, saveHash: save.SaveHash(),
+		wallet: wallet, save: save,
 	}}}, now); err != nil {
 		t.Fatal(err)
 	}

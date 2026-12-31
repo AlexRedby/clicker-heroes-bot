@@ -20,7 +20,7 @@ func prepared(now time.Time) (purchasePolicy, purchasePreparation, Row) {
 			ExportedAt: now, ObservedAt: now, Zone: 40, Rubies: 500,
 			IdleMechanicsVerified: true, ClickerReservationActive: true, FreeClickers: 1,
 		},
-		runID: "run-one", HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true,
+		runID: "run-one", saveHash: strings.Repeat("a", 64), HybridVerified: true, HeroVerified: true, GildsVerified: true, UpgradesVerified: true,
 		Hero: "Skogur", HeroLevel: 7299,
 	}
 	row := Row{Hours: 8, Hero: "Skogur", Level: 7299, StartZone: 40, Zone: 36040, Rubies: 100}
@@ -31,11 +31,12 @@ func nativeFor(prep purchasePreparation) NativeEvidence {
 }
 func ledger(t *testing.T, allowance, cap uint64) *rubybudget.Ledger {
 	t.Helper()
-	return offerLedger(t, "p1", "0/1", allowance, cap)
+	_, prep, _ := prepared(time.Now())
+	return offerLedger(t, prep.wallet(), allowance, cap)
 }
-func offerLedger(t *testing.T, profile, ascension string, allowance, cap uint64) *rubybudget.Ledger {
+func offerLedger(t *testing.T, wallet rubybudget.Wallet, allowance, cap uint64) *rubybudget.Ledger {
 	t.Helper()
-	l, err := rubybudget.Open(rubybudget.Config{Path: filepath.Join(t.TempDir(), "ruby.json"), ProfileID: profile, InitialAllowance: allowance, ProtectedBalance: 200, PerAscensionCap: cap})
+	l, err := rubybudget.Open(rubybudget.Config{Path: filepath.Join(t.TempDir(), "ruby.json"), ProfileID: wallet.ProfileID, InitialAllowance: allowance, ProtectedBalance: 200, PerAscensionCap: cap})
 	if errors.Is(err, rubybudget.ErrUnsupportedDurability) {
 		t.Skip("positive budgets intentionally unsupported on this platform")
 	}
@@ -43,7 +44,7 @@ func offerLedger(t *testing.T, profile, ascension string, allowance, cap uint64)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	if err := l.BindRun(profile, ascension); err != nil {
+	if err := l.Observe(wallet); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -136,6 +137,7 @@ func TestReadinessRequiresActualPreparationAndEconomics(t *testing.T) {
 		{"no-free", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.FreeClickers = 0 }},
 		{"uncertain-clicker", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ClickerPlacementUncertain = true }},
 		{"unreserved", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ClickerReservationActive = false }},
+		{"missing order export", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.saveHash = "" }},
 		{"unknown run", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.runID = "" }},
 		{"stale-save", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ExportedAt = now.Add(-time.Minute) }},
 		{"frame before export", func(_ *purchasePolicy, s *purchasePreparation, _ *Row) { s.ObservedAt = now.Add(-time.Millisecond) }},
@@ -295,6 +297,7 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 		t.Fatal("stale outcome export accepted")
 	}
 	prep.ExportedAt = now.Add(time.Second)
+	prep.saveHash = strings.Repeat("b", 64)
 	prep.timelapses++
 	prep.Zone = row.Zone
 	prep.Rubies -= uint64(row.Rubies)
@@ -313,7 +316,7 @@ func TestUnknownScreensSuppressAndResultNeedsFreshExport(t *testing.T) {
 	if err := c.CompletePreparation(now.Add(time.Second), prep); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := c.budget.Snapshot(); err != nil || s.Spent != 100 || s.Pending != nil {
+	if s, err := c.budget.Snapshot(); err != nil || s.Spent != 100 || s.Pending != nil || s.ObservedBalance != prep.Rubies {
 		t.Fatal(s, err)
 	}
 	if c.HoldsClickerReserve() || c.HoldsInputs() {
@@ -325,7 +328,7 @@ func TestPendingRestartKeepsReserveAndNeverReplays(t *testing.T) {
 	now := time.Now()
 	p, prep, row := prepared(now)
 	l := ledger(t, 200, 100)
-	if _, err := l.Reserve(100, prep.AscensionID, 500); err != nil {
+	if _, err := l.Reserve(prep.order(8, 100)); err != nil {
 		t.Fatal(err)
 	}
 	c := NewController(p, nativeFor(prep), l)
@@ -494,7 +497,7 @@ func TestPendingAtDispatchOrUnreadableBudgetKeepsHold(t *testing.T) {
 	p, prep, row := prepared(now)
 	c := fixtureController(t, now)
 	cmd := advanceToConfirmation(t, c, now, prep, row)
-	if _, err := c.budget.Reserve(100, prep.AscensionID, prep.Rubies); err != nil {
+	if _, err := c.budget.Reserve(prep.order(8, 100)); err != nil {
 		t.Fatal(err)
 	}
 	if c.Allowed(now, cmd, prep) || c.BeforeInput(now, cmd, prep) == nil || c.Stage() != Uncertain {
@@ -528,6 +531,7 @@ func TestOutcomeCannotSettleAfterMismatchTimeoutOrInterrupt(t *testing.T) {
 			c.Observe(now, o)
 			later := now.Add(time.Second)
 			prep.Zone, prep.ExportedAt = row.Zone, later
+			prep.saveHash = strings.Repeat("b", 64)
 			prep.Rubies -= uint64(row.Rubies)
 			prep.timelapses++
 			c.Observe(now, observation(now, 6, GameScreen, prep, row))

@@ -171,7 +171,7 @@ When a Timelapse is worth checking, the bot reads the free Auto Clicker count an
 
 By default no spending allowance is created. To test affordability on a supported platform, add `-ruby-budget 300 -ruby-reserve 500 -ruby-per-ascension 100`. This example limits the total to 300 rubies, protects a balance of 500 and caps each ordinary Ascension at 100. Omitting the last option sets the cap to the total. These checks cover Timelapse and Quick Ascension offers only. `-mercenaries` can spend rubies independently on revivals.
 
-A positive budget uses `artifacts/ruby-budget.json` and its lock file. Keep the same working directory, profile and limits across restarts. A counter increment alone never renews the cap. A new cap requires an observed reset and a matching fresh export. A pending debit or invalid ledger blocks spending and is reported alongside the displayed offer. Windows supports the default preview only until durable budget storage has been verified there.
+A positive budget uses `artifacts/ruby-budget.json` and its lock file. Keep the same working directory, profile and limits across restarts. A new reservation requires an export observed in the current session. A counter increment alone never renews the cap. A new cap requires an observed reset and a matching fresh export. A pending debit or invalid ledger blocks spending and is reported alongside the displayed offer. Windows supports the default preview only until durable budget storage has been verified there.
 
 ### Timelapse preparation preview
 
@@ -224,6 +224,8 @@ The report checks the profile, build, reset counters, heroes and exact ruby debi
 For Quick Ascension, `outcome.heroSoulsDelta` is the net saved credit. `soulCreditMatchesDisplay` compares it with the displayed reward and `creditMinusEstimate` compares it with the estimated gross reward. The game drops the smaller amount when the decimal exponents differ by more than ten. `outcome.quickWallet` applies that rule before final rounding and shows the remaining difference in `afterMinusEstimate`. A zero net credit blocks the Active plan.
 
 `-purchase-result` requires a receipt from the same purchase. The report checks the displayed Quick Ascension reward or the remaining Timelapse ruby balance against the exports. `outcome.nativeResult.zonesBeaten` is the game's count. `zonesOutsideResult` is progress between saves minus that count. These commands never update the spending ledger.
+
+On Steam build `1.0e12-5684`, add `-purchase-confirmation artifacts/confirm.png` to either command to check the confirmation prompt too. The report includes `outcome.nativeConfirmation` only when the offer, prompt, result and exports agree. The Timelapse prompt omits the duration, so this check supports only the 8-hour offer with a unique price in the chooser. A match cannot establish capture order or who submitted the purchase.
 
 With a matching Quick Ascension result, `outcome.activeAfter` previews an Active Ancient allocation using the entire post-purchase wallet and the requested reserve. The report checks for unchanged heroes, upgrades, equipped relics and Timelapse count. Incomplete evidence or a calculator error leaves the receipt visible with `outcome.activeAfterError`. The plan is advisory and never submitted to the game.
 

@@ -168,7 +168,7 @@ jobs:
       - name: Verify plan sources, input protection and Quick Ascension purchases
         run: >-
           go test -count=1 -tags customenv
-          -run '^Test(QuickAncient.*|Command(PlanSources|AncientBatchUsesExplicitSource|QuestGoalsNeedNoAncientReport|RejectsPlanOverRunInputs|RechecksPlanOutputBeforeWrite|CanceledBeforePreview))$'
+          -run '^Test(QuickAncient.*|SteamReceipt.*|TimelapseCheckOwnsOnlyItsDecodedSave|RubyBudgetRequiresAnExportBeforeOpening|Command(ProtectsRubyLedgerWithoutAllowance|PlanSources|AncientBatchUsesExplicitSource|QuestGoalsNeedNoAncientReport|RejectsPlanOverRunInputs|RechecksPlanOutputBeforeWrite|CanceledBeforePreview))$'
           ./internal/bot
       - name: Test zone labels, mercenary clicks and Ascension receipts
         run: >-

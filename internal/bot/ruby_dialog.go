@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"clicker-heroes-bot/internal/rubybudget"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -31,8 +32,8 @@ type rubyDialogObservation struct {
 const (
 	rubyConfirm       = "confirm"
 	rubyResult        = "result"
-	rubyQuick         = "quick-ascension"
-	rubyTimelapse     = "timelapse"
+	rubyQuick         = rubybudget.QuickAscension
+	rubyTimelapse     = rubybudget.Timelapse
 	rubyTimelapseCost = 100 // The offer observed on Steam. The dialog omits the duration.
 )
 

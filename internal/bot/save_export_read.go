@@ -201,9 +201,6 @@ func finishExport(job exportJob, file *exportFile, save *ancientcalc.DecodedSave
 	if job.timelapse {
 		wallet, err := save.ReadRubyState(job.ctx)
 		src := &timelapseSource{wallet: wallet, err: err}
-		if job.purpose == exportOffer && err == nil {
-			src.saveHash = save.SaveHash()
-		}
 		// Share the decoded save with the forecast worker only on gameplay
 		// exports. Transaction receipts still reconcile the ruby wallet.
 		if err == nil && job.purpose != exportGoals && job.purpose != exportRelics && !job.requiresPrestigeReceipt() && !job.restoreAllocation {

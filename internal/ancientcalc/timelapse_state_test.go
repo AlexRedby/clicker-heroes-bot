@@ -50,10 +50,10 @@ func TestSteamTimelapseRunZoneAndClickerPool(t *testing.T) {
 	with := func(fields string) []byte {
 		return tlSave(strings.TrimSuffix(base, "}") + "," + fields + "}")
 	}
-	saved := with(`"highestFinishedZone":49,"dlcAutoclickers":2,"iapAutoClickers":1,"skillClickstormAutoclickers":5,"numTimesAutoclickerPlaced":14`)
+	saved := with(`"highestFinishedZone":49,"dlcAutoclickers":2,"iapAutoClickers":1,"skillClickstormAutoclickers":5,"numTimesAutoclickerPlaced":14,"timelapses":3`)
 	for _, read := range []func(context.Context, []byte) (TimelapseState, error){ReadRubyState, ReadTimelapseState, ReadOfferState} {
 		s, err := read(t.Context(), saved)
-		if err != nil || s.AutoClickers != 6 || s.Zone != 40 || s.HighestZone != 20000 {
+		if err != nil || s.AutoClickers != 6 || s.Zone != 40 || s.HighestZone != 20000 || s.Timelapses == nil || *s.Timelapses != 3 || s.SaveHash != DecodeSave(t.Context(), saved).SaveHash() {
 			t.Fatal(s, err)
 		}
 	}

@@ -23,7 +23,7 @@ func TestWindowsNewLedgerFilesArePrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if err := l.BindRun(cfg.ProfileID, "0/1"); err != nil {
+	if err := l.Observe(rubybudget.Wallet{ProfileID: cfg.ProfileID, Current: "0/1", SaveHash: strings.Repeat("a", 64)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{cfg.Path, cfg.Path + ".lock"} {

@@ -25,6 +25,7 @@ var (
 	ErrCap                   = errors.New("per-Ascension ruby cap exceeded")
 	ErrRun                   = errors.New("unverified or stale ordinary run")
 	ErrUnknownReservation    = errors.New("unknown ruby reservation")
+	ErrReceipt               = errors.New("ruby debit does not match the reserved offer and exports")
 	ErrClosed                = errors.New("ruby budget is closed")
 	ErrPoisoned              = errors.New("ruby budget is poisoned after a persistence failure")
 	ErrUnsupportedDurability = errors.New("ruby budget durability is unsupported on this platform")
@@ -36,12 +37,6 @@ type Config struct {
 	InitialAllowance uint64
 	ProtectedBalance uint64
 	PerAscensionCap  uint64
-}
-
-type Reservation struct {
-	ID        string `json:"id"`
-	Amount    uint64 `json:"amount"`
-	Ascension string `json:"ascension"`
 }
 
 // OrdinaryRun keeps the first counter identity as its spending bucket. Current
@@ -71,58 +66,77 @@ func (r OrdinaryRun) valid() bool {
 	return t == u && ordered(r.Start, r.Current)
 }
 
-// BindRun records a fresh export. Never infer a new spending bucket from
-// counters alone, even after a restart or an unobserved manual Ascension.
-func (l *Ledger) BindRun(profile, current string) error {
+// Observe binds a fresh export and its balance in one write. Never infer a
+// new spending bucket from counters alone, even after an unobserved reset.
+func (l *Ledger) Observe(wallet Wallet) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.canObserve(wallet); err != nil {
+		return err
+	}
+	run := l.st.Run
+	if run.Start == "" {
+		run.Start = wallet.Current
+	} else if !ordered(run.Current, wallet.Current) {
+		return ErrRun
+	}
+	run.Current = wallet.Current
+	if !run.valid() {
+		return ErrRun
+	}
+	return l.observe(run, wallet)
+}
+
+func (l *Ledger) canObserve(w Wallet) error {
 	if err := l.ensure(); err != nil {
 		return err
 	}
 	if l.st.Pending != nil {
 		return ErrPending
 	}
-	run := l.st.Run
-	if run.Start == "" {
-		run.Start = current
-	} else if !ordered(run.Current, current) {
+	if w.ProfileID != l.st.ProfileID || !w.Valid() {
 		return ErrRun
 	}
-	run.Current = current
-	if profile != l.st.ProfileID || !run.valid() {
+	return nil
+}
+
+// Only a wallet observed in this session can back a new order. Restoring
+// the same balance after a purchase does not restore the previous export.
+func (l *Ledger) observe(run OrdinaryRun, w Wallet) error {
+	// Within one counter identity a Timelapse cannot be undone by
+	// earning rubies or reopening an older export after a restart.
+	if l.st.Observed && l.st.Run.Current == w.Current && w.Timelapses < l.st.Timelapses {
 		return ErrRun
 	}
-	if run == l.st.Run {
+	l.fresh = w
+	if l.st.Run == run && l.st.Observed && l.st.ObservedBalance == w.Balance && l.st.Timelapses == w.Timelapses {
 		return nil
 	}
-	l.st.Run = run
+	l.st.Run, l.st.ObservedBalance, l.st.Observed = run, w.Balance, true
+	l.st.Timelapses = w.Timelapses
 	return l.save()
 }
 
 // ConfirmReset requires the owned normal Ascension or Transcension receipt
 // and matching before/after exports. Supply the observed reset zone before
 // startup moves on. A QA counter increment alone cannot satisfy this check.
-func (l *Ledger) ConfirmReset(profile, before, after string, beforeZone, resetZone int, ownedReset bool) error {
+func (l *Ledger) ConfirmReset(before string, after Wallet, beforeZone, resetZone int, ownedReset bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := l.ensure(); err != nil {
+	if err := l.canObserve(after); err != nil {
 		return err
 	}
-	if l.st.Pending != nil {
-		return ErrPending
-	}
 	t, n, ok := counters(before)
-	u, m, valid := counters(after)
+	u, m, valid := counters(after.Current)
 	// A Transcension receipt verifies numAscensionsThisTranscension == 0.
 	// The separate numWorldResets counter can retain the previous total.
 	ascended := u == t && m == n+1
 	transcended := u == t+1 && (m == n || m == 0)
-	if !ownedReset || beforeZone <= 1 || resetZone != 1 || profile != l.st.ProfileID || before != l.st.Run.Current ||
+	if !ownedReset || beforeZone <= 1 || resetZone != 1 || before != l.st.Run.Current ||
 		!ok || !valid || !(ascended || transcended) {
 		return ErrRun
 	}
-	l.st.Run = OrdinaryRun{Start: after, Current: after}
-	return l.save()
+	return l.observe(OrdinaryRun{Start: after.Current, Current: after.Current}, after)
 }
 
 type Snapshot struct {
@@ -177,6 +191,7 @@ type diskState struct {
 	PerAscensionCap  uint64            `json:"per_ascension_cap"`
 	Spent            uint64            `json:"spent"`
 	ObservedBalance  uint64            `json:"observed_balance"`
+	Timelapses       int64             `json:"timelapses"`
 	Observed         bool              `json:"observed"`
 	Pending          *Reservation      `json:"pending,omitempty"`
 	SpentByAscension map[string]uint64 `json:"spent_by_ascension"`
@@ -186,6 +201,7 @@ type Ledger struct {
 	cfg      Config
 	lock     *os.File
 	st       diskState
+	fresh    Wallet
 	mu       sync.Mutex
 	dead     bool
 	poisoned bool
@@ -227,7 +243,7 @@ func Open(cfg Config) (*Ledger, error) {
 			l.Close()
 			return nil, errors.New("missing state for existing ruby budget lock")
 		}
-		l.st = diskState{Version: 2, ProfileID: cfg.ProfileID, InitialAllowance: cfg.InitialAllowance, ProtectedBalance: cfg.ProtectedBalance, PerAscensionCap: cfg.PerAscensionCap, SpentByAscension: map[string]uint64{}}
+		l.st = diskState{Version: 3, ProfileID: cfg.ProfileID, InitialAllowance: cfg.InitialAllowance, ProtectedBalance: cfg.ProtectedBalance, PerAscensionCap: cfg.PerAscensionCap, SpentByAscension: map[string]uint64{}}
 		if err = l.persist(); err != nil {
 			l.Close()
 			return nil, err
@@ -265,11 +281,17 @@ func Open(cfg Config) (*Ledger, error) {
 		for id := range l.st.SpentByAscension {
 			l.st.Run = OrdinaryRun{Start: id, Current: id}
 		}
-		if l.st.Pending != nil && l.st.Run.Start == "" {
-			id := l.st.Pending.Ascension
-			l.st.Run = OrdinaryRun{Start: id, Current: id}
-		}
 		l.st.Version = 2
+	}
+	if l.st.Version == 2 {
+		// Earlier reservations lack an offer and original export. Leave
+		// them untouched until independently reconciled.
+		if l.st.Pending != nil {
+			l.Close()
+			return nil, ErrPending
+		}
+		l.st.Timelapses = -1
+		l.st.Version = 3
 	}
 	if err = validateState(l.st, cfg); err != nil {
 		l.Close()
@@ -292,10 +314,10 @@ func decodeStrict(r io.Reader, v any) error {
 }
 
 func validateState(s diskState, c Config) error {
-	if s.Version != 2 || s.ProfileID != c.ProfileID || s.InitialAllowance != c.InitialAllowance || s.ProtectedBalance != c.ProtectedBalance || s.PerAscensionCap != c.PerAscensionCap {
+	if s.Version != 3 || s.ProfileID != c.ProfileID || s.InitialAllowance != c.InitialAllowance || s.ProtectedBalance != c.ProtectedBalance || s.PerAscensionCap != c.PerAscensionCap {
 		return errors.New("ruby budget identity or configuration mismatch")
 	}
-	if s.Spent > s.InitialAllowance || s.SpentByAscension == nil {
+	if s.Spent > s.InitialAllowance || s.SpentByAscension == nil || s.Timelapses < -1 || s.Timelapses > 1<<53-1 {
 		return errors.New("invalid ruby budget state")
 	}
 	if s.Run != (OrdinaryRun{}) || s.Pending != nil || len(s.SpentByAscension) != 0 {
@@ -317,7 +339,11 @@ func validateState(s diskState, c Config) error {
 		return errors.New("ruby accounting total mismatch")
 	}
 	if s.Pending != nil {
-		if s.Pending.ID == "" || s.Pending.Amount == 0 || s.Pending.Ascension != s.Run.Start || s.Pending.Amount > c.PerAscensionCap {
+		before := s.Pending.Before
+		if s.Pending.ID == "" || s.Pending.Ascension != s.Run.Start || !s.Pending.Order.valid() ||
+			before.ProfileID != s.ProfileID || before.Current != s.Run.Current ||
+			!s.Observed || before.Balance != s.ObservedBalance || before.Timelapses != s.Timelapses ||
+			before.Balance-s.Pending.Amount < c.ProtectedBalance {
 			return errors.New("invalid pending reservation")
 		}
 		if s.Pending.Amount > s.InitialAllowance-s.Spent {
@@ -370,72 +396,56 @@ func (l *Ledger) snapshot() Snapshot {
 	return s
 }
 
-func (l *Ledger) Observe(balance uint64) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := l.ensure(); err != nil {
-		return err
-	}
-	l.st.ObservedBalance = balance
-	l.st.Observed = true
-	return l.save()
-}
-
-func (l *Ledger) Reserve(amount uint64, ascension string, balance uint64) (Reservation, error) {
+func (l *Ledger) Reserve(order Order) (Reservation, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.ensure(); err != nil {
 		return Reservation{}, err
 	}
-	if err := l.snapshot().Check(amount, ascension, balance); err != nil {
+	wallet := order.Before
+	if err := l.snapshot().Check(order.Amount, wallet.Current, wallet.Balance); err != nil {
 		return Reservation{}, err
 	}
-	l.st.ObservedBalance = balance
-	l.st.Observed = true
+	if !order.valid() || wallet != l.fresh {
+		return Reservation{}, ErrReceipt
+	}
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		return Reservation{}, err
 	}
-	r := Reservation{ID: hex.EncodeToString(id), Amount: amount, Ascension: l.st.Run.Start}
+	r := Reservation{ID: hex.EncodeToString(id), Order: order, Ascension: l.st.Run.Start}
 	l.st.Pending = &r
+	l.fresh = Wallet{}
 	if err := l.save(); err != nil {
 		return Reservation{}, err
 	}
 	return r, nil
 }
 
-func (l *Ledger) ConfirmSpent(id string) error {
+// ConfirmSpent applies the entire receipt in one file replacement. A pending
+// order survives interruption. A missing or unrelated receipt never releases it.
+func (l *Ledger) ConfirmSpent(id string, receipt Receipt) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.ensure(); err != nil {
 		return err
 	}
-	if l.st.Pending == nil || l.st.Pending.ID != id {
+	p := l.st.Pending
+	if p == nil || p.ID != id {
 		return ErrUnknownReservation
 	}
-	p := *l.st.Pending
-	if l.st.Spent > l.st.InitialAllowance-p.Amount {
-		return errors.New("ruby accounting overflow")
+	if p.Order != receipt.Order {
+		return ErrReceipt
 	}
+	if err := receipt.Check(); err != nil {
+		return err
+	}
+	// The outstanding reservation already counts against both limits.
 	l.st.Spent += p.Amount
 	l.st.SpentByAscension[p.Ascension] += p.Amount
-	l.st.Pending = nil
-	return l.save()
-}
-
-// ProveCanceled is an explicit reconciliation operation, never an automatic
-// timeout, restart, unchanged-wallet or dialog-closure refund. The caller must
-// have independent proof that payment never occurred. The Timelapse controller
-// does not expose or call this method after submission.
-func (l *Ledger) ProveCanceled(id string) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := l.ensure(); err != nil {
-		return err
-	}
-	if l.st.Pending == nil || l.st.Pending.ID != id {
-		return ErrUnknownReservation
-	}
+	l.st.Run.Current = receipt.After.Current
+	l.st.ObservedBalance = receipt.After.Balance
+	l.st.Timelapses = receipt.After.Timelapses
 	l.st.Pending = nil
 	return l.save()
 }

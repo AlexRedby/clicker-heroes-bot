@@ -29,6 +29,7 @@ func parseCommand(flags *flag.FlagSet, args []string) (command, error) {
 	flags.StringVar(&c.output, "out", "artifacts/screenshot.png", "screenshot file for shot or preview JSON for transcension-plan, timelapse-plan or achievements-plan mode")
 	flags.StringVar(&c.inputs.save, "save", "", "exported save for preview modes, run Outsider roster, or Ascension invested-soul baseline (read only)")
 	flags.StringVar(&c.inputs.afterSave, "after-save", "", "subsequent export for offline comparison with -save and -screenshot in timelapse-plan")
+	flags.StringVar(&c.inputs.confirmation, "purchase-confirmation", "", "optional Steam confirmation screenshot to match with -purchase-result in timelapse-plan")
 	flags.StringVar(&c.inputs.purchaseResult, "purchase-result", "", "optional native result screenshot for a timelapse-plan comparison with -after-save")
 	flags.StringVar(&c.inputs.playerLog, "timelapse-log", "", "optional local Steam Player.log for a Timelapse comparison with -purchase-result")
 	flags.IntVar(&c.inputs.hours, "timelapse-hours", 0, "observed duration for -after-save (8, 24, 48, 168 hours, or 0 for Quick Ascension)")
@@ -94,8 +95,8 @@ func parseCommand(flags *flag.FlagSet, args []string) (command, error) {
 
 func (c command) validate(hasX, hasY bool) error {
 	in := c.inputs
-	if (in.afterSave != "" || in.purchaseResult != "" || in.playerLog != "" || in.hours != 0) && c.mode != "timelapse-plan" {
-		return errors.New("-after-save, -purchase-result, -timelapse-log and -timelapse-hours require timelapse-plan")
+	if (in.afterSave != "" || in.confirmation != "" || in.purchaseResult != "" || in.playerLog != "" || in.hours != 0) && c.mode != "timelapse-plan" {
+		return errors.New("-after-save, -purchase-confirmation, -purchase-result, -timelapse-log and -timelapse-hours require timelapse-plan")
 	}
 	if rate := c.activeZonesPerHour; rate != 0 && (c.mode != "timelapse-plan" || rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0)) {
 		return errors.New("-active-zones-per-hour requires timelapse-plan and a positive finite measurement")

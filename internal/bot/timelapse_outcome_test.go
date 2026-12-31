@@ -18,6 +18,11 @@ import (
 
 func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls string) []byte {
 	t.Helper()
+	return editedOfferExport(t, build, rubies, zone, resets, souls, nil)
+}
+
+func editedOfferExport(t *testing.T, build string, rubies, zone, resets int, souls string, edit func(map[string]any)) []byte {
+	t.Helper()
 	save := timelapseFixture(t)
 	save["readPatchNumber"], save["transcensionTimestamp"] = build, 10
 	save["numAscensionsThisTranscension"], save["timelapses"] = resets, 0
@@ -36,6 +41,9 @@ func offerTestExport(t *testing.T, build string, rubies, zone, resets int, souls
 		heroes[strconv.Itoa(id)] = map[string]any{"id": id, "uid": id, "level": level, "locked": level == 0, "epicLevel": 0}
 	}
 	save["heroCollection"], save["upgrades"] = map[string]any{"heroes": heroes}, map[string]bool{}
+	if edit != nil {
+		edit(save)
+	}
 	raw, err := json.Marshal(save)
 	if err != nil {
 		t.Fatal(err)
@@ -396,32 +404,20 @@ func TestSteamTimelapseLogNativeScreens(t *testing.T) {
 	}
 	save := func(name string, rubies, zone, count int) string {
 		t.Helper()
-		encoded := offerTestExport(t, timelapse.SteamBuild, rubies, zone, 4, "1000")
-		raw, err := base64.StdEncoding.DecodeString(string(encoded))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var s map[string]any
-		if err = json.Unmarshal(raw, &s); err != nil {
-			t.Fatal(err)
-		}
-		s["highestFinishedZone"], s["timelapses"] = zone-1, count
-		raw, err = json.Marshal(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return write(name, []byte(base64.StdEncoding.EncodeToString(raw)))
+		return write(name, editedOfferExport(t, timelapse.SteamBuild, rubies, zone, 4, "1000", func(s map[string]any) {
+			s["highestFinishedZone"], s["timelapses"] = zone-1, count
+		}))
 	}
 	log := []byte("private log detail\nCURRENT ZONE: 213\nTIMELAPSE ZONE: 370\n")
 	in := timelapseInputs{save: save("before", 5233, 188, 0), afterSave: save("after", 5133, 370, 1),
 		screenshot: filepath.Join(dir, "tl-offer.png"), purchaseResult: filepath.Join(dir, "tl-result.png"),
-		playerLog: write("Player.log", log), hours: 8}
+		confirmation: filepath.Join(dir, "tl-submit.png"), playerLog: write("Player.log", log), hours: 8}
 	var out bytes.Buffer
 	if err := previewTimelapse(t.Context(), in, "", &out, ancientcalc.BuildOptions{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	var report timelapsePreview
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Outcome == nil || report.Outcome.LoggedTimelapse == nil ||
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Outcome == nil || report.Outcome.LoggedTimelapse == nil || report.Outcome.NativeConfirmation == nil || report.Outcome.NativeConfirmation.Price != 100 ||
 		report.Outcome.LoggedTimelapse.ZonesBefore != 26 || report.Outcome.LoggedTimelapse.StartZone != 214 ||
 		bytes.Contains(out.Bytes(), []byte("private log detail")) || bytes.Contains(out.Bytes(), []byte("Player.log")) {
 		t.Fatal("invalid log replay", err)
@@ -437,6 +433,9 @@ func TestSteamTimelapseLogNativeScreens(t *testing.T) {
 
 func TestRubyDialogPreviewOnly(t *testing.T) {
 	var out bytes.Buffer
+	if err := previewTimelapse(t.Context(), timelapseInputs{confirmation: "missing.png"}, "", &out, ancientcalc.BuildOptions{}, 0); err == nil || !strings.Contains(err.Error(), "-purchase-result") || out.Len() != 0 {
+		t.Fatal("unpaired purchase confirmation", err)
+	}
 	if err := previewTimelapse(t.Context(), timelapseInputs{purchaseResult: "missing.png"}, "", &out, ancientcalc.BuildOptions{}, 0); err == nil || !strings.Contains(err.Error(), "-after-save") || out.Len() != 0 {
 		t.Fatalf("unpaired receipt: %v", err)
 	}
@@ -474,14 +473,15 @@ func TestQuickReceiptNativeActivePlan(t *testing.T) {
 	write := func(name string, rubies, resets int, souls string) string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, offerTestExport(t, timelapse.SteamBuild, rubies, 40, resets, souls), 0600); err != nil {
+		data := editedOfferExport(t, timelapse.SteamBuild, rubies, 40, resets, souls, func(s map[string]any) { s["highestFinishedZone"] = 39 })
+		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 		return path
 	}
 	in := timelapseInputs{
 		save: write("before", 5733, 4, "2"), afterSave: write("after", 5233, 5, "4.2500289255561e13"),
-		screenshot: filepath.Join(dir, "qa1-offer.png"), purchaseResult: filepath.Join(dir, "qa-result.png"),
+		screenshot: filepath.Join(dir, "qa1-offer.png"), confirmation: filepath.Join(dir, "qa-submit.png"), purchaseResult: filepath.Join(dir, "qa-result.png"),
 	}
 	var buf bytes.Buffer
 	if err := previewTimelapse(t.Context(), in, "", &buf, ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild}, 0); err != nil {
@@ -489,9 +489,29 @@ func TestQuickReceiptNativeActivePlan(t *testing.T) {
 	}
 	var report timelapsePreview
 	if err := json.Unmarshal(buf.Bytes(), &report); err != nil || !report.PreviewOnly || report.Outcome == nil ||
-		report.Outcome.NativeResult == nil || report.Outcome.ActiveAfter == nil ||
+		report.Outcome.NativeResult == nil || report.Outcome.NativeConfirmation == nil || report.Outcome.NativeConfirmation.Price != 500 || report.Outcome.ActiveAfter == nil ||
 		report.Outcome.ActiveAfter.Plan.Souls != "42500289255561" || report.Outcome.ActiveAfter.Mode != ancientcalc.ActiveBuild {
 		t.Fatal("native Quick Ascension preview did not use the subsequent export", err)
+	}
+	// Always test collisions on a disposable copy of the input.
+	data, err := os.ReadFile(in.confirmation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.confirmation = filepath.Join(t.TempDir(), "prompt.png")
+	if err := os.WriteFile(in.confirmation, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := previewTimelapse(t.Context(), in, in.confirmation, nil, ancientcalc.BuildOptions{}, 0); err == nil || !strings.Contains(err.Error(), "overwrite") {
+		t.Fatal("unprotected prompt", err)
+	}
+	if got, err := os.ReadFile(in.confirmation); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("changed the confirmation screenshot")
+	}
+	in.confirmation = filepath.Join(dir, "tl-submit.png")
+	buf.Reset()
+	if err := previewTimelapse(t.Context(), in, "", &buf, ancientcalc.BuildOptions{}, 0); err == nil || buf.Len() != 0 {
+		t.Fatal("accepted an unrelated confirmation", err)
 	}
 }
 

@@ -12,8 +12,8 @@ import (
 )
 
 type timelapseInputs struct {
-	save, screenshot, afterSave, purchaseResult, playerLog string
-	hours                                                  int
+	save, screenshot, afterSave, confirmation, purchaseResult, playerLog string
+	hours                                                                int
 }
 
 type timelapsePreview struct {
@@ -44,6 +44,7 @@ type offerComparison struct {
 	timelapse.OfferOutcome
 	ActiveAfter              *ancientcalc.BuildPlan `json:"activeAfter,omitempty"`
 	ActiveAfterError         string                 `json:"activeAfterError,omitempty"`
+	NativeConfirmation       *rubyDialogObservation `json:"nativeConfirmation,omitempty"`
 	NativeResult             *rubyDialogObservation `json:"nativeResult,omitempty"`
 	ZonesOutsideResult       *int64                 `json:"zonesOutsideResult,omitempty"`
 	ForecastZones            *int64                 `json:"forecastZones,omitempty"`
@@ -56,6 +57,9 @@ type offerComparison struct {
 func previewTimelapse(ctx context.Context, in timelapseInputs, output string, stdout io.Writer, options ancientcalc.BuildOptions, activeZonesPerHour float64) error {
 	if in.afterSave != "" && (in.save == "" || in.screenshot == "") {
 		return errors.New("-after-save requires a before export (-save) and its offer screenshot (-screenshot)")
+	}
+	if in.confirmation != "" && in.purchaseResult == "" {
+		return errors.New("-purchase-confirmation requires -purchase-result")
 	}
 	if in.purchaseResult != "" && in.afterSave == "" {
 		return errors.New("-purchase-result requires -after-save")
@@ -135,22 +139,23 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		if err != nil {
 			return err
 		}
-		var result *rubyDialogObservation
-		inputs = append(inputs, in.afterSave)
-		if in.purchaseResult != "" {
-			screen, err := planfile.ReadScreenshot(in.purchaseResult)
-			if err != nil {
-				return err
-			}
-			ui, err := rubyDialogFromScreenshot(ctx, screen)
-			if err != nil {
-				return fmt.Errorf("purchase result: %w", err)
-			}
-			result = &ui
-			inputs = append(inputs, in.purchaseResult)
+		inputs = append(inputs, in.afterSave, in.purchaseResult, in.confirmation)
+		result, err := readPurchaseScreenshot(ctx, in.purchaseResult)
+		if err != nil {
+			return fmt.Errorf("purchase result: %w", err)
 		}
 		if err := preview.comparePurchase(ctx, save, ancientcalc.DecodeSave(ctx, after), in.hours, result, options); err != nil {
 			return err
+		}
+		if in.confirmation != "" {
+			prompt, err := readPurchaseScreenshot(ctx, in.confirmation)
+			if err != nil {
+				return fmt.Errorf("purchase confirmation: %w", err)
+			}
+			if _, err := preview.matchConfirmation(*prompt); err != nil {
+				return err
+			}
+			preview.Outcome.NativeConfirmation = prompt
 		}
 		if in.playerLog != "" {
 			log, err := planfile.OpenLog(in.playerLog)
@@ -165,6 +170,21 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		}
 	}
 	return planfile.WritePreview(ctx, preview, output, stdout, append(inputs, in.save)...)
+}
+
+func readPurchaseScreenshot(ctx context.Context, path string) (*rubyDialogObservation, error) {
+	if path == "" {
+		return nil, nil
+	}
+	screen, err := planfile.ReadScreenshot(path)
+	if err != nil {
+		return nil, err
+	}
+	ui, err := rubyDialogFromScreenshot(ctx, screen)
+	if err != nil {
+		return nil, err
+	}
+	return &ui, nil
 }
 
 func (p *timelapsePreview) planPreparation(ui rubyShopObservation, pool *timelapse.ClickerPool, budgetErr error) {

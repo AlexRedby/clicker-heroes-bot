@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,9 +27,15 @@ func interruptionConfig(path string) Config {
 	return Config{Path: path, ProfileID: "interruption-test", PerAscensionCap: 1}
 }
 
+func interruptionWallet(cfg Config, current string) Wallet {
+	return Wallet{ProfileID: cfg.ProfileID, Current: current, Balance: 100, SaveHash: strings.Repeat("a", 64)}
+}
+
 func TestLedgerSurvivesProcessInterruption(t *testing.T) {
 	if path := os.Getenv(interruptionPathEnv); path != "" {
-		runInterruptedLedgerWriter(t, interruptionConfig(path), os.Getenv(interruptionPhaseEnv))
+		runInterruptedLedgerWriter(t, interruptionConfig(path), os.Getenv(interruptionPhaseEnv), func(l *Ledger) error {
+			return l.Observe(interruptionWallet(l.cfg, interruptionNewRun))
+		})
 		return
 	}
 
@@ -45,7 +52,7 @@ func TestLedgerSurvivesProcessInterruption(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ledger.Close()
-			if err := ledger.BindRun(cfg.ProfileID, interruptionOldRun); err != nil {
+			if err := ledger.Observe(interruptionWallet(cfg, interruptionOldRun)); err != nil {
 				t.Fatal(err)
 			}
 			if err := ledger.Close(); err != nil {
@@ -64,16 +71,88 @@ func TestLedgerSurvivesProcessInterruption(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := Snapshot{
-				Run:              OrdinaryRun{Start: interruptionOldRun, Current: phase.current},
-				ProfileID:        cfg.ProfileID,
-				PerAscensionCap:  cfg.PerAscensionCap,
+				Run:             OrdinaryRun{Start: interruptionOldRun, Current: phase.current},
+				ProfileID:       cfg.ProfileID,
+				PerAscensionCap: cfg.PerAscensionCap,
+				Observed:        true, ObservedBalance: 100,
 				SpentByAscension: map[string]uint64{},
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("reopened state: got %+v, want %+v", got, want)
 			}
-			if _, err := reopened.Reserve(1, phase.current, 100); !errors.Is(err, ErrNoFunds) {
+			if _, err := reopened.Reserve(testOrder(1, phase.current, 100)); !errors.Is(err, ErrNoFunds) {
 				t.Fatalf("reserve with zero allowance: got %v, want %v", err, ErrNoFunds)
+			}
+		})
+	}
+}
+
+func TestInterruptedQuickAscensionDebit(t *testing.T) {
+	if !durabilityAvailable() {
+		t.Skip("positive budgets unsupported on this platform")
+	}
+	config := func(path string) Config {
+		return Config{Path: path, ProfileID: "profile-1", InitialAllowance: 600, PerAscensionCap: 500}
+	}
+	receipt := func(r Reservation) Receipt {
+		proof := testReceipt(r)
+		proof.After.Current = interruptionNewRun
+		return proof
+	}
+	if path := os.Getenv(interruptionPathEnv); path != "" {
+		runInterruptedLedgerWriter(t, config(path), os.Getenv(interruptionPhaseEnv), func(l *Ledger) error {
+			s, err := l.Snapshot()
+			if err != nil || s.Pending == nil {
+				t.Fatal("missing pending order", err)
+			}
+			return l.ConfirmSpent(s.Pending.ID, receipt(*s.Pending))
+		})
+		return
+	}
+	for _, phase := range []string{"before-replacement", "after-replacement"} {
+		t.Run(phase, func(t *testing.T) {
+			cfg := config(filepath.Join(t.TempDir(), "ruby.json"))
+			l, err := Open(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			bindFirst(t, l, 700)
+			order := testOrder(500, interruptionOldRun, 700)
+			order.Kind, order.Hours = QuickAscension, 0
+			r, err := l.Reserve(order)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			interruptLedgerWriter(t, cfg, phase)
+			reopened, err := Open(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if phase == "before-replacement" {
+				s, err := reopened.Snapshot()
+				if err != nil || s.Pending == nil || *s.Pending != r || s.Spent != 0 || s.Run.Current != interruptionOldRun || s.ObservedBalance != 700 {
+					t.Fatal("lost the pending debit before replacement", err)
+				}
+				if _, err := reopened.Reserve(order); !errors.Is(err, ErrPending) {
+					t.Fatal("replayed the payment", err)
+				}
+				if err := reopened.ConfirmSpent(r.ID, receipt(r)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := reopened.ConfirmSpent(r.ID, receipt(r)); !errors.Is(err, ErrUnknownReservation) {
+				t.Fatal("accepted duplicate receipt", err)
+			}
+			s, err := reopened.Snapshot()
+			if err != nil || s.Pending != nil || s.Spent != 500 || s.ObservedBalance != 200 ||
+				s.Run != (OrdinaryRun{Start: interruptionOldRun, Current: interruptionNewRun}) ||
+				s.SpentByAscension[interruptionOldRun] != 500 || !errors.Is(s.Check(1, interruptionNewRun, 200), ErrCap) {
+				t.Fatalf("partial settlement after reopening: %+v, %v", s, err)
 			}
 		})
 	}
@@ -87,7 +166,7 @@ func interruptLedgerWriter(t *testing.T, cfg Config, phase string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestLedgerSurvivesProcessInterruption$", "-test.timeout=30s")
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^"+strings.Split(t.Name(), "/")[0]+"$", "-test.timeout=30s")
 	cmd.Env = append(os.Environ(), interruptionPathEnv+"="+cfg.Path, interruptionPhaseEnv+"="+phase)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -129,7 +208,7 @@ func interruptLedgerWriter(t *testing.T, cfg Config, phase string) {
 	}
 }
 
-func runInterruptedLedgerWriter(t *testing.T, cfg Config, phase string) {
+func runInterruptedLedgerWriter(t *testing.T, cfg Config, phase string, write func(*Ledger) error) {
 	t.Helper()
 	if phase != "before-replacement" && phase != "after-replacement" {
 		t.Fatalf("unknown replacement checkpoint %q", phase)
@@ -158,6 +237,6 @@ func runInterruptedLedgerWriter(t *testing.T, cfg Config, phase string) {
 		return errors.New("parent closed stdin before killing writer")
 	}
 
-	err = ledger.BindRun(cfg.ProfileID, interruptionNewRun)
-	t.Fatalf("BindRun returned before the writer was killed: %v", err)
+	err = write(ledger)
+	t.Fatalf("write returned before the writer was killed: %v", err)
 }

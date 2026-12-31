@@ -16,6 +16,7 @@ import (
 // Actual Hybrid, hero/gild preparation and a free-clicker shared frame are
 // separate dependencies; possession of idle Ancients is not optimal allocation.
 type TimelapseState struct {
+	SaveHash                     string `json:"-"`           // Identifies this export without copying its payload.
 	ProfileID                    string `json:"profileId"`   // Hash; raw client/account IDs are not returned.
 	AscensionID                  string `json:"ascensionId"` // Counter identity; QA increments it without a hero/zone reset. Not a stable QA budget key.
 	Build                        string `json:"build"`
@@ -28,8 +29,7 @@ type TimelapseState struct {
 	Ancients, Outsiders          map[string]string
 	QuickEffects                 QuickAscensionEffects `json:"-"`
 	QuickError                   error                 `json:"-"`
-	// Extra counters are optional on older exports. Only pair comparisons
-	// use them, never ledger identity or spending authorization.
+	// Missing counters allow previews but cannot authorize a purchase.
 	AscensionsThisTranscension *int64 `json:"-"`
 	// Quick Ascension advances both counters without starting a new run.
 	CurrentRunID      string `json:"-"`
@@ -188,6 +188,7 @@ func (d *DecodedSave) readTimelapseSave(ctx context.Context, mode timelapseReadM
 	}
 	hash := sha256.Sum256([]byte("clicker-heroes-bot/timelapse-profile/" + save.UniqueID))
 	out.ProfileID = hex.EncodeToString(hash[:])
+	out.SaveHash = d.SaveHash()
 	out.Build = save.Build
 	var resets, trans int64
 	for _, f := range []struct {
@@ -227,6 +228,7 @@ func (d *DecodedSave) readTimelapseSave(ctx context.Context, mode timelapseReadM
 		return TimelapseState{}, fmt.Errorf("unsupported Timelapse zone/clicker state")
 	}
 	out.AscensionID = fmt.Sprintf("%d/%d", trans, resets)
+	out.Timelapses = offerCounter(save.Timelapses)
 	if mode == rubyWallet {
 		return out, nil
 	}
@@ -249,7 +251,6 @@ func (d *DecodedSave) readTimelapseSave(ctx context.Context, mode timelapseReadM
 		if err != nil {
 			return TimelapseState{}, err
 		}
-		out.Timelapses = offerCounter(save.Timelapses)
 		out.ClickerPlacements = offerCounter(save.NumTimesAutoclickerPlaced)
 	}
 	var capital struct {

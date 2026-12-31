@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/rubybudget"
 
 	"github.com/go-vgo/robotgo"
 )
@@ -174,8 +175,16 @@ func saveImage(path string, img image.Image) error {
 }
 
 func writeScreenshot(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return fmt.Errorf("create screenshot directory: %w", err)
+	if err := rubybudget.CheckOutput(path); err != nil {
+		return err
+	}
+	if dir, _ := filepath.Split(path); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("create screenshot directory: %w", err)
+		}
+	}
+	if err := rubybudget.CheckOutput(path); err != nil {
+		return err
 	}
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		return fmt.Errorf("write screenshot: %w", err)

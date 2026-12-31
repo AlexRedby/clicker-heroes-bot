@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"clicker-heroes-bot/internal/rubybudget"
 )
 
 type outputFile struct {
@@ -19,6 +21,9 @@ type outputFile struct {
 // Inspect the names exactly as opened. Cleaning ".." across a symlink can
 // select a different save or even change where the report will be written.
 func (f outputFile) check() error {
+	if err := rubybudget.CheckOutput(f.path); err != nil {
+		return err
+	}
 	out, err := os.Stat(f.path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -96,6 +101,9 @@ func WritePreview(ctx context.Context, value any, path string, stdout io.Writer,
 func (f outputFile) write(ctx context.Context, data []byte) error {
 	if f.path == "" {
 		return errors.New("plan output path is required")
+	}
+	if err := rubybudget.CheckOutput(f.path); err != nil {
+		return err
 	}
 	// Creating the parent can make an alias such as new/../save resolvable.
 	// Use Split to preserve symlinks, then check the final file identity.

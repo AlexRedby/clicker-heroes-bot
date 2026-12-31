@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/rubybudget"
 )
 
 // SteamBuild supports observations independently of the desktop forecast.
@@ -34,8 +35,36 @@ type OfferOutcome struct {
 	// Partial exports can still describe a debit without supporting a new plan.
 	QuickPlanBlocker string `json:"-"`
 
-	runStart                int64
-	beforeSouls, afterSouls *big.Rat
+	runStart                  int64
+	beforeSouls, afterSouls   *big.Rat
+	beforeWallet, afterWallet rubybudget.Wallet
+	hasCycleCount             bool
+}
+
+// SavedDebit requires the full Steam run record in both exports. A positive
+// result proves the saved changes only. The caller must still match the native
+// offer, prompt and result before accounting for its own submitted command.
+func (o OfferOutcome) SavedDebit() (rubybudget.Receipt, error) {
+	if o.Build != SteamBuild || o.runStart == 0 || o.RunZoneDelta == nil ||
+		o.TimelapsesCounterDelta == nil || !o.hasCycleCount {
+		return rubybudget.Receipt{}, errors.New("Steam run identity, progress and purchase counters required")
+	}
+	r := rubybudget.Receipt{Order: rubybudget.Order{
+		Before: o.beforeWallet, Amount: o.RubyDebit, Kind: o.Kind, Hours: o.Hours,
+	}, After: o.afterWallet}
+	if err := r.Check(); err != nil {
+		return rubybudget.Receipt{}, err
+	}
+	return r, nil
+}
+
+// OfferWallet binds the balance, counters and original export for accounting.
+func OfferWallet(state ancientcalc.TimelapseState) rubybudget.Wallet {
+	count := int64(-1)
+	if state.Timelapses != nil {
+		count = *state.Timelapses
+	}
+	return rubybudget.Wallet{ProfileID: state.ProfileID, Current: state.AscensionID, Balance: state.Rubies, SaveHash: state.SaveHash, Timelapses: count}
 }
 
 // Progress uses the run's first unfinished zone when both exports record
@@ -124,8 +153,10 @@ func CompareDecodedOffer(ctx context.Context, before, after *ancientcalc.Decoded
 	}
 
 	out := OfferOutcome{
-		Build: prior.Build, Kind: "timelapse", Hours: hours, RubyDebit: prior.Rubies - current.Rubies,
-		ZoneDelta: current.Zone - prior.Zone, HighestZoneDelta: current.HighestZone - prior.HighestZone,
+		Build: prior.Build, Kind: rubybudget.Timelapse, Hours: hours, RubyDebit: prior.Rubies - current.Rubies,
+		beforeWallet: OfferWallet(prior), afterWallet: OfferWallet(current),
+		hasCycleCount: prior.AscensionsThisTranscension != nil,
+		ZoneDelta:     current.Zone - prior.Zone, HighestZoneDelta: current.HighestZone - prior.HighestZone,
 		Limitations: []string{"Attributing saved changes to the offer requires adjacent captures and a matching native result."},
 	}
 	if prior.Timelapses != nil && current.Timelapses != nil {
@@ -217,7 +248,7 @@ func CompareDecodedOffer(ctx context.Context, before, after *ancientcalc.Decoded
 	case prior.EquippedRelics == nil || current.EquippedRelics == nil:
 		out.QuickPlanBlocker = "cannot verify equipped relics"
 	}
-	out.Kind = "quick-ascension"
+	out.Kind = rubybudget.QuickAscension
 	out.HeroSoulsDelta = ancientcalc.ExactDecimal(credit)
 	out.beforeSouls, out.afterSouls = oldWallet, newWallet
 	out.Limitations = append(out.Limitations, "The Hero Soul delta reflects the decimal precision in the exports.")

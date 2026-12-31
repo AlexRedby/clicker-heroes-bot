@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,10 +41,9 @@ func (t *timelapseRun) preparationReserve(wallet ancientcalc.TimelapseState, con
 }
 
 type timelapseSource struct {
-	saveHash string
-	wallet   ancientcalc.TimelapseState
-	err      error
-	save     *ancientcalc.DecodedSave
+	wallet ancientcalc.TimelapseState
+	err    error
+	save   *ancientcalc.DecodedSave
 }
 
 type timelapseJob struct {
@@ -65,7 +62,6 @@ func (j *timelapseJob) calculate(ctx context.Context) (*timelapsePreview, error)
 type timelapseCheck struct {
 	source               gameFrame
 	exportedAt, deadline time.Time
-	saveHash             string
 	save                 *ancientcalc.DecodedSave // Shared only for this check, never cached with the saved state.
 	wallet               ancientcalc.TimelapseState
 	limits               rubybudget.Snapshot
@@ -97,29 +93,13 @@ func configureTimelapse(mode string, enabled bool, allowance, reserve, capPerRun
 	if capPerRun > allowance || allowance > maxWallet || reserve > maxWallet {
 		return nil, errors.New("invalid ruby limits: check total budget, per-Ascension cap and reserve")
 	}
-	path := filepath.Join("artifacts", "ruby-budget.json")
 	for _, output := range outputs {
-		if output == "" {
-			continue
-		}
-		for _, protected := range []string{path, path + ".lock"} {
-			a, err := filepath.Abs(output)
-			if err != nil {
-				return nil, err
-			}
-			b, err := filepath.Abs(protected)
-			if err != nil {
-				return nil, err
-			}
-			info, _ := os.Stat(a)
-			file, _ := os.Stat(b)
-			if strings.EqualFold(a, b) || info != nil && file != nil && os.SameFile(info, file) {
-				return nil, errors.New("output path conflicts with the ruby budget ledger")
-			}
+		if err := rubybudget.CheckOutput(output); err != nil {
+			return nil, err
 		}
 	}
 	return &timelapseRun{budget: &rubyBudget{config: rubybudget.Config{
-		Path: path, InitialAllowance: allowance, ProtectedBalance: reserve, PerAscensionCap: capPerRun,
+		Path: rubybudget.DefaultPath, InitialAllowance: allowance, ProtectedBalance: reserve, PerAscensionCap: capPerRun,
 	}}}, nil
 }
 
@@ -170,6 +150,16 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		fmt.Println("Timelapse wallet unavailable:", s.err)
 		return false
 	}
+	// A wallet-only receipt can still update the budget. Any accompanying
+	// plan, run state or forecast source must describe that same export.
+	hash := s.wallet.SaveHash
+	if hash == "" || s.save != nil && hash != s.save.SaveHash() ||
+		result.ascension != nil && hash != result.ascension.SaveHash ||
+		result.plan != nil && hash != result.plan.SaveHash ||
+		result.gilds != nil && hash != result.gilds.SaveHash {
+		fmt.Println("Timelapse: inconsistent export source")
+		return false
+	}
 	c := &timelapseCheck{source: source, wallet: s.wallet, exportedAt: result.at, deadline: result.at.Add(30 * time.Second)}
 	c.source.image = nil
 	if t.budget != nil {
@@ -179,18 +169,6 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 		}
 	}
 	if s.save == nil || p.reads.jobs[timelapseAnalysis] == nil || p.prestige.exclusive() || p.prestige.holdAncients() {
-		return false
-	}
-	c.saveHash = s.saveHash
-	if result.ascension != nil {
-		c.saveHash = result.ascension.SaveHash
-	} else if result.plan != nil {
-		c.saveHash = result.plan.SaveHash
-	} else if result.gilds != nil {
-		c.saveHash = result.gilds.SaveHash
-	}
-	if c.saveHash == "" || c.saveHash != s.save.SaveHash() {
-		fmt.Println("Timelapse: no verified source for this export")
 		return false
 	}
 	t.nextOfferZone = 0
@@ -266,9 +244,10 @@ func (p *gamePipeline) acceptTimelapseForecast(out observation, now time.Time) {
 		p.cancelTimelapseCheck()
 		return
 	}
-	if v == nil || v.Hybrid.SaveHash != c.saveHash || v.State.ProfileID != c.wallet.ProfileID ||
-		v.State.AscensionID != c.wallet.AscensionID || v.State.Zone != c.wallet.Zone || v.State.HighestZone != c.wallet.HighestZone || v.State.Rubies != c.wallet.Rubies ||
-		v.State.Build != c.wallet.Build || v.State.AutoClickers != c.wallet.AutoClickers || v.Gilds != nil && v.Gilds.SaveHash != c.saveHash {
+	if v == nil || timelapse.OfferWallet(v.State) != timelapse.OfferWallet(c.wallet) ||
+		v.Hybrid.SaveHash != c.wallet.SaveHash || v.Gilds != nil && v.Gilds.SaveHash != c.wallet.SaveHash ||
+		v.State.Zone != c.wallet.Zone || v.State.HighestZone != c.wallet.HighestZone ||
+		v.State.Build != c.wallet.Build || v.State.AutoClickers != c.wallet.AutoClickers {
 		p.cancelTimelapseCheck()
 		return
 	}

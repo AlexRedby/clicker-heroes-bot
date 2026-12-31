@@ -88,6 +88,7 @@ func TestParseCommandRejectsInvalidCombinations(t *testing.T) {
 		{"negative shot delay", []string{"-mode", "shot", "-delay", "-1s"}},
 		{"negative click delay", []string{"-mode", "click", "-x", "0", "-y", "0", "-delay", "-1s"}},
 		{"after save outside preview", []string{"-mode", "run", "-after-save", "later.txt"}},
+		{"confirmation outside preview", []string{"-mode", "run", "-purchase-confirmation", "prompt.png"}},
 		{"purchase result outside preview", []string{"-mode", "run", "-purchase-result", "result.png"}},
 		{"log outside preview", []string{"-mode", "run", "-timelapse-log", "player.log"}},
 		{"hours outside preview", []string{"-mode", "run", "-timelapse-hours", "8"}},
