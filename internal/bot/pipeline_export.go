@@ -35,6 +35,11 @@ func (p *gamePipeline) applyExport(ctx context.Context, out observation, now tim
 	}
 	p.cancelTimelapseCheck()
 	p.export.jobFrame = 0
+	// A read can finish before its deadline and wait behind an input gesture.
+	// Apply the same deadline at delivery, before consuming or deleting the file.
+	if out.err == nil && !p.export.deadline.IsZero() && now.After(p.export.deadline) {
+		out.err = context.DeadlineExceeded
+	}
 	if p.export.purpose == exportRelics && out.err == nil && (out.export.relics == nil || out.export.relicErr != nil || out.export.plan != nil) {
 		out.err = errors.New("read-only export returned no valid relic preview")
 	}

@@ -187,7 +187,7 @@ func assertPendingExport(t *testing.T, result exportResult, path string) {
 }
 
 func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
-	for _, scenario := range []string{"accepted", "paused", "resumed", "replaced job", "changed layout", "other window", "changed file"} {
+	for _, scenario := range []string{"accepted", "paused", "resumed", "replaced job", "expired", "changed layout", "other window", "changed file"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "clickerHeroSave.txt")
@@ -207,6 +207,8 @@ func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
 			if out.err != nil || out.export.startupPlan == nil {
 				t.Fatal("decode failed", out.err)
 			}
+			received := out.finishedAt
+			p.export.deadline = received.Add(time.Second)
 			switch scenario {
 			case "paused":
 				p.controls.toggle()
@@ -215,6 +217,9 @@ func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
 				p.controls.toggle()
 			case "replaced job":
 				p.export.jobFrame++
+			case "expired":
+				// The file was ready on time but its result waited behind input.
+				received = p.export.deadline.Add(time.Millisecond)
 			case "changed layout":
 				p.layout++
 			case "other window":
@@ -225,8 +230,11 @@ func TestExportCleanupRequiresAcceptedObservation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := p.accept(ctx, out, time.Now()); err != nil {
+			if err := p.accept(ctx, out, received); err != nil {
 				t.Fatal(err)
+			}
+			if scenario == "expired" && (p.export.active || !p.export.requested || p.export.nextAction.IsZero()) {
+				t.Fatal("late receipt did not schedule a fresh export")
 			}
 			if scenario != "accepted" && scenario != "changed file" && p.startupExported {
 				t.Fatal("discarded receipt started hero setup")
