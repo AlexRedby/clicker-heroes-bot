@@ -160,6 +160,23 @@ func (p *ascensionPlanner) resetAttempt() {
 	}
 }
 
+func (p *ascensionPlanner) expireAttempt(now time.Time) bool {
+	if !p.active || now.Before(p.deadline) {
+		return false
+	}
+	p.resetAttempt()
+	p.nextCheck = now.Add(time.Minute)
+	return true
+}
+
+// Only the initial opening can be scheduled without an existing attempt.
+func (p *ascensionPlanner) canSend(step ascensionStep, now time.Time) bool {
+	if !p.active {
+		return step == openAscension
+	}
+	return step == p.step && now.Before(p.deadline)
+}
+
 func firstOrdinaryRun(id *int, count int) bool {
 	if id != nil {
 		return *id == 0
@@ -302,6 +319,11 @@ func (p *ascensionPlanner) observe(out ascensionObservation, err error, now time
 		return false
 	}
 	if out.frame.id <= p.lastInputFrame {
+		return false
+	}
+	// A late dialog cannot renew permission to salvage. A completed reset
+	// on the HUD still needs to be acknowledged.
+	if (out.junk || out.frame.context.ascension) && p.expireAttempt(now) {
 		return false
 	}
 	p.latest = out

@@ -81,9 +81,7 @@ func (p *gamePipeline) planAscension(now time.Time) bool {
 		}
 		return false
 	}
-	if now.After(p.ascension.deadline) {
-		p.ascension.resetAttempt()
-		p.ascension.nextCheck = now.Add(time.Minute)
+	if p.ascension.expireAttempt(now) {
 		fmt.Println("Ascension transition timed out; recovering navigation and reassessing combat")
 		return p.planNavigation(now)
 	}

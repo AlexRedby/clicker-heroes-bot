@@ -101,6 +101,10 @@ func (p *gamePipeline) prepareInput(a gameAction) error {
 		if !relicActionStable(a, p.frame) {
 			return errInputContext
 		}
+	case handleAscension:
+		if !p.ascension.canSend(a.ascension, time.Now()) {
+			return errInputContext
+		}
 	case handleGildRedistribution:
 		if !p.gildMoveActionStable(a) {
 			return errInputContext

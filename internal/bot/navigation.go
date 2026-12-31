@@ -263,12 +263,9 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 			}
 			p.relicFailed("junk salvage transition interrupted; cancelling", now)
 		}
-		if p.ascension.active && (p.ascension.deadline.IsZero() || now.Before(p.ascension.deadline)) {
-			return false
-		}
+		p.ascension.expireAttempt(now)
 		if p.ascension.active {
-			p.ascension.resetAttempt()
-			p.ascension.nextCheck = now.Add(time.Minute)
+			return false
 		}
 		step = navigationAscension
 		if c.relicJunk {

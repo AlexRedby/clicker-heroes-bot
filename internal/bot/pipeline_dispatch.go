@@ -251,7 +251,7 @@ func (p *gamePipeline) recheckAction(a *gameAction, now time.Time) bool {
 		}
 		p.expireAction(a.kind, now)
 	case handleAscension:
-		if (a.ascension != openAscension || p.ascension.active || p.ascensionReady(now)) && ascensionActionStable(*a, p.frame) {
+		if p.ascension.canSend(a.ascension, now) && (p.ascension.active || p.ascensionReady(now)) && ascensionActionStable(*a, p.frame) {
 			return true
 		}
 		p.expireAction(a.kind, now)

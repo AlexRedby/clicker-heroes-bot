@@ -5,8 +5,78 @@ import (
 	"errors"
 	"image"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestAscensionDialogDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		file   string
+		step   ascensionStep
+		cancel navigationStep
+	}{
+		{"ascension-junk.png", salvageAscensionJunk, navigationJunk},
+		{"ascension-confirm.png", confirmAscension, navigationAscension},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			screen := loadTestImage(t, "../../testdata/"+tc.file)
+			c, err := recognizedGame(screen)
+			if err != nil || !c.known {
+				t.Fatal("dialog not recognized", err)
+			}
+			frame := gameFrame{id: 2, image: screen, context: c}
+			dialog, err := readAscensionObservation(t.Context(), frame)
+			if err != nil || !dialog.confirm || !dialog.no {
+				t.Fatal("expected both dialog buttons", err)
+			}
+			t.Run("late recognition", func(t *testing.T) {
+				p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{ascension: true})
+				p.ascension.firstRun, p.ascension.highestZone = true, 131
+				p.ascension.sent(openAscension, 1, time.Now())
+				now := p.ascension.deadline
+				out := dialog
+				out.frame.at = now.Add(-time.Millisecond)
+				p.frame = out.frame
+				p.acceptAscension(observation{ascension: out, frame: out.frame}, now)
+				p.plan(now)
+				a, ok := p.nextAction(now)
+				if p.ascension.active || !ok || a.kind != navigateGame || a.navigation != tc.cancel {
+					t.Fatal("late dialog renewed permission instead of recovering through No")
+				}
+				if !p.ascension.firstRun || p.ascension.highestZone != 131 || !p.ascension.nextCheck.Equal(now.Add(time.Minute)) {
+					t.Fatal("late dialog lost run identity or retry delay")
+				}
+			})
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now()
+				p := newGamePipeline(&pauseControl{}, heroInput{click: func(image.Point) error {
+					t.Error("expired dialog reached input")
+					return nil
+				}}, pipelineReaders{}, pipelineOptions{ascension: true, windowed: true})
+				out := dialog
+				out.frame.at = now
+				p.frame = out.frame
+				p.ascension.sent(openAscension, 1, now.Add(-time.Second))
+				p.ascension.observe(out, nil, now)
+				p.plan(now)
+				a, ok := p.nextAction(now)
+				if !ok || a.kind != handleAscension || a.ascension != tc.step {
+					t.Fatal("owned dialog did not authorize the expected step")
+				}
+				// The frame itself stays fresh while permission to confirm expires.
+				p.ascension.deadline = now.Add(time.Millisecond)
+				time.Sleep(time.Millisecond)
+				p.enqueue(a)
+				if _, ok := p.nextAction(time.Now()); ok {
+					t.Error("expired confirmation left the queue")
+				}
+				if acted, err := p.execute(t.Context(), a); acted || !errors.Is(err, errInputContext) {
+					t.Errorf("expired input: acted=%t err=%v", acted, err)
+				}
+			})
+		})
+	}
+}
 
 func TestAscensionJunkOwnedContinuation(t *testing.T) {
 	now := time.Now()

@@ -180,7 +180,7 @@ jobs:
       - name: Test zone labels, mercenary clicks and Ascension receipts
         run: >-
           ./scripts/test-windows-bot.ps1 -Pattern
-          '^Test(ProgressionZoneOCRLabels|MercenaryCancellationStopsOptionalReads|MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
+          '^Test(ProgressionZoneOCRLabels|MercenaryCancellationStopsOptionalReads|MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRun(SaveEvidence|TimeoutRetainsRunIdentity|PauseAndResetEvidence)|AscensionDialogDeadline|AscensionJunk.*|PipelineRelicJunk.*|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
       - name: Check Hero captions, skill strips and progression controls
         run: >-
           ./scripts/test-windows-bot.ps1 -Pattern

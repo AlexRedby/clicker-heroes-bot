@@ -133,6 +133,8 @@ func TestAscensionFirstRunPauseAndResetEvidence(t *testing.T) {
 		t.Fatal("fresh post-F8 progression did not resume first-run policy")
 	}
 	p.ascension.active, p.ascension.step = true, waitAscensionReset
+	// Input permission has expired, but the observed reset already happened.
+	p.ascension.deadline = now.Add(-time.Millisecond)
 	if !p.ascension.observe(ascensionObservation{frame: p.frame, zone: 1}, nil, now) || p.ascension.firstRun {
 		t.Fatal("confirmed Ascension retained first-run identity")
 	}

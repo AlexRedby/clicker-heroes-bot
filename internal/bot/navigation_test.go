@@ -194,7 +194,7 @@ func TestNavigationKeepsOwnedTransactions(t *testing.T) {
 		c.window = "game"
 		p.frame = gameFrame{id: 1, at: now, image: screen, context: c}
 		p.ancient.active = true
-		p.ascension.active = true
+		p.ascension.sent(openAscension, 0, now)
 		p.mercenary.active = true
 		p.gild.active = true
 		if p.planNavigation(now) {
