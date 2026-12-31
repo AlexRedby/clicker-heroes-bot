@@ -30,7 +30,8 @@ func TestRubyShopRejectsUnknown(t *testing.T) {
 	}
 }
 
-func TestRubyShopActiveClose(t *testing.T) {
+func rubyShopFrame(t *testing.T) *image.RGBA {
+	t.Helper()
 	closeIcon, err := vision.Template("ui/menu-close.png")
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +41,11 @@ func TestRubyShopActiveClose(t *testing.T) {
 	frame.SetRGBA(1326, 310, color.RGBA{235, 105, 129, 255})
 	frame.SetRGBA(460, 818, color.RGBA{114, 212, 72, 255})
 	frame.SetRGBA(1720, 790, color.RGBA{250, 233, 123, 255})
+	return frame
+}
+
+func TestRubyShopActiveClose(t *testing.T) {
+	frame := rubyShopFrame(t)
 	if ui, ok := rubyShopControls(frame); !ok || ui.Dialog != "shop" || ui.Hover != "quick-ascension" {
 		t.Fatalf("unrecognized controls: %+v", ui)
 	}

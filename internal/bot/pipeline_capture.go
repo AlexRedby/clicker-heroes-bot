@@ -13,7 +13,7 @@ import (
 type gameContext struct {
 	overlayClose                                                                                     image.Point
 	known, heroes, mercenaries, questDialog, ascension, ancients, ancientDialog, saveMenu, outsiders bool
-	ancientSummon, mercenaryDialog, relicJunk, relics, transcension                                  bool
+	ancientSummon, mercenaryDialog, relicJunk, relics, transcension, rubyShop                        bool
 	modal                                                                                            giftModal
 	window                                                                                           string
 	bounds                                                                                           image.Rectangle
@@ -40,6 +40,10 @@ func readGameContext(screen image.Image, requireHUD bool) (gameContext, error) {
 	}
 	c.bounds = screen.Bounds()
 	// A modal can leave the HUD visible. Only its active X is actionable.
+	if shop, ok := rubyShopControls(screen); ok {
+		c.known, c.rubyShop, c.overlayClose = true, true, shop.Close
+		return c, nil
+	}
 	if closePoint, ok := overlayClosePoint(screen); ok {
 		c.known, c.overlayClose = true, closePoint
 		return c, nil
@@ -131,6 +135,7 @@ func (p *gamePipeline) clearPickups() {
 }
 
 func (p *gamePipeline) captureFailed(now time.Time) {
+	p.interruptAncientAllocation()
 	p.treeActive = false
 	p.awaitingFrame = true
 	clear(p.queue)
@@ -256,6 +261,10 @@ func (p *gamePipeline) changeScreen(c gameContext, now time.Time) {
 	old := p.frame.context
 	if c == old {
 		return
+	}
+	// A manual shop visit can change the wallet without changing windows.
+	if c.rubyShop && !old.rubyShop && !p.waitingForTimelapseOffer() {
+		p.interruptAncientAllocation()
 	}
 	geometryChanged := c.bounds != old.bounds || c.window != old.window || c.geometry != old.geometry
 	if geometryChanged && p.ancient.active {

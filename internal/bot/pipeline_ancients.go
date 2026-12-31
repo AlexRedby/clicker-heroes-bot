@@ -13,13 +13,19 @@ func (p *gamePipeline) invalidatePendingAncients() {
 		return
 	}
 	delete(p.queue, handleAncient)
-	p.ancient = ancientPlanner{refresh: p.options.export != nil}
+	p.ancient = ancientPlanner{refresh: p.options.export != nil, quickCredit: a.quickCredit}
 	p.save.rewardDirty = true
 	if !p.ancient.refresh {
 		fmt.Println("Ancient plan discarded after interruption, restart with a fresh -ancients-save")
 		return
 	}
 	fmt.Println("Ancient plan expired, refreshing before purchases")
+}
+
+// Refresh untouched rows, but never replay a partially submitted batch.
+func (p *gamePipeline) interruptAncientAllocation() {
+	p.invalidatePendingAncients()
+	p.ancient.interrupt()
 }
 
 func (p *gamePipeline) planAncients(now time.Time) bool {
@@ -36,7 +42,11 @@ func (p *gamePipeline) planAncients(now time.Time) bool {
 			return false
 		}
 		p.ancient.refresh = false
-		p.export.request(exportAllocationRefresh, "updated Hero Souls allocation")
+		reason := "updated Hero Souls allocation"
+		if p.ancient.quickCredit != nil {
+			reason = "verify Quick Ascension run and Hero Souls before Ancient purchases"
+		}
+		p.export.request(exportAllocationRefresh, reason)
 		return p.planExport(now)
 	}
 	if p.ancient.plan == nil || p.ancient.finished {

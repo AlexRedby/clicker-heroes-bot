@@ -248,6 +248,7 @@ type ancientCommand struct {
 	before    []ancientNameAnchor
 }
 type ancientPlanner struct {
+	quickCredit                                                                        *ancientcalc.AscensionState
 	plan                                                                               *ancientPlan
 	refresh                                                                            bool
 	active, started, finished, blocked                                                 bool

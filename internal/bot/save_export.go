@@ -172,6 +172,12 @@ func (p *gamePipeline) exportFailed(err error) {
 		reason += " (" + p.export.status + ")"
 	}
 	if p.export.purpose == exportAllocationRefresh {
+		if p.ancient.quickCredit != nil {
+			p.ancient = ancientPlanner{}
+			p.save.rewardDirty = true
+			p.gildMove.interrupt()
+			delete(p.queue, handleAncient)
+		}
 		p.export.finish()
 		fmt.Println(reason + ", continuing without Ancient purchases")
 		return

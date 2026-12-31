@@ -33,6 +33,17 @@ type AscensionState struct {
 	SoulCapital                string `json:"soulCapital,omitempty"`
 	CapitalKnown               bool   `json:"capitalKnown"`
 	runStart                   json.Number
+	quickRun                   quickRunIdentity
+}
+
+// Only an open Steam run with complete credit metadata can be verified.
+type quickRunIdentity struct {
+	cycleStarted, timelapses int64
+	known                    bool
+}
+
+func (s *AscensionState) CanVerifyQuickAllocation() bool {
+	return s != nil && s.ProfileID != "" && s.quickRun.known
 }
 
 // SameAncientBudget lets an unrelated export supersede a pending allocation
@@ -40,6 +51,7 @@ type AscensionState struct {
 func (s AscensionState) SameAncientBudget(other AscensionState) bool {
 	if s.ProfileID != other.ProfileID || s.Build != other.Build || s.SaveVersion != other.SaveVersion ||
 		s.Transcensions != other.Transcensions || s.Ascensions != other.Ascensions ||
+		s.Transcendent != other.Transcendent || s.quickRun != other.quickRun ||
 		s.AscensionsThisTranscension != other.AscensionsThisTranscension || s.runStart != other.runStart {
 		return false
 	}
@@ -84,8 +96,9 @@ func (d *DecodedSave) ReadAscensionState(ctx context.Context) (AscensionState, e
 	}
 	var save struct {
 		ancientSave
-		UniqueID    string      `json:"uniqueId"`
-		CurrentZone json.Number `json:"currentZoneHeight"`
+		UniqueID                          string      `json:"uniqueId"`
+		CurrentZone                       json.Number `json:"currentZoneHeight"`
+		TranscensionTimestamp, Timelapses json.RawMessage
 	}
 	if err := json.Unmarshal(payload, &save); err != nil {
 		return out, errors.New("invalid Ascension save JSON")
@@ -145,6 +158,13 @@ func (d *DecodedSave) ReadAscensionState(ctx context.Context) (AscensionState, e
 		}
 		out.CurrentAscensionID, out.CurrentAscensionCycleID = &id, &cycle
 		out.runStart = save.Stats.CurrentAscension.StartTime
+		if id < out.AscensionsThisTranscension {
+			// matchesRun has already checked the cycle and the open Steam record.
+			start, laps := offerCounter(save.TranscensionTimestamp), offerCounter(save.Timelapses)
+			if start != nil && laps != nil {
+				out.quickRun = quickRunIdentity{cycleStarted: *start, timelapses: *laps, known: true}
+			}
+		}
 	}
 	pending, err := ascensionReward(save.ancientSave)
 	if err != nil {

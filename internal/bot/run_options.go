@@ -86,6 +86,9 @@ func (c command) runOptions(ctx context.Context, stdout io.Writer) (pipelineOpti
 		if err != nil {
 			return options, err
 		}
+		if plan.RequiresQuickVerification() {
+			return options, errors.New("Quick Ascension requires a fresh game export before Ancient purchases: use -export-dir instead of -ancients-save")
+		}
 		options.ancientPlan = &plan
 	}
 

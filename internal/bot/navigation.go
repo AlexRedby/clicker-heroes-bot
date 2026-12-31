@@ -69,10 +69,6 @@ func overlayClosePoint(screen image.Image) (image.Point, bool) {
 	if screen == nil || screen.Bounds().Dx() < 640 || screen.Bounds().Dy() < 360 {
 		return image.Point{}, false
 	}
-	if shop, ok := rubyShopControls(screen); ok {
-		return shop.Close, true
-	}
-
 	// The Clickmas reward count changes the position of "Opened!".
 	if point, active := activeClosePoint(screen, 994, 128); active {
 		_, opened, err := vision.FindControl(screen, image.Rect(660, 169, 865, 216), image.Pt(100, 30), "clickmas/opened.png")
@@ -126,6 +122,10 @@ func navigationControl(f gameFrame, step navigationStep) (image.Point, bool, err
 	var region image.Rectangle
 	switch step {
 	case navigationOverlay:
+		if c.rubyShop {
+			shop, ok := rubyShopControls(f.image)
+			return shop.Close, ok && shop.Close == c.overlayClose, nil
+		}
 		if c.overlayOpen() {
 			point, ok := overlayClosePoint(f.image)
 			return point, ok && point == c.overlayClose, nil

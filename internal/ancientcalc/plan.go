@@ -30,6 +30,12 @@ type Plan struct {
 	Ascensions int        `json:"ascensions"`
 	Owned      []Level    `json:"owned"`
 	Rows       []Purchase `json:"rows"`
+	quickRun   bool
+}
+
+// RequiresQuickVerification is only relevant for a live purchase batch.
+func (p Plan) RequiresQuickVerification() bool {
+	return p.quickRun && len(p.Rows) > 0
 }
 
 var ancientDecimal = regexp.MustCompile(`^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,5})?$`)

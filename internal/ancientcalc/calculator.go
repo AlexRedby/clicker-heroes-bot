@@ -339,7 +339,9 @@ func (d *DecodedSave) Calculate(ctx context.Context, reserve string, skillRate f
 	if err != nil {
 		return Plan{}, err
 	}
-	return planAncients(ctx, save, reserve, skillRate, beyond8k)
+	p, err := planAncients(ctx, save, reserve, skillRate, beyond8k)
+	p.quickRun = save.needsQuickCheck()
+	return p, err
 }
 
 func planAncients(ctx context.Context, save ancientSave, reserve string, skillRate float64, beyond8k bool) (Plan, error) {

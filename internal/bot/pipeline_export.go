@@ -62,6 +62,17 @@ func (p *gamePipeline) applyExport(ctx context.Context, out observation, now tim
 // receipt must succeed and whether an Ancient plan may be installed.
 func (p *gamePipeline) consumeExport(ctx context.Context, result exportResult, frame gameFrame, now time.Time) (bool, error) {
 	purpose := p.export.purpose
+	verifying := purpose == exportAllocationRefresh && p.ancient.quickCredit != nil
+	if verifying {
+		if !result.hasQuickAllocation() {
+			p.exportFailed(errors.New("fresh Quick Ascension allocation unavailable"))
+			return false, nil
+		}
+		if !p.ancient.quickCredit.SameAncientBudget(*result.ascension) {
+			p.exportFailed(errors.New("Quick Ascension run or Hero Souls changed"))
+			return false, nil
+		}
+	}
 	if purpose == exportOffer {
 		p.export.finish()
 		clear(p.queue)
@@ -125,35 +136,56 @@ func (p *gamePipeline) consumeExport(ctx context.Context, result exportResult, f
 		p.nextFish, p.nextProgression = time.Time{}, time.Time{}
 		return true, nil
 	}
-	return p.installExportPlan(result, now)
+	return p.installExportPlan(result, verifying, now)
 }
 
-func (p *gamePipeline) installExportPlan(result exportResult, now time.Time) (bool, error) {
+func (r exportResult) hasQuickAllocation() bool {
+	return r.ascensionErr == nil && r.ascension.CanVerifyQuickAllocation() &&
+		r.plan != nil && r.plan.SaveHash == r.ascension.SaveHash
+}
+
+func (p *gamePipeline) installExportPlan(result exportResult, verified bool, now time.Time) (bool, error) {
 	initial := p.export.purpose == exportInitial
 	if result.plan == nil && !initial {
 		return false, errors.New("save export returned no Ancient plan")
 	}
+	next := ancientPlanner{plan: result.plan}
+	if result.plan != nil && result.plan.RequiresQuickVerification() {
+		// Keep the credited run across F8 until the batch starts. Only
+		// install rows recalculated from an independent matching export.
+		if result.hasQuickAllocation() {
+			next.quickCredit = result.ascension
+			next.refresh = !verified
+		} else {
+			fmt.Println("Quick Ascension run unavailable, skipping Ancient purchases")
+		}
+		if !verified {
+			next.plan = nil
+		}
+	}
 	p.options.ascensionCapital = math.Inf(-1)
-	if result.plan != nil {
-		if err := p.options.export.writeAncientPlan(*result.plan, os.Stdout); err != nil {
+	if next.plan != nil {
+		if err := p.options.export.writeAncientPlan(*next.plan, os.Stdout); err != nil {
 			p.export.suspend()
 			p.controls.pauseLocked("save export plan output failed: "+err.Error(), false)
 			return false, nil
 		}
-		capital, err := ascensionSoulCapital(result.plan)
+		capital, err := ascensionSoulCapital(next.plan)
 		if err != nil {
 			return false, err
 		}
 		p.options.ascensionCapital = capital
 	}
-	p.ancient = ancientPlanner{plan: result.plan}
+	p.ancient = next
 	if initial {
 		return p.startFromSave(result, now), nil
 	}
 	p.export.finish()
 	clear(p.queue)
 	clear(p.reads.latest[:])
-	fmt.Println("save export: fresh plan ready")
+	if next.plan != nil {
+		fmt.Println("save export: fresh plan ready")
+	}
 	return true, nil
 }
 

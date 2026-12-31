@@ -5,6 +5,21 @@ import "strconv"
 // SteamBuild is the client on which the Quick Ascension export sequence was observed.
 const SteamBuild = "1.0e12-5684"
 
+// A paid credit can advance the reset counters without closing the active
+// run. Never treat missing Steam run evidence as an ordinary reset.
+func (save ancientSave) needsQuickCheck() bool {
+	current := save.Stats.CurrentAscension
+	if current == nil {
+		return save.Build == SteamBuild
+	}
+	id, idErr := prestigeInteger(current.ID, "current Ascension")
+	count, countErr := prestigeInteger(save.AscensionsThisTranscension, "Ascensions this Transcension")
+	if idErr != nil || countErr != nil {
+		return save.Build == SteamBuild
+	}
+	return id != count
+}
+
 // Steam increases both counters on Quick Ascension. The live record keeps
 // its original ID and start time until an ordinary Ascension closes it.
 func (save ancientSave) matchesRun(id, count int) bool {
