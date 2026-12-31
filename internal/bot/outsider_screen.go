@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
@@ -43,7 +44,7 @@ func outsiderTabSelected(screen image.Image) bool {
 	gold, total := 0, 0
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			red, g, b := rgb(screen.At(x, y))
+			red, g, b := pixels.RGBAt(screen, x, y)
 			total++
 			if red >= 160 && g >= 100 && g <= 145 && b <= 60 {
 				gold++
@@ -92,7 +93,7 @@ func outsiderQuantity(screen image.Image) string {
 		orange, total := 0, 0
 		for y := r.Min.Y; y < r.Max.Y; y++ {
 			for x := r.Min.X; x < r.Max.X; x++ {
-				red, g, b := rgb(screen.At(x, y))
+				red, g, b := pixels.RGBAt(screen, x, y)
 				total++
 				if red > 180 && g >= 90 && g < 190 && b < 100 && red-g > 50 {
 					orange++
@@ -119,7 +120,7 @@ func outsiderCardTops(screen image.Image) []int {
 	for y := r.Min.Y; y <= r.Max.Y; y++ {
 		dark := false
 		if y < r.Max.Y {
-			red, g, blue := rgb(screen.At(r.Min.X, y))
+			red, g, blue := pixels.RGBAt(screen, r.Min.X, y)
 			dark = max(red, g, blue) < 12
 		}
 		if dark {
@@ -337,7 +338,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 			bright := 0
 			for y := r.Min.Y; y < r.Max.Y; y++ {
 				for x := r.Min.X; x < r.Max.X; x++ {
-					red, green, blue := rgb(screen.At(x, y))
+					red, green, blue := pixels.RGBAt(screen, x, y)
 					if min(red, green) >= 180 && (blue < 120 || min(red, green, blue) >= 200) {
 						bright++
 					}
@@ -365,7 +366,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 // Compare only the opaque panel. Combat animations outside it should not
 // restart the read-only report. Purchases always use a fresh analysis.
 func sameOutsiderPanel(before, after image.Image) bool {
-	return before != nil && vision.SamePixels(before, after, vision.Rect(before, image.Rect(35, 172, 605, 718)))
+	return before != nil && pixels.Equal(before, after, vision.Rect(before, image.Rect(35, 172, 605, 718)))
 }
 
 func (o outsiderObservation) String() string {

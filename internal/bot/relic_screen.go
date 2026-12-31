@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -48,7 +49,7 @@ func relicDarkFraction(screen image.Image, logical image.Rectangle) float64 {
 	dark, total := 0, 0
 	for y := r.Min.Y; y < r.Max.Y; y += max(1, r.Dy()/24) {
 		for x := r.Min.X; x < r.Max.X; x += max(1, r.Dx()/16) {
-			red, green, blue := rgb(screen.At(x, y))
+			red, green, blue := pixels.RGBAt(screen, x, y)
 			total++
 			if max(red, max(green, blue)) < 150 {
 				dark++
@@ -69,7 +70,7 @@ func relicCardLooksReal(screen image.Image, logical image.Rectangle) bool {
 	bright := 0
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			a, b, c := rgb(screen.At(x, y))
+			a, b, c := pixels.RGBAt(screen, x, y)
 			if max(a, max(b, c)) > 180 {
 				bright++
 			}
@@ -164,7 +165,7 @@ func readRelicUI(screen image.Image) relicUI {
 			if permitted {
 				continue
 			}
-			red, green, blue := rgb(screen.At(x, y))
+			red, green, blue := pixels.RGBAt(screen, x, y)
 			if red < 225 || green < 195 || blue < 145 || red-green < 10 {
 				return relicUI{}
 			}
@@ -187,7 +188,7 @@ func relicTooltipRegion(screen image.Image) image.Rectangle {
 		for x := area.Min.X; x <= area.Max.X; x++ {
 			dark := false
 			if x < area.Max.X {
-				a, b, c := rgb(screen.At(x, y))
+				a, b, c := pixels.RGBAt(screen, x, y)
 				dark = max(a, max(b, c)) < 70
 			}
 			if dark && start < 0 {
@@ -292,7 +293,7 @@ func relicNotification(screen image.Image) bool {
 	yellow := 0
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			rr, gg, bb := rgb(screen.At(x, y))
+			rr, gg, bb := pixels.RGBAt(screen, x, y)
 			if rr > 210 && gg > 150 && bb < 120 && rr*100 > gg*105 {
 				yellow++
 			}

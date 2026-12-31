@@ -5,6 +5,7 @@ import (
 	"image"
 	"time"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/transcension"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -53,7 +54,7 @@ func activeClosePoint(screen image.Image, x, y int) (image.Point, bool) {
 	region := image.Rect(x-14, y-14, x+14, y+14)
 	bounds := vision.Rect(screen, region)
 	center := bounds.Min.Add(bounds.Size().Div(2))
-	r, g, b := rgb(screen.At(center.X, center.Y))
+	r, g, b := pixels.RGBAt(screen, center.X, center.Y)
 	if r < 210 || g > 160 || b > 145 {
 		return image.Point{}, false
 	}
@@ -108,7 +109,7 @@ func overlayColor(screen image.Image, region image.Rectangle, minPercent int, ma
 	for y := r.Min.Y; y < r.Max.Y; y += 2 {
 		for x := r.Min.X; x < r.Max.X; x += 2 {
 			sampled++
-			if matches(rgb(screen.At(x, y))) {
+			if matches(pixels.RGBAt(screen, x, y)) {
 				matched++
 			}
 		}

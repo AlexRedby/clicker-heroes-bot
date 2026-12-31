@@ -2,23 +2,12 @@ package vision
 
 import (
 	"image"
-	"image/draw"
 	"math"
+
+	"clicker-heroes-bot/internal/pixels"
 
 	"gocv.io/x/gocv"
 )
-
-// OpenCV reads RGBA rows without consulting Stride. Pack just the crop when
-// needed. draw.Src preserves the premultiplied channels used by ImageToMatRGB.
-func packedRGBA(src image.Image) *image.RGBA {
-	if rgba, ok := src.(*image.RGBA); ok && rgba.Stride == 4*rgba.Rect.Dx() {
-		return rgba
-	}
-	b := src.Bounds()
-	out := image.NewRGBA(b)
-	draw.Draw(out, b, src, b.Min, draw.Src)
-	return out
-}
 
 type matchStyle uint8
 
@@ -53,7 +42,7 @@ func (style matchStyle) locate(crop, reference image.Image, size image.Point) (f
 		size.X <= 0 || size.Y <= 0 || size.X > crop.Bounds().Dx() || size.Y > crop.Bounds().Dy() {
 		return 0, image.Point{}, nil
 	}
-	scene, err := style.mat(packedRGBA(crop))
+	scene, err := style.mat(crop)
 	if err != nil {
 		return 0, image.Point{}, err
 	}
@@ -63,7 +52,9 @@ func (style matchStyle) locate(crop, reference image.Image, size image.Point) (f
 
 // The temporary matrix borrows packed Go pixels only for this conversion.
 // The caller owns the converted matrix, including in the grayscale path.
-func (style matchStyle) mat(src *image.RGBA) (gocv.Mat, error) {
+func (style matchStyle) mat(imageSource image.Image) (gocv.Mat, error) {
+	// GoCV expects tightly packed rows even when a view retains its parent's stride.
+	src := pixels.Packed(imageSource)
 	b := src.Bounds()
 	rgba, err := gocv.NewMatFromBytes(b.Dy(), b.Dx(), gocv.MatTypeCV8UC4, src.Pix)
 	if err != nil {
@@ -84,8 +75,15 @@ func (style matchStyle) mat(src *image.RGBA) (gocv.Mat, error) {
 
 // The caller owns scene. Smoothing is confined to a private crop.
 func (style matchStyle) match(scene gocv.Mat, reference image.Image, size image.Point) (float32, image.Point, error) {
-	art := packedRGBA(reference)
-	source, err := style.mat(art)
+	var alpha []byte
+	if style == maskedControl || style == smoothedControl {
+		var visible bool
+		alpha, visible = controlMask(reference)
+		if !visible {
+			return 0, image.Point{}, nil
+		}
+	}
+	source, err := style.mat(reference)
 	if err != nil {
 		return 0, image.Point{}, err
 	}
@@ -97,9 +95,14 @@ func (style matchStyle) match(scene gocv.Mat, reference image.Image, size image.
 		return 0, image.Point{}, err
 	}
 	switch {
-	case (style == maskedControl || style == smoothedControl) && !art.Opaque():
-		visible, err := resizeControlMask(art, size, &mask)
-		if err != nil || !visible {
+	case alpha != nil:
+		b := reference.Bounds()
+		raw, err := gocv.NewMatFromBytes(b.Dy(), b.Dx(), gocv.MatTypeCV8U, alpha)
+		if err != nil {
+			return 0, image.Point{}, err
+		}
+		defer raw.Close()
+		if err := gocv.Resize(raw, &mask, size, 0, 0, gocv.InterpolationNearestNeighbor); err != nil {
 			return 0, image.Point{}, err
 		}
 	case style == smoothedControl:
@@ -112,26 +115,29 @@ func (style matchStyle) match(scene gocv.Mat, reference image.Image, size image.
 	return locateTemplate(scene, scaled, mask)
 }
 
-// Alpha selects which pixels participate, including partially visible ones.
-// Nearest-neighbor scaling keeps the mask binary at every viewport size.
-func resizeControlMask(art *image.RGBA, size image.Point, mask *gocv.Mat) (bool, error) {
-	b := art.Bounds()
-	pixels := make([]byte, b.Dx()*b.Dy())
-	visible := false
-	for i := range pixels {
-		if art.Pix[i*4+3] != 0 {
-			pixels[i], visible = 255, true
+// Read alpha before 8-bit packing so even the faintest nonzero sample
+// participates. Fully opaque artwork needs no mask.
+func controlMask(src image.Image) ([]byte, bool) {
+	if img, ok := src.(interface{ Opaque() bool }); ok && img.Opaque() {
+		return nil, true
+	}
+	b := src.Bounds()
+	mask := make([]byte, b.Dx()*b.Dy())
+	visible, opaque := false, true
+	for y := range b.Dy() {
+		for x := range b.Dx() {
+			alpha := pixels.RGBA64At(src, b.Min.X+x, b.Min.Y+y).A
+			if alpha != 0 {
+				mask[y*b.Dx()+x] = 255
+				visible = true
+			}
+			opaque = opaque && alpha == 0xffff
 		}
 	}
-	if !visible {
-		return false, nil
+	if opaque {
+		return nil, visible
 	}
-	source, err := gocv.NewMatFromBytes(b.Dy(), b.Dx(), gocv.MatTypeCV8U, pixels)
-	if err != nil {
-		return false, err
-	}
-	defer source.Close()
-	return true, gocv.Resize(source, mask, size, 0, 0, gocv.InterpolationNearestNeighbor)
+	return mask, visible
 }
 
 func locateTemplate(scene, reference, mask gocv.Mat) (float32, image.Point, error) {

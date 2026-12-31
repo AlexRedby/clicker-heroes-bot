@@ -57,15 +57,7 @@ func TestControlUnchangedIncludesSearchMargin(t *testing.T) {
 		t.Fatal("an unrelated pixel outside the search changed the control")
 	}
 	b.Set(r.Min.X-2, r.Max.Y-1, color.White)
-	if !SamePixels(a, b, r) || ControlUnchanged(a, b, control) {
+	if ControlUnchanged(a, b, control) {
 		t.Fatal("reused a match after the search margin changed")
-	}
-	b.Set(r.Max.X-1, r.Max.Y-1, color.White)
-	if SamePixels(a, b, r) {
-		t.Fatal("missed a changed pixel in the last row of a strided viewport")
-	}
-	if SamePixels(a, a, r.Add(bounds.Size())) || SamePixels(nil, b, r) ||
-		SamePixels(a, image.NewRGBA(bounds.Inset(-1)), r) || SamePixels(a, b, image.Rectangle{}) {
-		t.Fatal("incomplete or incompatible captures counted as identical")
 	}
 }

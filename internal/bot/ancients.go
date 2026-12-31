@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 
 	"github.com/go-vgo/robotgo"
@@ -681,7 +682,10 @@ func ancientActionStable(a gameAction, current gameFrame) bool {
 	// Ignore animated art and hover effects; the text identifying the row must remain unchanged.
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			text := func(img image.Image) bool { red, g, b := rgb(img.At(x, y)); return red > 150 && b > 150 && g < 140 }
+			text := func(img image.Image) bool {
+				red, g, b := pixels.RGBAt(img, x, y)
+				return red > 150 && b > 150 && g < 140
+			}
 			if text(a.frame.image) != text(current.image) {
 				return false
 			}

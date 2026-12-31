@@ -5,6 +5,7 @@ import (
 	"image"
 	"time"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/transcension"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -106,14 +107,14 @@ func listScrollbarThumb(screen image.Image, top int) (image.Point, int, bool) {
 	span := func(x, y int) (int, int) {
 		left, right := x, x
 		for left > xStart {
-			r, g, b := rgb(screen.At(left-1, y))
+			r, g, b := pixels.RGBAt(screen, left-1, y)
 			if r <= 190 || g <= 145 || b >= 160 {
 				break
 			}
 			left--
 		}
 		for right+1 < xEnd {
-			r, g, b := rgb(screen.At(right+1, y))
+			r, g, b := pixels.RGBAt(screen, right+1, y)
 			if r <= 190 || g <= 145 || b >= 160 {
 				break
 			}
@@ -126,7 +127,7 @@ func listScrollbarThumb(screen image.Image, top int) (image.Point, int, bool) {
 		var runs []run
 		gold := 0
 		for y := yStart; y < yEnd; y++ {
-			r, g, b := rgb(screen.At(x, y))
+			r, g, b := pixels.RGBAt(screen, x, y)
 			if r <= 190 || g <= 145 || b >= 110 {
 				continue
 			}
@@ -182,7 +183,7 @@ func mercenaryScrollbar(screen image.Image) (point image.Point, found, top, bott
 	// The in-game pointer can cover the center column at either drag endpoint.
 	offset := max(1, w*4/1000)
 	gold := func(x, y int) bool {
-		r, g, blue := rgb(screen.At(x, y))
+		r, g, blue := pixels.RGBAt(screen, x, y)
 		return r > 225 && g > 190 && blue < 100
 	}
 	first, last, bestFirst, bestLast := -1, -1, -1, -1

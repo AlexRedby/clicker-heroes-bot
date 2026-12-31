@@ -91,9 +91,9 @@ jobs:
           }
           exit $status
       - name: Verify plan files, OCR masks and execution, Quick Ascension, ordinary resets and journal recovery
-        run: go test -count=1 -timeout=3m ./internal/ocr ./internal/textmask ./internal/planfile ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+        run: go test -count=1 -timeout=3m ./internal/ocr ./internal/pixels ./internal/textmask ./internal/planfile ./internal/ancientcalc ./internal/timelapse ./internal/transcension
       - name: Vet capture, OCR, plan files, private state files and progression
-        run: go vet ./internal/windowcapture ./internal/ocr ./internal/textmask ./internal/planfile ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+        run: go vet ./internal/windowcapture ./internal/ocr ./internal/pixels ./internal/textmask ./internal/planfile ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
 
   bot:
     name: Build and test the bot

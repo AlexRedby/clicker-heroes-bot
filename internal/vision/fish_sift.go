@@ -93,7 +93,7 @@ func (detector *FishDetector) Find(screen image.Image) (Pickups, error) {
 	if screen == nil || screen.Bounds().Empty() {
 		return Pickups{}, fmt.Errorf("empty game screen")
 	}
-	color, err := gocv.ImageToMatRGB(screen)
+	color, err := colorTemplate.mat(screen)
 	if err != nil {
 		return Pickups{}, fmt.Errorf("convert screen image: %w", err)
 	}

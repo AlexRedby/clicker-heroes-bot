@@ -180,21 +180,23 @@ func TestBaubleBesideFish(t *testing.T) {
 	defer detector.Close()
 	background := loadTestImage(t, "../../testdata/fish-over-scrollbar.png")
 	bauble := loadTestImage(t, "../../testdata/clickmas-bauble.png")
-	for _, width := range []int{1280, 2560} {
-		screen := image.NewRGBA(image.Rect(6, 8, 6+width, 8+width*9/16))
+	for _, tc := range []struct{ width, padding int }{{1280, 0}, {2560, 0}, {2560, 17}} {
+		width := tc.width
+		b := image.Rect(6, 8, 6+width, 8+width*9/16)
+		// A subimage taken from a wider capture retains the original row stride.
+		screen := image.NewRGBA(b.Inset(-tc.padding)).SubImage(b).(*image.RGBA)
 		xdraw.ApproxBiLinear.Scale(screen, screen.Bounds(), background, background.Bounds(), draw.Src, nil)
 		// The second reward sits close enough to the edge to cover a control.
-		b := screen.Bounds()
 		size := 160 * width / 2774
 		corner := image.Pt(b.Max.X-size, b.Min.Y)
 		xdraw.ApproxBiLinear.Scale(screen, image.Rectangle{Min: corner, Max: corner.Add(image.Pt(size, size))}, bauble, bauble.Bounds(), draw.Src, nil)
 		hits, err := detector.Find(screen)
 		want := corner.Add(image.Pt(size/2, size/2))
 		if err != nil || hits.Bauble == nil || math.Abs(float64(hits.Bauble.X-want.X)) > 6 || math.Abs(float64(hits.Bauble.Y-want.Y)) > 6 {
-			t.Fatalf("width %d: bauble=%v, want near %v, err=%v", width, hits.Bauble, want, err)
+			t.Fatalf("width %d, padding %d: bauble=%v, want near %v, err=%v", width, tc.padding, hits.Bauble, want, err)
 		}
 		if width == 2560 && (hits.Fish == nil || math.Abs(float64(hits.Fish.X-1217)) > 15 || math.Abs(float64(hits.Fish.Y-583)) > 15) {
-			t.Fatalf("lost the fish next to a bauble: %v", hits.Fish)
+			t.Fatalf("lost the fish next to a bauble with padding %d: %v", tc.padding, hits.Fish)
 		}
 	}
 }

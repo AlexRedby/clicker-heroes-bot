@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -25,7 +26,7 @@ func skillCooldownVisible(screen image.Image, center image.Point) bool {
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		white, red, redRun, maxRedRun := 0, 0, 0, 0
 		for x := region.Min.X; x < region.Max.X; x++ {
-			r, g, blue := rgb(screen.At(x, y))
+			r, g, blue := pixels.RGBAt(screen, x, y)
 			if min(r, g, blue) > 170 && max(r, g, blue)-min(r, g, blue) < 100 {
 				white++
 			}
@@ -52,8 +53,8 @@ func skillGlow(screen image.Image, center image.Point) (active, energized bool) 
 	// Compare the outer halo with the nearby background, excluding the orange border.
 	for y := center.Y - h*25/1000; y <= center.Y+h*25/1000; y += max(1, h/500) {
 		for _, offsets := range [][2]int{{-20, -26}, {-21, -26}, {21, 27}, {22, 27}} {
-			r, g, blue := rgb(screen.At(center.X+w*offsets[0]/1000, y))
-			br, bg, bb := rgb(screen.At(center.X+w*offsets[1]/1000, y))
+			r, g, blue := pixels.RGBAt(screen, center.X+w*offsets[0]/1000, y)
+			br, bg, bb := pixels.RGBAt(screen, center.X+w*offsets[1]/1000, y)
 			samples++
 			if min(r, g) > 200 && min(r, g)-blue > 80 && min(r, g)-blue-(min(br, bg)-bb) > 35 {
 				gold++
@@ -73,7 +74,7 @@ func skillButtonVisible(screen image.Image, center image.Point) bool {
 		orange := 0
 		for y := center.Y - h*15/1000; y <= center.Y+h*15/1000; y++ {
 			for x := center.X + w*side[0]/1000; x <= center.X+w*side[1]/1000; x++ {
-				r, g, blue := rgb(screen.At(x, y))
+				r, g, blue := pixels.RGBAt(screen, x, y)
 				if r > 180 && g > 75 && g < 200 && blue < 100 && r-g > 35 {
 					orange++
 				}

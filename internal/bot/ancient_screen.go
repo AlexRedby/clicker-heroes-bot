@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
@@ -28,7 +29,7 @@ func ancientQuantityDialog(screen image.Image) bool {
 	}
 	// The title belongs to this quantity window, not another cream game modal.
 	r := vision.Rect(screen, image.Rect(410, 310, 411, 311))
-	red, g, b := rgb(screen.At(r.Min.X, r.Min.Y))
+	red, g, b := pixels.RGBAt(screen, r.Min.X, r.Min.Y)
 	if red < 230 || g < 220 || b < 150 {
 		return false
 	}
@@ -44,7 +45,7 @@ func ancientTabSelected(screen image.Image) bool {
 	gold, total := 0, 0
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			red, g, blue := rgb(screen.At(x, y))
+			red, g, blue := pixels.RGBAt(screen, x, y)
 			total++
 			if red >= 160 && g >= 100 && g <= 145 && blue <= 60 {
 				gold++
@@ -75,7 +76,7 @@ func ancientButtons(screen image.Image) []image.Point {
 		blue, n := 0, 0
 		if y < bottom {
 			for x := b.Min.X + w*65/1000; x < b.Min.X+w*70/1000; x += max(1, w/500) {
-				r, g, bl := rgb(screen.At(x, y))
+				r, g, bl := pixels.RGBAt(screen, x, y)
 				n++
 				if bl > 150 && bl > r+40 && bl >= g-10 && g > 90 {
 					blue++
@@ -113,7 +114,7 @@ func smallAncientLevelMask(screen image.Image, region image.Rectangle) *image.Gr
 	mask := image.NewGray(image.Rect(0, 0, region.Dx(), region.Dy()))
 	for y := 0; y < region.Dy(); y++ {
 		for x := 0; x < region.Dx(); x++ {
-			_, g, b := rgb(screen.At(region.Min.X+x, region.Min.Y+y))
+			_, g, b := pixels.RGBAt(screen, region.Min.X+x, region.Min.Y+y)
 			mask.Pix[y*mask.Stride+x] = byte(255 - max(g-b, 0))
 		}
 	}
@@ -220,7 +221,7 @@ func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation,
 		pink := 0
 		if y < region.Max.Y {
 			for x := region.Min.X; x < scanEnd; x++ {
-				r, g, bl := rgb(frame.image.At(x, y))
+				r, g, bl := pixels.RGBAt(frame.image, x, y)
 				if r > 150 && bl > 150 && g < 140 {
 					pink++
 				}

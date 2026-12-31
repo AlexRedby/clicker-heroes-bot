@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
@@ -55,7 +56,7 @@ func mercenaryTabSelected(screen image.Image) bool {
 	gold, total := 0, 0
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
-			r, g, blue := rgb(screen.At(x, y))
+			r, g, blue := pixels.RGBAt(screen, x, y)
 			total++
 			if r >= 160 && g >= 100 && g <= 145 && blue <= 60 {
 				gold++
@@ -71,7 +72,7 @@ func mercenaryQuestDialog(screen image.Image) bool {
 	}
 	b := screen.Bounds()
 	anchor := mercenaryPoint(b, 275, 113)
-	r, g, blue := rgb(screen.At(anchor.X, anchor.Y))
+	r, g, blue := pixels.RGBAt(screen, anchor.X, anchor.Y)
 	if r < 235 || g < 235 || blue < 180 || blue > 240 {
 		return false
 	}
@@ -86,7 +87,7 @@ func mercenaryQuestStarts(screen image.Image) []int {
 	// The extra card is blue even while another choice dims it. In the
 	// four-card layout the same spot lies on the brown first card.
 	p := mercenaryPoint(screen.Bounds(), 580, 225)
-	r, g, blue := rgb(screen.At(p.X, p.Y))
+	r, g, blue := pixels.RGBAt(screen, p.X, p.Y)
 	if blue > g+8 && g > r+4 {
 		return []int{126, 277, 428, 579, 730}
 	}
@@ -104,7 +105,7 @@ func mercenaryQuestPoint(b image.Rectangle, start int) image.Point {
 func mercenaryQuestBright(screen image.Image, start int) bool {
 	// Only the selected card keeps its color after a selection.
 	p := mercenaryPoint(screen.Bounds(), 580, start+100)
-	r, g, blue := rgb(screen.At(p.X, p.Y))
+	r, g, blue := pixels.RGBAt(screen, p.X, p.Y)
 	return r >= 60 && g >= 35 && blue >= 25
 }
 
@@ -117,7 +118,7 @@ func mercenaryQuestOkayPoint(screen image.Image) (image.Point, bool) {
 	const safeY = 480
 	for _, x := range []int{680, 740} {
 		p := mercenaryPoint(b, x, safeY)
-		r, g, blue := rgb(screen.At(p.X, p.Y))
+		r, g, blue := pixels.RGBAt(screen, p.X, p.Y)
 		if g < 185 || g-r < 45 || g-blue < 55 {
 			return image.Point{}, false
 		}
@@ -181,8 +182,8 @@ func mercenaryNotification(screen image.Image) bool {
 	anchorChanged, anchors, changed, yellow, total := 0, 0, 0, 0, 0
 	for y := 3 * region.Dy() / 48; y < 44*region.Dy()/48; y++ {
 		for x := 3 * region.Dx() / 88; x < 84*region.Dx()/88; x++ {
-			r, g, blue := rgb(reference.At(x, y))
-			cr, cg, cb := rgb(screen.At(region.Min.X+x, region.Min.Y+y))
+			r, g, blue := pixels.RGBAt(reference, x, y)
+			cr, cg, cb := pixels.RGBAt(screen, region.Min.X+x, region.Min.Y+y)
 			diff := absDiff(r, cr)+absDiff(g, cg)+absDiff(blue, cb) > 100
 			if x < 19*region.Dx()/88 {
 				anchors++
@@ -213,7 +214,7 @@ func mercenaryRows(screen image.Image) []image.Point {
 	var points []image.Point
 	for y := b.Min.Y + h*355/1000; y < b.Max.Y; y++ {
 		// The right card edge stays clear of reward icons and timer bars.
-		r, g, blue := rgb(screen.At(b.Min.X+w*425/1000, y))
+		r, g, blue := pixels.RGBAt(screen, b.Min.X+w*425/1000, y)
 		brown := r >= 60 && r <= 160 && g >= 35 && g <= 115 && blue >= 25 && blue <= 95 && r-g >= 20 && g-blue >= 5
 		if brown {
 			if first < 0 {
@@ -250,7 +251,7 @@ func mercenaryVacancy(ctx context.Context, screen image.Image, last image.Point)
 		return false, false
 	}
 	for _, x := range []int{140, 342} {
-		r, g, blue := rgb(screen.At(b.Min.X+w*x/1000, y))
+		r, g, blue := pixels.RGBAt(screen, b.Min.X+w*x/1000, y)
 		if g < 185 || g-r < 55 || g-blue < 55 {
 			return false, false
 		}
@@ -272,7 +273,7 @@ func mercenaryRecruitIcon(screen image.Image, row image.Point) bool {
 	plume, helmet := 0, 0
 	for y := icon.Min.Y; y < icon.Max.Y; y++ {
 		for x := icon.Min.X; x < icon.Max.X; x++ {
-			r, g, blue := rgb(screen.At(x, y))
+			r, g, blue := pixels.RGBAt(screen, x, y)
 			if y < row.Y && r > 165 && g > 145 && blue < 110 {
 				plume++
 			}

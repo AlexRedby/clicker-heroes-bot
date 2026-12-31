@@ -4,6 +4,7 @@ import (
 	"image"
 	"time"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -31,7 +32,7 @@ func readGiftModal(screen image.Image) (giftModal, error) {
 	cream := func(points []image.Point) bool {
 		for _, point := range points {
 			p := vision.Rect(screen, image.Rect(point.X, point.Y, point.X+1, point.Y+1)).Min
-			r, g, b := rgb(screen.At(p.X, p.Y))
+			r, g, b := pixels.RGBAt(screen, p.X, p.Y)
 			if r < 235 || g < 225 || b < 160 {
 				return false
 			}

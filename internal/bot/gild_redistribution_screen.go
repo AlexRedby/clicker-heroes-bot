@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 	xdraw "golang.org/x/image/draw"
 )
@@ -56,14 +57,14 @@ func readGildRedistribution(ctx context.Context, frame gameFrame, target ancient
 		u.down = vision.Rect(s, image.Rect(1131, 504, 1132, 505)).Min
 	}
 	grid := vision.Rect(s, image.Rect(143, 129, 1098, 515))
-	var pixels []byte
+	var rosterRGB []byte
 	for y := grid.Min.Y; y < grid.Max.Y; y += max(1, s.Bounds().Dy()/720) {
 		for x := grid.Min.X; x < grid.Max.X; x += max(1, s.Bounds().Dx()/1280) {
-			r, g, b := rgb(s.At(x, y))
-			pixels = append(pixels, byte(r), byte(g), byte(b))
+			r, g, b := pixels.RGBAt(s, x, y)
+			rosterRGB = append(rosterRGB, byte(r), byte(g), byte(b))
 		}
 	}
-	u.rosterHash = sha256.Sum256(pixels)
+	u.rosterHash = sha256.Sum256(rosterRGB)
 	// Names are read inside the observed grid, never inferred from tile index.
 	// Cid is absent from the roster; unlocked and locked heroes can share it.
 	if target.ID < 1 || target.Name == "" {
@@ -96,8 +97,7 @@ func readGildRedistribution(ctx context.Context, frame gameFrame, target ancient
 	return u, nil
 }
 
-func gildPurple(c color.Color) bool {
-	r, g, b := rgb(c)
+func gildPurple(r, g, b int) bool {
 	return b > 130 && r > 40 && r < 180 && g < 100 && b > r+40
 }
 
@@ -106,7 +106,7 @@ func gildNameMask(s image.Image, r image.Rectangle) *image.Gray {
 	for y := 0; y < r.Dy(); y++ {
 		for x := 0; x < r.Dx(); x++ {
 			v := uint8(255)
-			if gildPurple(s.At(r.Min.X+x, r.Min.Y+y)) {
+			if gildPurple(pixels.RGBAt(s, r.Min.X+x, r.Min.Y+y)) {
 				v = 0
 			}
 			m.SetGray(x, y, color.Gray{Y: v})
@@ -184,7 +184,7 @@ func gildNameStable(before, after image.Image, region image.Rectangle) bool {
 	ink := 0
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
-			a, b := gildPurple(before.At(x, y)), gildPurple(after.At(x, y))
+			a, b := gildPurple(pixels.RGBAt(before, x, y)), gildPurple(pixels.RGBAt(after, x, y))
 			if a != b {
 				return false
 			}

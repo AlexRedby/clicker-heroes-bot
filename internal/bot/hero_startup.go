@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"sort"
+
+	"clicker-heroes-bot/internal/pixels"
 )
 
 // A sweep owns only a viewport cursor, not a roster or OCR-derived identity.
@@ -191,8 +193,8 @@ func heroTextStable(a, z image.Image, region image.Rectangle) bool {
 	changed, white, total := 0, 0, 0
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
-			ar, ag, ab := rgb(a.At(x, y))
-			zr, zg, zb := rgb(z.At(x, y))
+			ar, ag, ab := pixels.RGBAt(a, x, y)
+			zr, zg, zb := pixels.RGBAt(z, x, y)
 			aw := min(ar, ag, ab) > 180 && max(ar, ag, ab)-min(ar, ag, ab) < 55
 			zw := min(zr, zg, zb) > 180 && max(zr, zg, zb)-min(zr, zg, zb) < 55
 			if aw {

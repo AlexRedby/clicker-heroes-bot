@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -469,8 +470,8 @@ func relicPixelsStable(before, after image.Image, region image.Rectangle) bool {
 	r := vision.Rect(before, region)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			a, b, c := rgb(before.At(x, y))
-			d, e, f := rgb(after.At(x, y))
+			a, b, c := pixels.RGBAt(before, x, y)
+			d, e, f := pixels.RGBAt(after, x, y)
 			if absDiff(a, d) > 12 || absDiff(b, e) > 12 || absDiff(c, f) > 12 {
 				return false
 			}

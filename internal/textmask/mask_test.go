@@ -85,11 +85,26 @@ func TestResizeColorBeforeThreshold(t *testing.T) {
 	}
 }
 
+func TestColorResizeRequiresIdenticalInputs(t *testing.T) {
+	r := image.Rect(0, 0, 11, 7)
+	a, b := image.NewGray(r), image.NewGray(r)
+	a.Set(6, 3, color.White)
+	b.Set(6, 3, color.White)
+	f := IsolatedWhite(180).ResizeColor(r.Size().Mul(4))
+	if !f.Same(a, b, r) {
+		t.Fatal("unchanged resized text was rejected")
+	}
+	b.SetGray(1, 1, color.Gray{Y: 10})
+	if f.Same(a, b, r) || !IsolatedWhite(180).Same(a, b, r) {
+		t.Fatal("only color-resized text needs exact source pixels")
+	}
+}
+
 func TestFreshText(t *testing.T) {
 	r := image.Rect(0, 0, 9, 7)
 	a, b := image.NewRGBA(r), image.NewRGBA(r)
 	for _, f := range []Filter{IsolatedWhite(180), White(180), Yellow(), IsolatedWhite(180).ResizeColor(r.Size().Mul(3))} {
-		if f.Same(a, b, r) || f.HasInk(a, r) {
+		if f.Same(a, b, r) {
 			t.Fatalf("empty label accepted by %+v", f)
 		}
 	}
@@ -117,7 +132,7 @@ func TestInvalidCrops(t *testing.T) {
 	src.Set(1, 1, color.White)
 	f := White(180)
 	for _, crop := range []image.Rectangle{{}, r.Inset(-1), r.Add(image.Pt(4, 0))} {
-		if f.Same(src, src, crop) || f.HasInk(src, crop) {
+		if f.Same(src, src, crop) {
 			t.Errorf("accepted incomplete evidence for %v", crop)
 		}
 	}

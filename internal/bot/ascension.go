@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -42,7 +43,7 @@ func ascensionDialog(screen image.Image) (bool, error) {
 	// Avoid template work on the ordinary HUD; these points are blank dialog corners.
 	for _, point := range []image.Point{{370, 140}, {910, 140}} {
 		p := vision.Rect(screen, image.Rect(point.X, point.Y, point.X+1, point.Y+1)).Min
-		r, g, b := rgb(screen.At(p.X, p.Y))
+		r, g, b := pixels.RGBAt(screen, p.X, p.Y)
 		if r < 235 || g < 225 || b < 160 {
 			return false, nil
 		}

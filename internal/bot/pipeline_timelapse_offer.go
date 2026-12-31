@@ -253,7 +253,7 @@ func sameOfferZone(before, after image.Image) bool {
 		return false
 	}
 	filter, _ := zoneText(before)
-	return sameHUDText(before, after, progressionZoneRegion(before), filter)
+	return filter.Same(before, after, progressionZoneRegion(before))
 }
 
 // A late frame can invalidate the wallet or pool independently of the price.

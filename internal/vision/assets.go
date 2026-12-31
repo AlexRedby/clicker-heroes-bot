@@ -8,6 +8,8 @@ import (
 	"image/draw"
 	_ "image/png"
 	"sync"
+
+	"clicker-heroes-bot/internal/pixels"
 )
 
 //go:embed assets/*/*.png assets/orange-fish.png
@@ -39,7 +41,7 @@ func Template(name string) (image.Image, error) {
 		// Premultiply transparent PNGs once. Keep the cached pixels in Go so
 		// parallel matches never share a mutable OpenCV matrix.
 		if img, ok := reference.image.(*image.NRGBA); ok {
-			reference.image = packedRGBA(img)
+			reference.image = pixels.Packed(img)
 		}
 	})
 	return reference.image, reference.err
@@ -80,26 +82,6 @@ func matchControl(screen image.Image, region image.Rectangle, name string, trim 
 	return found, err
 }
 
-// SamePixels compares a capture-pixel region in two RGBA viewports.
-// Other formats and clipped or empty regions cannot prove equality.
-func SamePixels(before, after image.Image, r image.Rectangle) bool {
-	a, aOK := before.(*image.RGBA)
-	b, bOK := after.(*image.RGBA)
-	if !aOK || !bOK || a == nil || b == nil || a.Bounds() != b.Bounds() {
-		return false
-	}
-	if r.Empty() || !r.In(a.Bounds()) {
-		return false
-	}
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		i, j := a.PixOffset(r.Min.X, y), b.PixOffset(r.Min.X, y)
-		if !bytes.Equal(a.Pix[i:i+4*r.Dx()], b.Pix[j:j+4*r.Dx()]) {
-			return false
-		}
-	}
-	return true
-}
-
 // ControlUnchanged reuses a positive MatchControl result only when the entire
 // search area, including its rendering margin, is identical in both frames.
 func ControlUnchanged(before, after image.Image, region image.Rectangle) bool {
@@ -107,7 +89,7 @@ func ControlUnchanged(before, after image.Image, region image.Rectangle) bool {
 		return false
 	}
 	r := Rect(before, region)
-	return !r.Empty() && SamePixels(before, after, controlSearch(before, r))
+	return !r.Empty() && pixels.Equal(before, after, controlSearch(before, r))
 }
 
 // FindControl locates fixed-size artwork within a reference-coordinate region.

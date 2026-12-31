@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"image"
 	"time"
+
+	"clicker-heroes-bot/internal/pixels"
 )
 
 type viewportImage struct {
@@ -56,11 +58,11 @@ func letterboxedViewport(screen image.Image, window image.Rectangle) image.Recta
 	if extra < 2 || height < 360 {
 		return image.Rectangle{}
 	}
-	r, g, b := rgb(screen.At(window.Min.X+window.Dx()/2, window.Max.Y-1))
+	r, g, b := pixels.RGBAt(screen, window.Min.X+window.Dx()/2, window.Max.Y-1)
 	for rows := 0; rows <= extra/2; rows++ {
 		y := window.Max.Y - 1 - rows
 		for i := 1; i <= 7; i++ {
-			rr, gg, bb := rgb(screen.At(window.Min.X+window.Dx()*i/8, y))
+			rr, gg, bb := pixels.RGBAt(screen, window.Min.X+window.Dx()*i/8, y)
 			if r != rr || g != gg || b != bb {
 				if rows < 2 {
 					return image.Rectangle{}

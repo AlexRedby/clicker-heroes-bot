@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 )
 
@@ -89,7 +90,7 @@ func heroPriceRegion(screen image.Image, button image.Point) image.Rectangle {
 	}
 	bluePixels, samples := 0, 0
 	for x := b.Min.X + w*55/1000; x < b.Min.X+w*130/1000; x += max(1, w/500) {
-		r, g, blue := rgb(screen.At(x, button.Y))
+		r, g, blue := pixels.RGBAt(screen, x, button.Y)
 		if blue > 150 && blue > r+40 && blue >= g-10 && g > 90 {
 			bluePixels++
 		}
@@ -121,7 +122,7 @@ func readHeroLevel(ctx context.Context, screen image.Image, button image.Point) 
 		white := 0
 		if y < region.Max.Y {
 			for x := region.Min.X; x < region.Max.X; x++ {
-				r, g, blue := rgb(screen.At(x, y))
+				r, g, blue := pixels.RGBAt(screen, x, y)
 				if min(r, g, blue) > 180 && max(r, g, blue)-min(r, g, blue) < 55 {
 					white++
 				}

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
@@ -34,7 +35,7 @@ func rubyShopControls(screen image.Image) (rubyShopObservation, bool) {
 	}
 	pixel := func(x, y int) (int, int, int) {
 		p := vision.Rect(screen, image.Rect(x, y, x+1, y+1)).Min
-		return rgb(screen.At(p.X, p.Y))
+		return pixels.RGBAt(screen, p.X, p.Y)
 	}
 	// Template correlation also finds the dimmed Shop X behind the selector.
 	// Require a lit X and the pink facet of the ruby beside the balance.
@@ -107,7 +108,7 @@ func (line shopTextLine) same(before, after image.Image) bool {
 	if before == nil {
 		return false
 	}
-	return sameHUDText(before, after, vision.Rect(before, line.region), line.filter(before.Bounds().Dx() < 1280))
+	return line.filter(before.Bounds().Dx() < 1280).Same(before, after, vision.Rect(before, line.region))
 }
 
 func shopTextLines(chooser, compact bool) ([]shopTextLine, string) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -36,7 +37,7 @@ func dimmedHUD(screen image.Image) bool {
 	area := region.Dx() * region.Dy()
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
-			r, g, b := rgb(screen.At(x, y))
+			r, g, b := pixels.RGBAt(screen, x, y)
 			if r >= 210 {
 				bright++
 				if bright*10 >= area {
@@ -59,7 +60,7 @@ func saveMenu(screen image.Image) bool {
 	}
 	for _, point := range []image.Point{{270, 170}, {1005, 550}} {
 		p := vision.Rect(screen, image.Rect(point.X, point.Y, point.X+1, point.Y+1)).Min
-		r, g, b := rgb(screen.At(p.X, p.Y))
+		r, g, b := pixels.RGBAt(screen, p.X, p.Y)
 		if r < 230 || g < 220 || b < 150 {
 			return false
 		}

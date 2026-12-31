@@ -37,6 +37,18 @@ func TestControlScoreUsesOnlyVisibleArtwork(t *testing.T) {
 	}
 }
 
+func TestControlMaskKeepsFaintAlpha(t *testing.T) {
+	r := image.Rect(-1, 5, 3, 6)
+	src := image.NewRGBA64(r)
+	for x, a := range []uint16{0, 1, 0xfffe, 0xffff} {
+		src.SetRGBA64(r.Min.X+x, r.Min.Y, color.RGBA64{A: a})
+	}
+	mask, visible := controlMask(src)
+	if !visible || !bytes.Equal(mask, []byte{0, 255, 255, 255}) {
+		t.Fatalf("alpha was rounded before masking: %v, visible=%t", mask, visible)
+	}
+}
+
 func TestTemplateScoresOnStridedViewports(t *testing.T) {
 	r := image.Rect(8, -4, 37, 19)
 	art := image.NewRGBA(r.Inset(-5)).SubImage(r).(*image.RGBA)

@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"image/draw"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -32,7 +33,7 @@ func heroHasLockedUpgrade(screen image.Image, button image.Point) (bool, error) 
 	for _, s := range []*image.RGBA{crop, reference} {
 		for y := s.Bounds().Min.Y; y < s.Bounds().Max.Y; y++ {
 			for x := s.Bounds().Min.X; x < s.Bounds().Max.X; x++ {
-				r, g, b := rgb(s.At(x, y))
+				r, g, b := pixels.RGBAt(s, x, y)
 				if max(r, g, b) < 80 {
 					s.Set(x, y, color.Black)
 				}

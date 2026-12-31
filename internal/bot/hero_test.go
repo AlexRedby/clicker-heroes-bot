@@ -102,6 +102,11 @@ func TestNextLockedHero(t *testing.T) {
 	}
 }
 
+func rgb(c color.Color) (int, int, int) {
+	r, g, b, _ := c.RGBA()
+	return int(r >> 8), int(g >> 8), int(b >> 8)
+}
+
 func loadTestImage(t testing.TB, path string) image.Image {
 	t.Helper()
 	f, err := os.Open(path)

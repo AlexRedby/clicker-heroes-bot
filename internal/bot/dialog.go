@@ -3,12 +3,13 @@ package bot
 import (
 	"image"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
 func dialogRGB(screen image.Image, point image.Point) (int, int, int) {
 	pixel := vision.Rect(screen, image.Rectangle{Min: point, Max: point.Add(image.Pt(1, 1))}).Min
-	return rgb(screen.At(pixel.X, pixel.Y))
+	return pixels.RGBAt(screen, pixel.X, pixel.Y)
 }
 
 func dialogButtonLit(screen image.Image, x, y int) bool {

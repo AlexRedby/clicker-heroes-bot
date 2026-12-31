@@ -9,6 +9,8 @@ import (
 	"image"
 	"image/draw"
 
+	"clicker-heroes-bot/internal/pixels"
+
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -113,24 +115,23 @@ func (f Filter) hasInk(mask *image.Gray) bool {
 	return bytes.IndexByte(mask.Pix, ink) >= 0
 }
 
-// HasInk checks whether a complete crop contains any foreground after filtering.
-func (f Filter) HasInk(screen image.Image, r image.Rectangle) bool {
-	if screen == nil || !r.In(screen.Bounds()) {
-		return false
-	}
-	mask, err := f.Mask(screen, r)
-	return err == nil && f.hasInk(mask)
-}
-
-// Same compares the exact masks used by OCR, including any color scaling.
-// A clipped or blank region cannot confirm a previous reading.
+// Same requires a complete, nonempty label. When OCR resizes in color,
+// even a sub-threshold change can affect a stroke. Require identical input
+// in that case and still check for blank text after resizing.
 func (f Filter) Same(before, after image.Image, r image.Rectangle) bool {
 	if before == nil || after == nil || before.Bounds() != after.Bounds() || r.Empty() || !r.In(before.Bounds()) {
+		return false
+	}
+	identical := pixels.Equal(before, after, r)
+	if f.colorSize != (image.Point{}) && !identical {
 		return false
 	}
 	a, err := f.Mask(before, r)
 	if err != nil || !f.hasInk(a) {
 		return false
+	}
+	if identical {
+		return true
 	}
 	b, err := f.Mask(after, r)
 	return err == nil && bytes.Equal(a.Pix, b.Pix)

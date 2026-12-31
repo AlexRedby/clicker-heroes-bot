@@ -2,7 +2,8 @@ package bot
 
 import (
 	"image"
-	"image/color"
+
+	"clicker-heroes-bot/internal/pixels"
 )
 
 func findHeroLevelButton(screen image.Image) (image.Point, bool) {
@@ -58,7 +59,7 @@ func findHeroButtonBands(screen image.Image, enabled bool) []image.Rectangle {
 		blue, samples := 0, 0
 		if y < yEnd {
 			for x := xStart; x < xEnd; x += xStep {
-				r, g, b := rgb(screen.At(x, y))
+				r, g, b := pixels.RGBAt(screen, x, y)
 				if enabled && b > 150 && b > r+40 && b >= g-10 && g > 90 || !enabled && r < 150 && g < 150 && b < 150 {
 					blue++
 				}
@@ -106,7 +107,7 @@ func heroQuantityBarPresent(screen image.Image) bool {
 	b := screen.Bounds()
 	w, h := b.Dx(), b.Dy()
 	for _, x := range []int{100, 410} {
-		r, g, blue := rgb(screen.At(b.Min.X+w*x/1000, b.Min.Y+h*345/1000))
+		r, g, blue := pixels.RGBAt(screen, b.Min.X+w*x/1000, b.Min.Y+h*345/1000)
 		if r < 180 || g < 100 || blue > 100 {
 			return false
 		}
@@ -123,7 +124,7 @@ func heroRowHasLevel(screen image.Image, y int) bool {
 	white, total := 0, 0
 	for row := region.Min.Y; row < region.Max.Y; row += max(1, h/600) {
 		for x := region.Min.X; x < region.Max.X; x += max(1, w/600) {
-			r, g, blue := rgb(screen.At(x, row))
+			r, g, blue := pixels.RGBAt(screen, x, row)
 			if min(r, g, blue) > 180 && max(r, g, blue)-min(r, g, blue) < 55 {
 				white++
 			}
@@ -140,7 +141,7 @@ func heroTabSelected(screen image.Image) bool {
 	gold, samples := 0, 0
 	for y := tab.Min.Y; y < tab.Max.Y; y++ {
 		for x := tab.Min.X; x < tab.Max.X; x++ {
-			r, g, b := rgb(screen.At(x, y))
+			r, g, b := pixels.RGBAt(screen, x, y)
 			if r >= 160 && g >= 100 && g <= 145 && b <= 60 {
 				gold++
 			}
@@ -158,7 +159,7 @@ func heroRowYellow(screen image.Image, y int) bool {
 	yellow, samples := 0, 0
 	for x := bounds.Min.X + w*17/100; x < bounds.Min.X+w*35/100; x += max(1, w/200) {
 		for row := yStart; row < yEnd; row += max(1, h/100) {
-			r, g, b := rgb(screen.At(x, row))
+			r, g, b := pixels.RGBAt(screen, x, row)
 			if r > 150 && g > 110 && r > b+40 && g > b+20 {
 				yellow++
 			}
@@ -181,11 +182,6 @@ func heroScrollbarThumb(screen image.Image) (image.Point, int, bool) {
 	return listScrollbarThumb(screen, 320)
 }
 
-func rgb(c color.Color) (int, int, int) {
-	r, g, b, _ := c.RGBA()
-	return int(r >> 8), int(g >> 8), int(b >> 8)
-}
-
 func absDiff(a, b int) int {
 	if a < b {
 		return b - a
@@ -198,7 +194,7 @@ func heroQuantitySelected(screen image.Image, xPercent int) bool {
 		return false
 	}
 	b := screen.Bounds()
-	r, g, blue := rgb(screen.At(b.Min.X+b.Dx()*(xPercent-25)/1000, b.Min.Y+b.Dy()*345/1000))
+	r, g, blue := pixels.RGBAt(screen, b.Min.X+b.Dx()*(xPercent-25)/1000, b.Min.Y+b.Dy()*345/1000)
 	return r > 180 && g > 90 && g < 190 && blue < 100 && r-g > 50
 }
 
@@ -254,7 +250,7 @@ func heroRowUnowned(screen image.Image, y int) bool {
 	background, total := 0, 0
 	for row := region.Min.Y; row < region.Max.Y; row++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
-			r, g, blue := rgb(screen.At(x, row))
+			r, g, blue := pixels.RGBAt(screen, x, row)
 			if r > 200 && g > 160 && r-blue > 40 && g-blue > 20 {
 				background++
 			}
@@ -291,8 +287,8 @@ func heroRowNameMatches(before, after image.Image, old, current image.Point) boo
 	changed, total := 0, 0
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
-			ar, ag, ab := rgb(before.At(x, y))
-			br, bg, bb := rgb(after.At(x, y+current.Y-old.Y))
+			ar, ag, ab := pixels.RGBAt(before, x, y)
+			br, bg, bb := pixels.RGBAt(after, x, y+current.Y-old.Y)
 			a := min(ar, ag, ab) > 180
 			z := min(br, bg, bb) > 180
 			if a != z {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/achievementgoal"
+	"clicker-heroes-bot/internal/pixels"
 )
 
 type mercenaryQuest struct {
@@ -720,8 +721,8 @@ func mercenaryRegionStable(before, after image.Image, region image.Rectangle, th
 	changed, total := 0, 0
 	for y := region.Min.Y; y < region.Max.Y; y += max(1, b.Dy()/500) {
 		for x := region.Min.X; x < region.Max.X; x += max(1, b.Dx()/800) {
-			r, g, blue := rgb(before.At(x, y))
-			cr, cg, cb := rgb(after.At(x, y))
+			r, g, blue := pixels.RGBAt(before, x, y)
+			cr, cg, cb := pixels.RGBAt(after, x, y)
 			white := min(r, g, blue) > threshold && max(r, g, blue)-min(r, g, blue) < 55
 			currentWhite := min(cr, cg, cb) > threshold && max(cr, cg, cb)-min(cr, cg, cb) < 55
 			if threshold == 0 {

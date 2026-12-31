@@ -288,7 +288,7 @@ func samePoolCount(before, after image.Image, threshold uint8) bool {
 		return false
 	}
 	filter, _ := poolText(before, threshold)
-	if !sameHUDText(before, after, autoClickerCountRegion(before), filter) {
+	if !filter.Same(before, after, autoClickerCountRegion(before)) {
 		return false
 	}
 	// A successful reading already matched the icon in the original frame.

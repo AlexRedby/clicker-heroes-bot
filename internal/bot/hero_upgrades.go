@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -25,7 +26,7 @@ func readHeroUpgradeButton(ctx context.Context, screen image.Image) (image.Point
 	for y := b.Min.Y + h*4/10; y <= lastRow+gap+1; y++ {
 		green, total := 0, 1
 		for x := b.Min.X + w*28/100; y <= lastRow && x < b.Min.X+w*40/100; x += max(1, w/500) {
-			r, g, blue := rgb(screen.At(x, y))
+			r, g, blue := pixels.RGBAt(screen, x, y)
 			if g > 100 && g > r+50 && g > blue+50 {
 				green++
 			}
@@ -80,7 +81,7 @@ type heroFooterContrast struct {
 }
 
 func (s heroFooterContrast) At(x, y int) color.Color {
-	r, g, b := rgb(s.Image.At(x, y))
+	r, g, b := pixels.RGBAt(s.Image, x, y)
 	low, high := min(r, g, b), max(r, g, b)
 	switch {
 	case high < 60:

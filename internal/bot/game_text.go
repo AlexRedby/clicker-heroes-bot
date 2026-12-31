@@ -12,7 +12,6 @@ import (
 
 	"clicker-heroes-bot/internal/ocr"
 	"clicker-heroes-bot/internal/textmask"
-	"clicker-heroes-bot/internal/vision"
 )
 
 // Every crop of a run shares its engine settings. Copy the value when
@@ -72,16 +71,6 @@ func readGameText(ctx context.Context, screen image.Image, region image.Rectangl
 		return "", err
 	}
 	return readTextImage(ctx, input, psm, characters, formats...)
-}
-
-// sameHUDText checks a previously recognized label. Identical pixels need
-// only one mask, which must still contain ink after all resizing. Compact
-// OCR interpolates colors, so even a sub-threshold change invalidates a read.
-func sameHUDText(before, after image.Image, r image.Rectangle, filter textmask.Filter) bool {
-	if vision.SamePixels(before, after, r) {
-		return filter.HasInk(before, r)
-	}
-	return before.Bounds().Dx() >= 1280 && filter.Same(before, after, r)
 }
 
 func readGameNumber(ctx context.Context, screen image.Image, region image.Rectangle, scale, psm int, filter textmask.Filter) (float64, error) {

@@ -3,6 +3,7 @@ package bot
 import (
 	"image"
 
+	"clicker-heroes-bot/internal/pixels"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -22,7 +23,7 @@ func relicJunkDialog(screen image.Image) bool {
 func relicModalCream(screen image.Image) bool {
 	for _, point := range []image.Point{{395, 245}, {885, 245}, {395, 480}, {885, 480}} {
 		r := vision.Rect(screen, image.Rect(point.X, point.Y, point.X+1, point.Y+1)).Min
-		red, green, blue := rgb(screen.At(r.X, r.Y))
+		red, green, blue := pixels.RGBAt(screen, r.X, r.Y)
 		if red < 235 || green < 215 || blue < 160 {
 			return false
 		}

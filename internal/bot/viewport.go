@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/draw"
 	"strings"
+
+	"clicker-heroes-bot/internal/pixels"
 )
 
 // Desktop coordinates are physical pixels on Windows and global points on macOS.
@@ -78,7 +80,7 @@ func compactCrop(screen image.Image, roi image.Rectangle) *image.RGBA {
 }
 
 func viewportCrop(screen image.Image, g viewportGeometry) *image.RGBA {
-	return packViewport(viewportView(screen, g.ROI))
+	return pixels.Packed(viewportView(screen, g.ROI))
 }
 
 // viewportView rebases a validated ROI for read-only recognition.
@@ -90,14 +92,6 @@ func viewportView(screen image.Image, roi image.Rectangle) *image.RGBA {
 		return &image.RGBA{Pix: rgba.Pix[start:end:end], Stride: rgba.Stride, Rect: image.Rectangle{Max: roi.Size()}}
 	}
 	return compactCrop(screen, roi)
-}
-
-func packViewport(view *image.RGBA) *image.RGBA {
-	// GoCV needs adjacent rows. Owned full-width crops already meet that requirement.
-	if view.Stride == 4*view.Bounds().Dx() {
-		return view
-	}
-	return compactCrop(view, view.Bounds())
 }
 
 // Check the full client and centered or bottom-aligned 16:9 layouts against the HUD.

@@ -8,6 +8,8 @@ import (
 	"image/draw"
 	"strings"
 
+	"clicker-heroes-bot/internal/pixels"
+
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -107,10 +109,9 @@ func ascensionUnlockNameMask(screen image.Image, region image.Rectangle) *image.
 	m := image.NewGray(image.Rect(0, 0, region.Dx(), region.Dy()))
 	for y := 0; y < region.Dy(); y++ {
 		for x := 0; x < region.Dx(); x++ {
-			c := screen.At(region.Min.X+x, region.Min.Y+y)
-			r, g, blue := rgb(c)
+			r, g, blue := pixels.RGBAt(screen, region.Min.X+x, region.Min.Y+y)
 			v := uint8(255)
-			if gildPurple(c) || min(r, g, blue) > 180 && max(r, g, blue)-min(r, g, blue) < 55 {
+			if gildPurple(r, g, blue) || min(r, g, blue) > 180 && max(r, g, blue)-min(r, g, blue) < 55 {
 				v = 0
 			}
 			m.SetGray(x, y, color.Gray{Y: v})
