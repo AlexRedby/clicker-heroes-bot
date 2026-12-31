@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/draw"
 
 	"clicker-heroes-bot/internal/vision"
-
-	"gocv.io/x/gocv"
 )
 
 type skillState struct {
@@ -104,71 +101,52 @@ func readSkillStates(ctx context.Context, screen image.Image) ([9]skillState, er
 			return states, err
 		}
 		center := skillButton(screen, i)
-		// A visible clock positively identifies an unlocked skill on cooldown.
-		// Its dimmed artwork changes as cooldown progresses, so do not match it.
-		if skillCooldownVisible(screen, center) {
-			states[i].Known = true
-			if i != 5 && i < 7 {
-				states[i].Active, states[i].Energized = skillGlow(screen, center)
+		// A clock already identifies an unlocked skill. Its dimmed artwork
+		// changes throughout cooldown, so only match a ready strip otherwise.
+		if !skillCooldownVisible(screen, center) {
+			ready, err := skillReadyStrip(screen, center, i)
+			if err != nil {
+				return states, err
 			}
-			continue
-		}
-		// Background clouds can match Super Clicks' narrow ready strip.
-		// Require the button's orange sides before matching its artwork.
-		if !skillButtonVisible(screen, center) {
-			continue
-		}
-		region := image.Rect(center.X-w*17/1000, center.Y-h*29/1000, center.X+w*17/1000, center.Y-h*9/1000).Intersect(b)
-		crop := image.NewRGBA(image.Rect(0, 0, region.Dx(), region.Dy()))
-		draw.Draw(crop, crop.Bounds(), screen, region.Min, draw.Src)
-		// Each sample is the upper strip, excluding cooldown text and outer glow.
-		reference, err := vision.Template(fmt.Sprintf("skills/skill-%02d.png", i+1))
-		if err != nil {
-			return states, err
-		}
-		color, err := gocv.ImageToMatRGB(crop)
-		if err != nil {
-			return states, err
-		}
-		stripColor, err := gocv.ImageToMatRGB(reference)
-		if err != nil {
-			color.Close()
-			return states, err
-		}
-		gray, strip := gocv.NewMat(), gocv.NewMat()
-		err = gocv.CvtColor(stripColor, &strip, gocv.ColorBGRToGray)
-		if err == nil {
-			err = gocv.CvtColor(color, &gray, gocv.ColorBGRToGray)
-		}
-		if err == nil {
-			var score float32
-			score, err = vision.TemplateScore(gray, strip, image.Pt(max(1, w*64/2560), max(1, h*11/1440)))
-			if err == nil {
-				threshold := float32(0.85)
-				// Utility icon strips lose more detail at the game's smaller scales.
-				if i == 7 {
-					threshold = 0.84
-				}
-				if i == 8 {
-					threshold = 0.80
-				}
-				states[i].Known = score >= threshold
+			if !ready {
+				continue
 			}
-		}
-		stripColor.Close()
-		strip.Close()
-		color.Close()
-		gray.Close()
-		if err != nil {
-			return states, fmt.Errorf("recognize skill %d: %w", i+1, err)
-		}
-		if states[i].Known {
 			states[i].Ready = true
-			// Ritual and utility buttons have no ongoing timed buff.
-			if i != 5 && i < 7 {
-				states[i].Active, states[i].Energized = skillGlow(screen, center)
-			}
+		}
+		states[i].Known = true
+		// Ritual and utility buttons have no ongoing timed buff.
+		if i != 5 && i < 7 {
+			states[i].Active, states[i].Energized = skillGlow(screen, center)
 		}
 	}
 	return states, nil
+}
+
+// Background clouds can match Super Clicks' narrow ready strip. Require the
+// orange sides and compare only the artwork above the clock and outer glow.
+func skillReadyStrip(screen image.Image, center image.Point, index int) (bool, error) {
+	if !skillButtonVisible(screen, center) {
+		return false, nil
+	}
+	b := screen.Bounds()
+	w, h := b.Dx(), b.Dy()
+	region := image.Rect(center.X-w*17/1000, center.Y-h*29/1000, center.X+w*17/1000, center.Y-h*9/1000).Intersect(b)
+	reference, err := vision.Template(fmt.Sprintf("skills/skill-%02d.png", index+1))
+	if err != nil {
+		return false, err
+	}
+	size := image.Pt(max(1, w*64/2560), max(1, h*11/1440))
+	score, err := vision.GrayTemplateScore(compactCrop(screen, region), reference, size)
+	if err != nil {
+		return false, fmt.Errorf("recognize skill %d: %w", index+1, err)
+	}
+	// Utility icon strips lose more detail at the game's smaller scales.
+	switch index {
+	case 7:
+		return score >= 0.84, nil
+	case 8:
+		return score >= 0.80, nil
+	default:
+		return score >= 0.85, nil
+	}
 }

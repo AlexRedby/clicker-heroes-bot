@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/draw"
 	"math"
 	"regexp"
 	"strconv"
@@ -12,8 +11,6 @@ import (
 
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
-
-	"gocv.io/x/gocv"
 )
 
 var zoneLabel = regexp.MustCompile(`(?i)[li]v[li]{1,2}\s*([0-9]+)\s*$`)
@@ -30,25 +27,15 @@ func progressionMode(screen image.Image) (known, enabled bool, err error) {
 	w, h := b.Dx(), b.Dy()
 	center := b.Min.Add(image.Pt(w*972/1000, h*290/1000))
 	region := image.Rect(center.X-w*18/1000, center.Y-h*34/1000, center.X+w*18/1000, center.Y+h*34/1000).Intersect(b)
-	crop := image.NewRGBA(image.Rect(0, 0, region.Dx(), region.Dy()))
-	draw.Draw(crop, crop.Bounds(), screen, region.Min, draw.Src)
-	scene, err := gocv.ImageToMatRGB(crop)
-	if err != nil {
-		return false, false, err
-	}
-	defer scene.Close()
+	crop := compactCrop(screen, region)
+	size := image.Pt(max(1, w*48/2560), max(1, h*48/1440))
 	var scores [2]float32
 	for i, name := range []string{"progression/enabled.png", "progression/disabled.png"} {
 		reference, err := vision.Template(name)
 		if err != nil {
 			return false, false, err
 		}
-		icon, err := gocv.ImageToMatRGB(reference)
-		if err != nil {
-			return false, false, fmt.Errorf("convert progression icon: %w", err)
-		}
-		scores[i], err = vision.TemplateScore(scene, icon, image.Pt(max(1, w*48/2560), max(1, h*48/1440)))
-		icon.Close()
+		scores[i], err = vision.TemplateScore(crop, reference, size)
 		if err != nil {
 			return false, false, err
 		}

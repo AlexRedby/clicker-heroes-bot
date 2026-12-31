@@ -10,7 +10,6 @@ import (
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
-	"gocv.io/x/gocv"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -148,12 +147,7 @@ func ancientLevelOne(screen image.Image, point image.Point) (bool, error) {
 			return false, err
 		}
 	}
-	scene, err := gocv.ImageToMatRGB(mask)
-	if err != nil {
-		return false, err
-	}
-	defer scene.Close()
-	score, err := vision.ControlScore(scene, reference, size)
+	score, err := vision.ControlScore(mask, reference, size)
 	return score >= 0.90, err
 }
 

@@ -14,7 +14,6 @@ import (
 	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
-	"gocv.io/x/gocv"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -29,28 +28,17 @@ func mercenaryTemplate(screen image.Image, region image.Rectangle, name string, 
 		return false
 	}
 	region = region.Intersect(screen.Bounds())
-	crop := image.NewRGBA(image.Rect(0, 0, region.Dx(), region.Dy()))
-	draw.Draw(crop, crop.Bounds(), screen, region.Min, draw.Src)
 	source, err := vision.Template(name)
 	if err != nil {
 		return false
 	}
-	scene, err := gocv.ImageToMatRGB(crop)
-	if err != nil {
-		return false
-	}
-	defer scene.Close()
-	icon, err := gocv.ImageToMatRGB(source)
-	if err != nil {
-		return false
-	}
-	defer icon.Close()
+	crop := compactCrop(screen, region)
 	for _, originalSize := range originalSizes {
 		size := image.Pt(max(1, screen.Bounds().Dx()*originalSize.X/2560), max(1, screen.Bounds().Dy()*originalSize.Y/1440))
 		if region.Dx() < size.X || region.Dy() < size.Y {
 			continue
 		}
-		score, err := vision.TemplateScore(scene, icon, size)
+		score, err := vision.TemplateScore(crop, source, size)
 		if err == nil && score >= .87 {
 			return true
 		}

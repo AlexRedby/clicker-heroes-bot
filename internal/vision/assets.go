@@ -7,10 +7,7 @@ import (
 	"image"
 	"image/draw"
 	_ "image/png"
-	"math"
 	"sync"
-
-	"gocv.io/x/gocv"
 )
 
 //go:embed assets/*/*.png assets/orange-fish.png
@@ -37,6 +34,12 @@ func Template(name string) (image.Image, error) {
 		}
 		if err != nil {
 			reference.err = fmt.Errorf("template %s: %w", name, err)
+			return
+		}
+		// Premultiply transparent PNGs once. Keep the cached pixels in Go so
+		// parallel matches never share a mutable OpenCV matrix.
+		if img, ok := reference.image.(*image.NRGBA); ok {
+			reference.image = packedRGBA(img)
 		}
 	})
 	return reference.image, reference.err
@@ -51,19 +54,19 @@ func Rect(screen image.Image, r image.Rectangle) image.Rectangle {
 
 // MatchControl checks the fixed control region with a small rendering margin.
 func MatchControl(screen image.Image, region image.Rectangle, name string) (bool, error) {
-	return matchControl(screen, region, name, image.Point{}, false)
+	return matchControl(screen, region, name, image.Point{}, maskedControl)
 }
 
 // MatchTrimmedControl shrinks the reference by the given capture pixels
 // while keeping the search area fixed.
 func MatchTrimmedControl(screen image.Image, region image.Rectangle, name string, trim image.Point) (bool, error) {
-	return matchControl(screen, region, name, trim, false)
+	return matchControl(screen, region, name, trim, maskedControl)
 }
 
 // MatchSmoothedControl compares an opaque caption and its template after
 // identical smoothing. Markers and other small icons retain full detail.
 func MatchSmoothedControl(screen image.Image, region image.Rectangle, name string) (bool, error) {
-	return matchControl(screen, region, name, image.Point{}, true)
+	return matchControl(screen, region, name, image.Point{}, smoothedControl)
 }
 
 func controlSearch(screen image.Image, r image.Rectangle) image.Rectangle {
@@ -71,9 +74,9 @@ func controlSearch(screen image.Image, r image.Rectangle) image.Rectangle {
 	return r.Inset(-margin).Intersect(screen.Bounds())
 }
 
-func matchControl(screen image.Image, region image.Rectangle, name string, trim image.Point, smooth bool) (bool, error) {
+func matchControl(screen image.Image, region image.Rectangle, name string, trim image.Point, style matchStyle) (bool, error) {
 	r := Rect(screen, region)
-	_, found, err := findControl(screen, controlSearch(screen, r), r.Size().Sub(trim), name, smooth)
+	_, found, err := findControl(screen, controlSearch(screen, r), r.Size().Sub(trim), name, style)
 	return found, err
 }
 
@@ -109,10 +112,10 @@ func ControlUnchanged(before, after image.Image, region image.Rectangle) bool {
 
 // FindControl locates fixed-size artwork within a reference-coordinate region.
 func FindControl(screen image.Image, search image.Rectangle, size image.Point, name string) (image.Rectangle, bool, error) {
-	return findControl(screen, Rect(screen, search).Intersect(screen.Bounds()), Rect(screen, image.Rectangle{Max: size}).Size(), name, false)
+	return findControl(screen, Rect(screen, search).Intersect(screen.Bounds()), Rect(screen, image.Rectangle{Max: size}).Size(), name, maskedControl)
 }
 
-func findControl(screen image.Image, search image.Rectangle, size image.Point, name string, smooth bool) (image.Rectangle, bool, error) {
+func findControl(screen image.Image, search image.Rectangle, size image.Point, name string, style matchStyle) (image.Rectangle, bool, error) {
 	reference, err := Template(name)
 	if err != nil {
 		return image.Rectangle{}, false, err
@@ -122,98 +125,6 @@ func findControl(screen image.Image, search image.Rectangle, size image.Point, n
 	}
 	crop := image.NewRGBA(image.Rect(0, 0, search.Dx(), search.Dy()))
 	draw.Draw(crop, crop.Bounds(), screen, search.Min, draw.Src)
-	scene, err := gocv.ImageToMatRGB(crop)
-	if err != nil {
-		return image.Rectangle{}, false, err
-	}
-	defer scene.Close()
-	score, point, err := matchControlImage(scene, reference, size, smooth)
+	score, point, err := style.locate(crop, reference, size)
 	return image.Rectangle{Min: point.Add(search.Min), Max: point.Add(search.Min).Add(size)}, score >= 0.90, err
-}
-
-// Transparent artwork excludes the changing game location from UI matching.
-func ControlScore(scene gocv.Mat, reference image.Image, size image.Point) (float32, error) {
-	score, _, err := controlMatch(scene, reference, size)
-	return score, err
-}
-
-func controlMatch(scene gocv.Mat, reference image.Image, size image.Point) (float32, image.Point, error) {
-	return matchControlImage(scene, reference, size, false)
-}
-
-func matchControlImage(scene gocv.Mat, reference image.Image, size image.Point, smooth bool) (float32, image.Point, error) {
-	source, err := gocv.ImageToMatRGB(reference)
-	if err != nil {
-		return 0, image.Point{}, err
-	}
-	defer source.Close()
-	b := reference.Bounds()
-	pixels := make([]byte, b.Dx()*b.Dy())
-	transparent, visible := false, 0
-	for y := 0; y < b.Dy(); y++ {
-		for x := 0; x < b.Dx(); x++ {
-			_, _, _, a := reference.At(b.Min.X+x, b.Min.Y+y).RGBA()
-			transparent = transparent || a < 65535
-			if a > 0 {
-				pixels[y*b.Dx()+x] = 255
-				visible++
-			}
-		}
-	}
-	if visible == 0 {
-		return 0, image.Point{}, nil
-	}
-	scaled, mask := gocv.NewMat(), gocv.NewMat()
-	defer scaled.Close()
-	defer mask.Close()
-	if err := gocv.Resize(source, &scaled, size, 0, 0, gocv.InterpolationArea); err != nil {
-		return 0, image.Point{}, err
-	}
-	if smooth && !transparent {
-		for _, m := range []*gocv.Mat{&scene, &scaled} {
-			if err := gocv.Blur(*m, m, image.Pt(3, 3)); err != nil {
-				return 0, image.Point{}, err
-			}
-		}
-	}
-	if transparent {
-		sourceMask, err := gocv.NewMatFromBytes(b.Dy(), b.Dx(), gocv.MatTypeCV8U, pixels)
-		if err != nil {
-			return 0, image.Point{}, err
-		}
-		defer sourceMask.Close()
-		if err = gocv.Resize(sourceMask, &mask, size, 0, 0, gocv.InterpolationNearestNeighbor); err != nil {
-			return 0, image.Point{}, err
-		}
-	}
-	return locateTemplate(scene, scaled, mask)
-}
-
-// TemplateScore matches an already converted opaque template.
-func TemplateScore(scene, source gocv.Mat, size image.Point) (float32, error) {
-	reference, mask := gocv.NewMat(), gocv.NewMat()
-	defer reference.Close()
-	defer mask.Close()
-	if err := gocv.Resize(source, &reference, size, 0, 0, gocv.InterpolationArea); err != nil {
-		return 0, err
-	}
-	return matchTemplate(scene, reference, mask)
-}
-
-func matchTemplate(scene, reference, mask gocv.Mat) (float32, error) {
-	score, _, err := locateTemplate(scene, reference, mask)
-	return score, err
-}
-
-func locateTemplate(scene, reference, mask gocv.Mat) (float32, image.Point, error) {
-	result := gocv.NewMat()
-	defer result.Close()
-	if err := gocv.MatchTemplate(scene, reference, &result, gocv.TmCcoeffNormed, mask); err != nil {
-		return 0, image.Point{}, err
-	}
-	_, score, _, point := gocv.MinMaxLoc(result)
-	if math.IsNaN(float64(score)) || math.IsInf(float64(score), 0) {
-		return 0, image.Point{}, nil
-	}
-	return score, point, nil
 }

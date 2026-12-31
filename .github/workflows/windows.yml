@@ -180,5 +180,10 @@ jobs:
           go test -count=1 -tags customenv
           -run '^Test(ProgressionZoneOCRLabels|MercenaryCancellationStopsOptionalReads|MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
           ./internal/bot
+      - name: Check Hero captions, skill strips and progression controls
+        run: >-
+          go test -count=1 -tags customenv
+          -run '^Test(HeroButtonNativeCaptions|HeroButtonObscuredCaption|HeroLockedUpgradeNativeFrames|ReadSkillStatesRealFixtures|ReadSkillStatesReadyIcons|ProgressionReaderUsesSharedBuffsAndModeOnly)$'
+          ./internal/bot
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision

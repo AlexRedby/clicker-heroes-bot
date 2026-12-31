@@ -121,7 +121,7 @@ func findBauble(color gocv.Mat, bounds image.Rectangle) (*image.Point, error) {
 		return nil, err
 	}
 	patch := image.Pt(16, 16)
-	score, topLeft, err := controlMatch(scene, reference, patch)
+	score, topLeft, err := maskedControl.match(scene, reference, patch)
 	if err != nil || score < 0.88 {
 		return nil, err
 	}

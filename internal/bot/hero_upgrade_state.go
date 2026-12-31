@@ -6,8 +6,6 @@ import (
 	"image/draw"
 
 	"clicker-heroes-bot/internal/vision"
-
-	"gocv.io/x/gocv"
 )
 
 // Level-unavailable upgrades use a dark tile with a fixed border.
@@ -26,8 +24,7 @@ func heroHasLockedUpgrade(screen image.Image, button image.Point) (bool, error) 
 	if region.Dx() < size.X || region.Dy() < size.Y {
 		return false, nil
 	}
-	crop := image.NewRGBA(image.Rect(0, 0, region.Dx(), region.Dy()))
-	draw.Draw(crop, crop.Bounds(), screen, region.Min, draw.Src)
+	crop := compactCrop(screen, region)
 	// Some unavailable tiles retain dim artwork. Collapse those dark pixels
 	// in both images so the shared tile state does not depend on its icon.
 	reference := image.NewRGBA(ref.Bounds())
@@ -42,12 +39,7 @@ func heroHasLockedUpgrade(screen image.Image, button image.Point) (bool, error) 
 			}
 		}
 	}
-	scene, err := gocv.ImageToMatRGB(crop)
-	if err != nil {
-		return false, err
-	}
-	defer scene.Close()
-	score, err := vision.ControlScore(scene, reference, size)
+	score, err := vision.ControlScore(crop, reference, size)
 	// The native Retina Clickstorm tile scores 0.883 after masking dim artwork.
 	return score >= 0.87, err
 }

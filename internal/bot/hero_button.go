@@ -2,11 +2,8 @@ package bot
 
 import (
 	"image"
-	"image/draw"
 
 	"clicker-heroes-bot/internal/vision"
-
-	"gocv.io/x/gocv"
 )
 
 type heroButtonKind uint8
@@ -47,13 +44,7 @@ func heroButtonScores(screen image.Image, button image.Point) ([2]float32, error
 	if region.Empty() {
 		return scores, nil
 	}
-	crop := image.NewRGBA(image.Rect(0, 0, region.Dx(), region.Dy()))
-	draw.Draw(crop, crop.Bounds(), screen, region.Min, draw.Src)
-	scene, err := gocv.ImageToMatRGB(crop)
-	if err != nil {
-		return scores, err
-	}
-	defer scene.Close()
+	crop := compactCrop(screen, region)
 	const largeNativeWidth = 2560
 	// Keep the two native rasterizations: scaling alone cannot recreate the
 	// different antialiasing of captions rendered at 1280 and 2560 pixels.
@@ -79,7 +70,7 @@ func heroButtonScores(screen image.Image, button image.Point) ([2]float32, error
 			if width > region.Dx() || size.Y > region.Dy() {
 				continue
 			}
-			score, err := vision.ControlScore(scene, reference, image.Pt(width, size.Y))
+			score, err := vision.ControlScore(crop, reference, image.Pt(width, size.Y))
 			if err != nil {
 				return scores, err
 			}
