@@ -264,16 +264,26 @@ func TestPipelineResumeInterruptsOldRecognition(t *testing.T) {
 }
 
 func TestPipelineSlowClicksYieldToFinishedReads(t *testing.T) {
+	t.Run("fish at capture boundary", func(t *testing.T) { testSlowClick(t, 250*time.Millisecond, false) })
+	t.Run("skills before fish", func(t *testing.T) { testSlowClick(t, 215*time.Millisecond, true) })
+}
+
+func testSlowClick(t *testing.T, duration time.Duration, withSkills bool) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		f := testPipelineFrame()
-		started, clicked := make(chan struct{}), make(chan struct{})
+		fishStarted, skillsStarted := make(chan struct{}), make(chan struct{})
+		clicked := make(chan struct{})
 		fish := image.Pt(20, 20)
 		collected := errors.New("collected fish")
 		clicks := 0
 		p := newGamePipeline(&pauseControl{}, heroInput{
 			capture: func() (image.Image, error) { return f.image, nil },
 			bind: func(viewportGeometry) heroInput {
-				<-started
+				<-fishStarted
+				if withSkills {
+					<-skillsStarted
+				}
 				return heroInput{
 					monsterClick: func(image.Point) error {
 						clicks++
@@ -281,7 +291,7 @@ func TestPipelineSlowClicksYieldToFinishedReads(t *testing.T) {
 							return errors.New("repeated input before processing the ready observation")
 						}
 						close(clicked)
-						time.Sleep(250 * time.Millisecond)
+						time.Sleep(duration)
 						return nil
 					},
 					click: func(pt image.Point) error {
@@ -294,12 +304,20 @@ func TestPipelineSlowClicksYieldToFinishedReads(t *testing.T) {
 			},
 		}, pipelineReaders{
 			context: func(image.Image) (gameContext, error) { return f.context, nil },
-			pickups: func(image.Image) (vision.Pickups, error) {
-				close(started)
+			skills: func(context.Context, image.Image) ([9]skillState, error) {
+				close(skillsStarted)
 				<-clicked
+				return skillsReady(), nil
+			},
+			pickups: func(image.Image) (vision.Pickups, error) {
+				close(fishStarted)
+				<-clicked
+				if withSkills {
+					time.Sleep(65 * time.Millisecond) // Both results wait behind the same gesture.
+				}
 				return vision.Pickups{Fish: &fish}, nil
 			},
-		}, pipelineOptions{monster: true, monsterPoint: image.Pt(75, 50), clickInterval: 100 * time.Millisecond, fishInterval: time.Second})
+		}, pipelineOptions{skills: withSkills, monster: true, monsterPoint: image.Pt(75, 50), clickInterval: 100 * time.Millisecond, fishInterval: time.Second})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if err := p.run(ctx); !errors.Is(err, collected) || clicks != 1 || p.actions != 1 {

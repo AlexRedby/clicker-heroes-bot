@@ -303,6 +303,15 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				}
 			}
 		}
+		// Choose by action priority even when several reads finished during
+		// one gesture or capture. We are the only receiver, so this snapshot
+		// never waits for a worker or grows as more results arrive.
+		for range len(ready) {
+			out := <-ready
+			if err := p.accept(ctx, out, time.Now()); err != nil {
+				return err
+			}
+		}
 		if p.controls.valid(ctx, p.generation) {
 			now := time.Now()
 			p.plan(now)
