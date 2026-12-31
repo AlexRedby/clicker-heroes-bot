@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -136,7 +137,7 @@ func TestRubyDialogLocalFrames(t *testing.T) {
 		{"tl-fin-shop-back.png", "", ""},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
-			im, err := readPreviewScreenshot(filepath.Join(dir, tc.file))
+			im, err := planfile.ReadScreenshot(filepath.Join(dir, tc.file))
 			if err != nil {
 				t.Fatal(err)
 			}

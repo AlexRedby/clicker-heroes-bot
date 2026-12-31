@@ -115,7 +115,7 @@ func TestAncientRecognitionRetryDoesNotWaitForFish(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
 	p.frame, p.layout = frame, frame.layout
 	pending := &gameAction{ancient: ancientCommand{step: scrollAncients, direction: 1, before: []ancientNameAnchor{{"Argaiv", 80}}}, point: image.Pt(50, 10)}
-	p.ancient = ancientPlanner{plan: &ancientPlan{Plan: ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Argaiv"}}, Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}, active: true, pending: pending, deadline: now.Add(20 * time.Second)}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Argaiv"}}, Rows: []ancientcalc.Purchase{{Name: "Atman"}}}, active: true, pending: pending, deadline: now.Add(20 * time.Second)}
 	failure := observation{kind: ancientAnalysis, frame: frame, err: errors.New("scrollbar obscured")}
 	if err := p.accept(context.Background(), failure, now); err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestAncientRecognitionRetryDoesNotWaitForFish(t *testing.T) {
 	if p.ancient.pending != nil {
 		t.Fatal("scroll confirmation waited for fish")
 	}
-	p.ancient.plan = &ancientPlan{}
+	p.ancient.plan = &ancientcalc.Plan{}
 	p.ancient.pending = pending
 	p.ancient.deadline = now.Add(20 * time.Second)
 	p.plan(now.Add(21 * time.Second))
@@ -424,7 +424,7 @@ func testAncientScrollWithSlowFish(t *testing.T, stalledWheel bool) {
 	}, pipelineOptions{fishInterval: time.Second})
 	p.frame, p.layout = frame, frame.layout
 	p.ancient = ancientPlanner{active: true, selected: -1,
-		plan: &ancientPlan{Plan: ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Argaiv"}}, Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}, done: map[int]bool{}}
+		plan: &ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Argaiv"}}, Rows: []ancientcalc.Purchase{{Name: "Atman"}}}, done: map[int]bool{}}
 	// A previous negative observation has expired, and the new scan cannot finish.
 	old := frame
 	old.at = time.Now().Add(-time.Minute)

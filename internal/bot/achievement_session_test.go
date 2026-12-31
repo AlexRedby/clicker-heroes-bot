@@ -13,6 +13,7 @@ import (
 
 	"clicker-heroes-bot/internal/achievementgoal"
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func newAchievementSessionFixture(t *testing.T) (*achievementSession, ancientcalc.AchievementState) {
@@ -41,7 +42,7 @@ func TestAchievementSessionPersistsBeforePreferenceAndRestarts(t *testing.T) {
 	}
 	checkPersisted := func() {
 		t.Helper()
-		stored, err := readAchievementGoals(s.path)
+		stored, err := planfile.ReadGoals(s.path)
 		if err != nil || !reflect.DeepEqual(stored, s.state) {
 			t.Fatalf("state not persisted: %+v %+v %v", stored, s.state, err)
 		}

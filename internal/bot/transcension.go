@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func previewTranscension(ctx context.Context, savePath, output string, stdout io.Writer) error {
@@ -13,11 +14,11 @@ func previewTranscension(ctx context.Context, savePath, output string, stdout io
 	if err != nil {
 		return err
 	}
-	return writeReadOnlyPreview(ctx, preview, output, stdout, []string{savePath})
+	return planfile.WritePreview(ctx, preview, output, stdout, savePath)
 }
 
 func readTranscensionPreview(ctx context.Context, savePath string) (ancientcalc.TranscensionPreview, error) {
-	exported, err := readPreviewSave(savePath)
+	exported, err := planfile.ReadSave(savePath)
 	if err != nil {
 		return ancientcalc.TranscensionPreview{}, err
 	}
@@ -29,7 +30,7 @@ func previewOutsiders(ctx context.Context, savePath, screenshotPath, output stri
 	if err != nil {
 		return err
 	}
-	screen, err := readPreviewScreenshot(screenshotPath)
+	screen, err := planfile.ReadScreenshot(screenshotPath)
 	if err != nil {
 		return err
 	}
@@ -45,5 +46,5 @@ func previewOutsiders(ctx context.Context, savePath, screenshotPath, output stri
 		return err
 	}
 	advice := reconcileOutsiders(ctx, ui, &preview)
-	return writeReadOnlyPreview(ctx, advice, output, stdout, []string{savePath, screenshotPath})
+	return planfile.WritePreview(ctx, advice, output, stdout, savePath, screenshotPath)
 }

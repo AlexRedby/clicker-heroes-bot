@@ -14,6 +14,60 @@ import (
 	"time"
 )
 
+func TestCommandPreservesSaveThroughSymlinkParent(t *testing.T) {
+	dir := t.TempDir()
+	child := filepath.Join(dir, "exports", "nested")
+	if err := os.MkdirAll(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "current")
+	if err := os.Symlink(child, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// The OS resolves ".." from the directory reached through the link.
+	// Cleaning the spelling first would instead select dir/save.txt.
+	source := filepath.Join(dir, "exports", "save.txt")
+	viaLink := link + "/../save.txt"
+	save := testIntegratedGildSave(t, true)
+	for _, tc := range []struct{ mode, input, flag, output string }{
+		{"ancients-plan", viaLink, "-ancient-plan-out", source},
+		{"transcension-plan", source, "-out", viaLink},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			if err := os.WriteFile(source, save, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd, err := parseTestCommand("-mode", tc.mode, "-save", tc.input, tc.flag, tc.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			if err := cmd.execute(t.Context(), &stdout); err == nil || stdout.Len() != 0 {
+				t.Error("reported success for output pointing at the input")
+			}
+			if got, err := os.ReadFile(source); err != nil || !bytes.Equal(got, save) {
+				t.Error("changed the original save")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "save.txt")); !errors.Is(err, os.ErrNotExist) {
+				t.Error("wrote an unrequested path")
+			}
+		})
+	}
+	cmd, err := parseTestCommand("-mode", "transcension-plan", "-save", source, "-out", link+"/../report.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.execute(t.Context(), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "exports", "report.json")); err != nil || len(data) == 0 {
+		t.Fatalf("report missing from the requested directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "report.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("created a report at the cleaned path")
+	}
+}
+
 func TestCommandScreenshotOCRDeadline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tesseract")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 10\n"), 0700); err != nil {
@@ -71,7 +125,7 @@ func TestCommandRejectsPipeBeforeOpen(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := cmd.runOptions(t.Context(), io.Discard)
+		_, _, err := cmd.prepareRun(t.Context(), io.Discard)
 		done <- err
 	}()
 	select {

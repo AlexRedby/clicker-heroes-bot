@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/transcension"
 )
 
@@ -39,7 +40,7 @@ func TestAscensionFirstRunSaveEvidence(t *testing.T) {
 		{"quick purchase after the first reset", exportResult{ascension: &ancientcalc.AscensionState{SaveHash: "fresh", Transcendent: true, AscensionsThisTranscension: 2, CurrentAscensionID: new(1)}}, false},
 		{"snapshot", exportResult{transcension: &transcension.Snapshot{State: ancientcalc.TranscensionState{SaveHash: "fresh", Transcendent: true}}}, true},
 		{"preview", exportResult{prestige: &first}, true},
-		{"plan", exportResult{plan: &ancientPlan{Transcension: &first}}, true},
+		{"plan", exportResult{plan: &planfile.Ancients{Transcension: &first}}, true},
 		{"later", exportResult{prestige: &later}, false},
 		{"before Transcension", exportResult{prestige: &before}, false},
 		{"unknown", exportResult{}, false},
@@ -334,7 +335,7 @@ func TestFirstAscensionPreemptsIncompleteStartup(t *testing.T) {
 			p.startup = phase
 			p.ascension.relicsChecked = true
 			p.progression.wantAction = true
-			p.ancient.plan = &ancientPlan{}
+			p.ancient.plan = &ancientcalc.Plan{}
 			for _, kind := range []actionKind{buyHero, buyHeroUpgrades, scrollHeroes, castSkill, handleAncient} {
 				p.queue[kind] = gameAction{kind: kind, frame: p.frame}
 			}

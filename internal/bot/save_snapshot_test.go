@@ -43,7 +43,7 @@ func TestAncientHandoffSeesUpdatedReadOnlySave(t *testing.T) {
 		f.context.heroes = true
 		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
 		p.frame, p.layout = f, f.layout
-		p.ancient.plan = &ancientPlan{Plan: ancientcalc.Plan{Souls: "100", Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}}
+		p.ancient.plan = &ancientcalc.Plan{Souls: "100", Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}
 		initial := ancientcalc.AscensionState{Build: ancientcalc.SteamBuild, Ascensions: 101, AscensionsThisTranscension: 2, HeroSouls: "100", CapitalKnown: true}
 		p.save.accept(exportResult{ascension: &initial}, 0, 0)
 		next := initial

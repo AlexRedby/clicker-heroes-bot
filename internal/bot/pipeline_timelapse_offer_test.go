@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 
@@ -95,7 +96,7 @@ func TestTimelapseOfferChooserReplay(t *testing.T) {
 		t.Skip("local Ruby Shop frames unavailable")
 	}
 	requireOCR(t)
-	screen, err := readPreviewScreenshot(filepath.Join(dir, "tl-offer.png"))
+	screen, err := planfile.ReadScreenshot(filepath.Join(dir, "tl-offer.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestTimelapseOfferNativeReplay(t *testing.T) {
 	}, pipelineReaders{context: recognizedGame, window: func() string { return "game" }}, pipelineOptions{timelapse: tl, fishInterval: time.Second})
 	load := func(name string) {
 		t.Helper()
-		raw, err := readPreviewScreenshot(filepath.Join(dir, name+".png"))
+		raw, err := planfile.ReadScreenshot(filepath.Join(dir, name+".png"))
 		if err != nil {
 			t.Fatal(err)
 		}

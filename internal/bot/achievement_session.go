@@ -9,6 +9,7 @@ import (
 
 	"clicker-heroes-bot/internal/achievementgoal"
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 type achievementSession struct {
@@ -26,7 +27,7 @@ func loadAchievementSession(path string) (*achievementSession, error) {
 	if path == "" {
 		return nil, nil
 	}
-	state, err := readAchievementGoals(path)
+	state, err := planfile.ReadGoals(path)
 	if err != nil {
 		return nil, err
 	}

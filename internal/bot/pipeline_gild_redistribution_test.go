@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 func TestGildQueueClosesAndReadsOutcomeWithoutReplayingAncients(t *testing.T) {
@@ -21,7 +23,7 @@ func TestGildQueueClosesAndReadsOutcomeWithoutReplayingAncients(t *testing.T) {
 	}, pipelineReaders{}, pipelineOptions{progression: true, export: &saveExportOptions{dir: t.TempDir(), planOutput: filepath.Join(t.TempDir(), "plan.json")}})
 	p.frame, p.layout = source, source.layout
 	p.export.requested = false
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, finished: true}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, finished: true}
 	oldAncientPlan := p.ancient.plan
 	p.acceptGildSave(exportResult{gilds: &plan, at: now}, source, now)
 	if !p.planGildRedistribution(now) || !p.gildMoving {

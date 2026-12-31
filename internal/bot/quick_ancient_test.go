@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func quickAncientSave(t *testing.T, edit func(map[string]any)) []byte {
@@ -71,6 +74,9 @@ func quickAncientPipeline(t *testing.T, initial []byte) *gamePipeline {
 	if a, ok := p.nextAction(p.frame.at); !ok || a.kind != handleExport || a.export.step != exportOpenMenu {
 		t.Fatal("expected to open settings before the first purchase", a.kind, ok)
 	}
+	if _, err := os.Stat(p.options.export.planOutput); !os.IsNotExist(err) {
+		t.Fatal("unverified credit produced a plan file", err)
+	}
 	return p
 }
 
@@ -81,7 +87,7 @@ func readQuickAncientRefresh(t *testing.T, p *gamePipeline, data []byte) string 
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(opt.dir, "clickerHeroSave-verify.txt")
+	path := filepath.Join(opt.dir, fmt.Sprintf("clickerHeroSave-verify-%d.txt", p.frame.id))
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +114,19 @@ func TestQuickAncientBatchUsesVerifiedExport(t *testing.T) {
 	})
 	path := readQuickAncientRefresh(t, p, updated)
 	plan := p.ancient.plan
-	if p.export.requested || plan == nil || plan.SaveHash != ancientcalc.DecodeSave(t.Context(), updated).SaveHash() || len(plan.Rows) == 0 || plan.Rows[0].Current != "2" {
+	if p.export.requested || plan == nil || !plan.RequiresQuickVerification() || len(plan.Rows) == 0 || plan.Rows[0].Current != "2" {
 		t.Fatal("verified batch did not use the refreshed roster")
+	}
+	data, err := os.ReadFile(p.options.export.planOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report planfile.Ancients
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.SaveHash != ancientcalc.DecodeSave(t.Context(), updated).SaveHash() || !slices.Equal(report.Rows, plan.Rows) {
+		t.Fatal("saved report does not match the verified export and purchase batch")
 	}
 	reserve, err := ancientBudgetValue(plan.Reserve)
 	if err != nil || reserve.RatString() != "98765432101237/10" {
@@ -150,6 +167,9 @@ func TestQuickAncientRejectsChangedExport(t *testing.T) {
 			if _, err := os.Stat(path); err != nil {
 				t.Fatal("rejected export was removed", err)
 			}
+			if _, err := os.Stat(p.options.export.planOutput); !os.IsNotExist(err) {
+				t.Fatal("rejected export produced a plan file", err)
+			}
 		})
 	}
 }
@@ -159,37 +179,51 @@ func TestQuickAncientManualPreviewOnly(t *testing.T) {
 	if err := os.WriteFile(path, quickAncientSave(t, nil), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := calculateAncients(t.Context(), path, "0", 1, false); err != nil {
+	preview, err := parseTestCommand("-mode", "ancients-plan", "-save", path, "-ancient-plan-out", filepath.Join(t.TempDir(), "preview.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := preview.execute(t.Context(), io.Discard); err != nil {
 		t.Fatal("preview was blocked", err)
 	}
 	cmd, err := parseTestCommand("-mode", "run", "-ancients-save", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = cmd.runOptions(t.Context(), io.Discard); err == nil || !strings.Contains(err.Error(), "-export-dir") {
+	if _, batch, err := cmd.prepareRun(t.Context(), io.Discard); err == nil || batch != nil || !strings.Contains(err.Error(), "-export-dir") {
 		t.Fatal("manual post-credit batch lacks a fresh save", err)
 	}
 }
 
 func TestQuickAncientInterruption(t *testing.T) {
-	for _, verified := range []bool{false, true} {
-		name := "during verification"
-		if verified {
-			name = "before first purchase"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, stage := range []string{"during verification", "before first purchase", "report write failed"} {
+		t.Run(stage, func(t *testing.T) {
 			initial := quickAncientSave(t, nil)
 			p := quickAncientPipeline(t, initial)
-			if verified {
+			switch stage {
+			case "before first purchase":
 				readQuickAncientRefresh(t, p, initial)
 				if p.ancient.plan == nil {
 					t.Fatal("unchanged wallet rejected")
 				}
-			} else {
+			case "report write failed":
+				output := p.options.export.planOutput
+				p.options.export.planOutput = t.TempDir()
+				path := readQuickAncientRefresh(t, p, initial)
+				p.options.export.planOutput = output
+				if !p.controls.isPaused() || p.ancient.plan != nil || p.ancient.quickCredit == nil {
+					t.Fatal("failed report did not suspend the credited batch")
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != string(initial) {
+					t.Fatal("failed report did not preserve the verification export", err)
+				}
+			default:
 				p.export.step, p.export.jobFrame = exportReadFile, p.frame.id
 			}
 			old := p.frame
-			p.controls.toggle()
+			if stage != "report write failed" {
+				p.controls.toggle()
+			}
 			p.controls.toggle()
 			p.reset(p.controls.snapshot())
 			p.frame.generation, p.frame.layout = p.generation, p.layout
@@ -199,13 +233,13 @@ func TestQuickAncientInterruption(t *testing.T) {
 			if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: old, err: context.Canceled}, p.frame.at); err != nil {
 				t.Fatal(err)
 			}
-			if !p.export.requested || p.export.purpose != exportAllocationRefresh || p.ancient.plan != nil {
+			if !p.export.requested || p.export.purpose != exportAllocationRefresh || p.ancient.quickCredit == nil || p.ancient.plan != nil {
 				t.Fatal("pause did not revoke queued work and request a fresh verification")
 			}
 			changed := quickAncientSave(t, func(s map[string]any) { s["heroSouls"] = "98765432101236" })
 			readQuickAncientRefresh(t, p, changed)
 			p.plan(p.frame.at)
-			if p.ancient.plan != nil || p.export.requested || p.ancient.refresh || p.controls.isPaused() {
+			if p.ancient.plan != nil || p.ancient.quickCredit != nil || p.export.requested || p.ancient.refresh || p.controls.isPaused() {
 				t.Fatal("pause lost the original credit or started a verification loop")
 			}
 		})

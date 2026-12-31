@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"io"
 	"runtime"
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -73,6 +75,20 @@ type saveExportOptions struct {
 	baselinePath, goalsPath string
 	skillRate               float64
 	beyond8k                bool
+}
+
+func (o saveExportOptions) allocation() planfile.AncientOptions {
+	return planfile.AncientOptions{Reserve: o.reserve, SkillRate: o.skillRate, Beyond8k: o.beyond8k}
+}
+
+// Only a successfully written report can supply a purchase batch. Keep the
+// source path and advisory metadata out of the running controller.
+func (o saveExportOptions) writeAncientPlan(ctx context.Context, report *planfile.Ancients, stdout io.Writer) (*ancientcalc.Plan, error) {
+	if err := report.Write(ctx, o.planOutput, stdout, o.baselinePath, o.goalsPath); err != nil {
+		return nil, err
+	}
+	plan := report.Plan
+	return &plan, nil
 }
 
 type exportStep uint8

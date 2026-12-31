@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/planfile"
 )
 
 // Exercise the public progression bundle through startup/export and back into
@@ -98,7 +100,7 @@ func TestProgressionCycleResumesAllWorkers(t *testing.T) {
 	p.export.deadline = now.Add(30 * time.Second)
 	capture()
 	exported := take(exportAnalysis)
-	accept(observation{kind: exportAnalysis, frame: exported.frame, export: exportResult{plan: &ancientPlan{}}})
+	accept(observation{kind: exportAnalysis, frame: exported.frame, export: exportResult{plan: &planfile.Ancients{}}})
 	p.plan(now)
 	if p.export.requested || p.export.active || !p.ancient.finished || p.controls.isPaused() {
 		t.Fatal("empty fresh plan blocked ordinary automation")

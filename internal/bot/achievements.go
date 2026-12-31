@@ -2,12 +2,12 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 
 	"clicker-heroes-bot/internal/achievementgoal"
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 type achievementPreview struct {
@@ -19,7 +19,7 @@ type achievementPreview struct {
 // Without a goal file, report the whole catalog. A preview never changes the
 // goal file or installs the reported quest preference in the running game.
 func previewAchievements(ctx context.Context, savePath, goalPath, output string, stdout io.Writer) error {
-	exported, err := readPreviewSave(savePath)
+	exported, err := planfile.ReadSave(savePath)
 	if err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func previewAchievements(ctx context.Context, savePath, goalPath, output string,
 			state.Config.Goals = append(state.Config.Goals, goal.ID)
 		}
 	} else {
-		state, err = readAchievementGoals(goalPath)
+		state, err = planfile.ReadGoals(goalPath)
 		if err != nil {
 			return err
 		}
@@ -44,15 +44,7 @@ func previewAchievements(ctx context.Context, savePath, goalPath, output string,
 	if err != nil {
 		return err
 	}
-	return writeReadOnlyPreview(ctx, achievementPreview{PreviewOnly: true, Report: report, NextState: state}, output, stdout, inputs)
-}
-
-func readAchievementGoals(path string) (achievementgoal.State, error) {
-	data, err := readBoundedInput(path, 32<<10, errors.New("achievement state must be a nonempty regular file no larger than 32 KiB"))
-	if err != nil {
-		return achievementgoal.State{}, err
-	}
-	return achievementgoal.ParseState(data)
+	return planfile.WritePreview(ctx, achievementPreview{PreviewOnly: true, Report: report, NextState: state}, output, stdout, inputs...)
 }
 
 // Reuse an already requested export. Otherwise refresh once after collection or combat,

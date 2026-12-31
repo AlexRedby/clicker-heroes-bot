@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func TestViewportNativeGuardAndRelease(t *testing.T) {
@@ -336,7 +338,7 @@ func nativeWindowFrame(t *testing.T, name string) image.Image {
 	if dir == "" {
 		t.Skip("set CH_SCREEN_DIR to replay local macOS window captures")
 	}
-	screen, err := readPreviewScreenshot(filepath.Join(dir, name+".png"))
+	screen, err := planfile.ReadScreenshot(filepath.Join(dir, name+".png"))
 	if err != nil {
 		t.Fatal(err)
 	}

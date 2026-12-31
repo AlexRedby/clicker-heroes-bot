@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -65,7 +66,7 @@ func TestTimelapsePoolNative(t *testing.T) {
 	}
 	requireOCR(t)
 	path := filepath.Join(dir, "offer-durations.png")
-	raw, err := readPreviewScreenshot(path)
+	raw, err := planfile.ReadScreenshot(path)
 	if err != nil {
 		t.Fatal(err)
 	}

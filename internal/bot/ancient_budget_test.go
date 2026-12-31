@@ -39,10 +39,10 @@ func TestAncientArgaivBudgetScreenshot(t *testing.T) {
 				t.Fatal("native Argaiv level OCR", divisor, out.rows)
 			}
 			// The other 21 submissions are represented by their combined guarded cost.
-			plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "8.48693546959918e72", Reserve: "0", Rows: []ancientcalc.Purchase{
+			plan := ancientcalc.Plan{Souls: "8.48693546959918e72", Reserve: "0", Rows: []ancientcalc.Purchase{
 				{Name: "Mammon", Cost: "7484277222087832988824714216195316020614018418425505307133715653553820035"},
 				{Name: "Argaiv", Current: "2.10778207420936e34", Quantity: "1.63071e36", Cost: "1.002658245732111629859313641117261295324449327296749422685307122362310565e72"},
-			}}}
+			}}
 			p := ancientPlanner{plan: &plan, active: true, started: true, selected: -1, done: map[int]bool{0: true}}
 			now := time.Now()
 			p.observe(out, nil, now)
@@ -57,7 +57,7 @@ func TestAncientArgaivBudgetScreenshot(t *testing.T) {
 func TestAncientInsufficientBudgetDiagnostics(t *testing.T) {
 	f := testPipelineFrame()
 	f.context.heroes, f.context.ancients = false, true
-	plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "1.1e72", Reserve: "1e71", Rows: []ancientcalc.Purchase{{ID: 1, Name: "Argaiv", Current: "1e28", Target: "2e28", Quantity: "1e28", Cost: "1.1e72"}}}}
+	plan := ancientcalc.Plan{Souls: "1.1e72", Reserve: "1e71", Rows: []ancientcalc.Purchase{{ID: 1, Name: "Argaiv", Current: "1e28", Target: "2e28", Quantity: "1e28", Cost: "1.1e72"}}}
 	p := ancientPlanner{plan: &plan, active: true, started: true, selected: -1, done: map[int]bool{}}
 	now := time.Now()
 	p.observe(ancientObservation{frame: f, rows: []ancientScreenRow{{"Argaiv", "1.000e28", image.Pt(204, 500)}}}, nil, now)
@@ -92,10 +92,10 @@ func TestAncientRemainingBudgetGuards(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := testPipelineFrame()
 			f.context.heroes, f.context.ancients = false, true
-			plan := ancientPlan{Plan: ancientcalc.Plan{Souls: tc.souls, Reserve: tc.reserve, Rows: []ancientcalc.Purchase{
+			plan := ancientcalc.Plan{Souls: tc.souls, Reserve: tc.reserve, Rows: []ancientcalc.Purchase{
 				{Name: "Atman", Cost: tc.spent},
 				{Name: "Argaiv", Current: "1", Quantity: "1", Cost: tc.cost},
-			}}}
+			}}
 			p := ancientPlanner{plan: &plan, active: true, started: true, selected: -1, done: map[int]bool{0: true}}
 			now := time.Now()
 			p.observe(ancientObservation{frame: f, rows: []ancientScreenRow{{"Argaiv", "1", image.Pt(204, 500)}, {"Atman", "999", image.Pt(204, 800)}}}, nil, now)

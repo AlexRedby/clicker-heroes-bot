@@ -5,6 +5,8 @@ import (
 	"image"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 func TestIncompleteSkillSetupDefersAndReturnsWithoutExport(t *testing.T) {
@@ -12,7 +14,7 @@ func TestIncompleteSkillSetupDefersAndReturnsWithoutExport(t *testing.T) {
 	f := testPipelineFrame()
 	f.at = now
 	f.context.heroes = true
-	plan := &ancientPlan{}
+	plan := &ancientcalc.Plan{}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
 	p.frame, p.layout = f, f.layout
 	p.beginStartup()

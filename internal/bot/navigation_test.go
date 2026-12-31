@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 func TestNavigationCancelsRecognizedOrphanModals(t *testing.T) {
@@ -208,7 +210,7 @@ func TestNavigationCancellationCannotAcknowledgeAncientOK(t *testing.T) {
 	c.window = "game"
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
 	p.frame = gameFrame{id: 2, at: now, image: screen, context: c}
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, active: true, started: true, selected: 0, quantity: "52", deadline: now.Add(-time.Second), done: map[int]bool{}, pending: &gameAction{frame: gameFrame{id: 1}, ancient: ancientCommand{step: confirmAncientQuantity}}}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, active: true, started: true, selected: 0, quantity: "52", deadline: now.Add(-time.Second), done: map[int]bool{}, pending: &gameAction{frame: gameFrame{id: 1}, ancient: ancientCommand{step: confirmAncientQuantity}}}
 	if !p.planNavigation(now) || !p.ancient.blocked || p.ancient.pending != nil {
 		t.Fatal("cancel did not revoke pending OK")
 	}
@@ -223,7 +225,7 @@ func TestNavigationBlockedBatchResumesOrdinaryAnalysis(t *testing.T) {
 	screen := exportFixture(t, "hero-panel-max.png", 1280)
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{context: recognizedGame, window: func() string { return "game" }}, pipelineOptions{heroes: true, skills: true, progression: true, fishInterval: time.Second})
 	p.startupCheck = false
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, blocked: true, started: true}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, blocked: true, started: true}
 	if err := p.capture(context.Background(), time.Now()); err != nil {
 		t.Fatal(err)
 	}

@@ -50,7 +50,7 @@ type pipelineOptions struct {
 
 	ascensionStall                     time.Duration
 	ascensionMinGain, ascensionCapital float64
-	ancientPlan                        *ancientPlan
+	ancientPlan                        *ancientcalc.Plan
 	outsiderBase                       *ancientcalc.TranscensionPreview
 	achievements                       *achievementSession
 	export                             *saveExportOptions
@@ -143,9 +143,6 @@ func newGamePipeline(controls *pauseControl, input heroInput, readers pipelineRe
 	p.resetClickers()
 	p.ancient.plan = options.ancientPlan
 	p.outsiderBase = options.outsiderBase
-	if p.outsiderBase == nil && options.ancientPlan != nil {
-		p.outsiderBase = options.ancientPlan.Transcension
-	}
 	if options.export != nil {
 		purpose := exportAllocation
 		if options.achievements != nil && !options.progression {

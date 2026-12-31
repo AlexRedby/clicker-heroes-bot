@@ -5,6 +5,8 @@ import (
 	"image"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/ancientcalc"
 )
 
 func TestStartupPipelineHandoff(t *testing.T) {
@@ -28,7 +30,7 @@ func TestStartupPipelineHandoff(t *testing.T) {
 	}, pipelineReaders{context: func(image.Image) (gameContext, error) { return c, nil }, heroes: heroReaders{level: readHeroLevel}}, pipelineOptions{heroes: true, progression: true, export: &saveExportOptions{dir: t.TempDir()}, fishInterval: time.Second})
 	p.frame, p.layout = frame, frame.layout
 	p.export.requested = false
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, finished: true}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, finished: true}
 	p.ascension = ascensionPlanner{active: true, step: waitAscensionReset, lastInputFrame: 3}
 	if err := p.accept(ctx, observation{kind: ascensionAnalysis, frame: frame, ascension: ascensionObservation{frame: frame, zone: 1}}, now); err != nil {
 		t.Fatal(err)
@@ -116,7 +118,7 @@ func TestStartupPipelineHandoff(t *testing.T) {
 	p.export.requested = false
 	previous := p.frame
 	previous.id--
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, active: true, pending: &gameAction{kind: handleAncient, frame: previous, ancient: ancientCommand{step: returnAncientHeroes}}}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, active: true, pending: &gameAction{kind: handleAncient, frame: previous, ancient: ancientCommand{step: returnAncientHeroes}}}
 	if err := p.accept(ctx, observation{kind: ancientAnalysis, frame: p.frame, ancient: ancientObservation{frame: p.frame}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +195,7 @@ func TestStartupInitialCaptureWithoutZoneOCR(t *testing.T) {
 
 func TestStartupWithoutExportOrProgression(t *testing.T) {
 	now := time.Now()
-	plan := &ancientPlan{}
+	plan := &ancientcalc.Plan{}
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{ascension: readAscensionObservation}, pipelineOptions{heroes: true, ancientPlan: plan})
 	if !p.startupCheck {
 		t.Fatal("hero setup depends on export/progression flags")

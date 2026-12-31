@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func TestAchievementPreviewCompletionAndInputProtection(t *testing.T) {
@@ -97,7 +98,7 @@ func TestAchievementPreviewCompletionAndInputProtection(t *testing.T) {
 	if err := os.WriteFile(goalsPath, bytes.Repeat([]byte(" "), 32769), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readAchievementGoals(goalsPath); err == nil {
+	if _, err := planfile.ReadGoals(goalsPath); err == nil {
 		t.Fatal("oversized goal input accepted")
 	}
 }

@@ -111,7 +111,7 @@ func soulCapital(bank, invested float64) float64 {
 // Keep the exported total as a floor, including after a planned Ancient batch
 // transfers the same souls from the wallet into Ancients. A fresh save is needed
 // after manual spending or another Ascension/Transcension.
-func ascensionSoulCapital(plan *ancientPlan) (float64, error) {
+func ascensionSoulCapital(plan *ancientcalc.Plan) (float64, error) {
 	total := math.Inf(-1)
 	if plan == nil || plan.Invested == "" {
 		return total, nil

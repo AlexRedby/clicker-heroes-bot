@@ -2,20 +2,20 @@ package bot
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func previewRelics(ctx context.Context, savePath string, output io.Writer) error {
 	if savePath == "" {
 		return errors.New("relics-plan requires -save")
 	}
-	data, err := readBoundedInput(savePath, ancientcalc.MaxSaveInput, errors.New("save must be a regular file of at most 4 MiB"))
+	data, err := planfile.ReadSave(savePath)
 	if err != nil {
 		return err
 	}
@@ -23,9 +23,7 @@ func previewRelics(ctx context.Context, savePath string, output io.Writer) error
 	if err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(output)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(preview)
+	return planfile.WritePreview(ctx, preview, "", output)
 }
 
 var relicBonusNames = map[int]string{

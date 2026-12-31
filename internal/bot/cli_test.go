@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func TestCommandPlanSources(t *testing.T) {
@@ -29,21 +32,21 @@ func TestCommandPlanSources(t *testing.T) {
 		return cmd
 	}
 
-	baseline, err := parse("-mode", "run", "-progression", "-export-dir", dir, "-save", path).runOptions(t.Context(), io.Discard)
+	baseline, prepared, err := parse("-mode", "run", "-progression", "-export-dir", dir, "-save", path).prepareRun(t.Context(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if baseline.ancientPlan != nil || baseline.outsiderBase == nil || math.IsInf(baseline.ascensionCapital, -1) {
+	if prepared != nil || baseline.ancientPlan != nil || baseline.outsiderBase == nil || math.IsInf(baseline.ascensionCapital, -1) {
 		t.Fatal("read-only -save must supply a baseline without installing a batch")
 	}
 	if !baseline.heroes || baseline.export == nil || baseline.export.planOutput != out || baseline.export.reserve != "10%" {
 		t.Fatal("lost progression or export settings")
 	}
-	batch, err := parse("-mode", "run", "-ancients-save", path).runOptions(t.Context(), io.Discard)
+	startup, batch, err := parse("-mode", "run", "-ancients-save", path).prepareRun(t.Context(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.ancientPlan == nil || batch.ancientPlan.SaveHash != baseline.outsiderBase.SaveHash || batch.ascensionCapital != baseline.ascensionCapital {
+	if startup.ancientPlan != nil || batch == nil || batch.SaveHash != baseline.outsiderBase.SaveHash || startup.ascensionCapital != baseline.ascensionCapital || startup.outsiderBase != batch.Transcension {
 		t.Fatal("startup plan and baseline disagree about the same save")
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
@@ -59,11 +62,11 @@ func TestCommandPlanSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var plan ancientPlan
+	var plan planfile.Ancients
 	if err := json.Unmarshal(data, &plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.SaveHash != batch.ancientPlan.SaveHash || !strings.Contains(stdout.String(), "Ancient plan:") {
+	if plan.SaveHash != batch.SaveHash || !strings.Contains(stdout.String(), "Ancient plan:") {
 		t.Fatal("preview did not write the requested plan and summary")
 	}
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, save) {
@@ -84,6 +87,42 @@ func TestCommandCanceledBeforePreview(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("canceled preview created output: %v", err)
+	}
+}
+
+func TestCommandAncientBatchUsesExplicitSource(t *testing.T) {
+	dir := t.TempDir()
+	path, out := filepath.Join(dir, "batch.txt"), filepath.Join(dir, "plan.json")
+	save := testIntegratedGildSave(t, true)
+	if err := os.WriteFile(path, save, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const baselinePath = "../ancientcalc/testdata/prestige-save.txt"
+	baseline, err := readTranscensionPreview(t.Context(), baselinePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := parseTestCommand("-mode", "run", "-save", baselinePath, "-ancients-save", path, "-ancient-plan-out", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, report, err := cmd.prepareRun(t.Context(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.ancientPlan != nil || report == nil || report.SaveHash != ancientcalc.DecodeSave(t.Context(), save).SaveHash() {
+		t.Fatal("startup installed a batch early or used the wrong save")
+	}
+	if opts.outsiderBase == nil || opts.outsiderBase.SaveHash != baseline.SaveHash || report.SaveHash == baseline.SaveHash {
+		t.Fatal("purchase data replaced advice from the read-only save")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if plan, err := cmd.export.writeAncientPlan(ctx, report, io.Discard); !errors.Is(err, context.Canceled) || plan != nil {
+		t.Fatalf("interrupted startup released a purchase batch: %v", err)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interrupted startup wrote output: %v", err)
 	}
 }
 
@@ -114,7 +153,7 @@ func TestCommandRejectsPlanOverRunInputs(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := cmd.runOptions(t.Context(), io.Discard); err == nil || !strings.Contains(err.Error(), "plan output") {
+				if _, _, err := cmd.prepareRun(t.Context(), io.Discard); err == nil || !strings.Contains(err.Error(), "plan output") {
 					t.Fatalf("plan output may overwrite %s: %v", tc.name, err)
 				}
 			}
@@ -125,6 +164,22 @@ func TestCommandRejectsPlanOverRunInputs(t *testing.T) {
 			}
 			check(alias)
 		})
+	}
+}
+
+func TestCommandQuestGoalsNeedNoAncientReport(t *testing.T) {
+	goals, _ := newAchievementSessionFixture(t)
+	dir := t.TempDir()
+	for _, path := range []string{"", dir} {
+		cmd, err := parseTestCommand("-mode", "run", "-mercenaries", "-achievement-goals", goals.path,
+			"-export-dir", dir, "-ancient-plan-out", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts, report, err := cmd.prepareRun(t.Context(), io.Discard)
+		if err != nil || report != nil || opts.achievements == nil || opts.ancientPlan != nil {
+			t.Fatalf("quest-only run depended on Ancient output %q: %v", path, err)
+		}
 	}
 }
 
@@ -139,7 +194,7 @@ func TestCommandRechecksPlanOutputBeforeWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, err := cmd.runOptions(t.Context(), io.Discard)
+	opts, _, err := cmd.prepareRun(t.Context(), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +203,11 @@ func TestCommandRechecksPlanOutputBeforeWrite(t *testing.T) {
 	if err := os.Symlink(path, out); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	plan := ancientPlan{savePath: filepath.Join(dir, "later.txt")}
-	if err := opts.export.writeAncientPlan(plan, io.Discard); err == nil {
+	plan, err := opts.export.allocation().Calculate(t.Context(), ancientcalc.DecodeSave(t.Context(), save), filepath.Join(dir, "later.txt"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch, err := opts.export.writeAncientPlan(t.Context(), &plan, io.Discard); err == nil || batch != nil {
 		t.Fatal("accepted a link to the original save after startup")
 	}
 	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, save) {

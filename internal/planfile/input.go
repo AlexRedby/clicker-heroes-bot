@@ -1,15 +1,15 @@
-package bot
+package planfile
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
 	"errors"
 	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"os"
-	"path/filepath"
 
+	"clicker-heroes-bot/internal/achievementgoal"
 	"clicker-heroes-bot/internal/ancientcalc"
 )
 
@@ -50,14 +50,14 @@ func readBoundedInput(path string, limit int64, invalid error) ([]byte, error) {
 	return data, nil
 }
 
-func readPreviewSave(savePath string) ([]byte, error) {
+func ReadSave(savePath string) ([]byte, error) {
 	if savePath == "" {
 		return nil, errors.New("-save is required")
 	}
 	return readBoundedInput(savePath, ancientcalc.MaxSaveInput, errors.New("save must be a nonempty regular file no larger than 4 MiB"))
 }
 
-func readPreviewScreenshot(path string) (image.Image, error) {
+func ReadScreenshot(path string) (image.Image, error) {
 	data, err := readBoundedInput(path, 32<<20, errors.New("screenshot must be a nonempty regular file no larger than 32 MiB"))
 	if err != nil {
 		return nil, err
@@ -73,70 +73,16 @@ func readPreviewScreenshot(path string) (image.Image, error) {
 	return screen, err
 }
 
-// Resolve both names and compare file identity for relative paths, symlinks
-// and hard links. A new output is valid even when it does not exist yet.
-func outputAliases(output, input string) (bool, error) {
-	target, err := filepath.Abs(output)
+func ReadGoals(path string) (achievementgoal.State, error) {
+	data, err := readBoundedInput(path, 32<<10, errors.New("achievement state must be a nonempty regular file no larger than 32 KiB"))
 	if err != nil {
-		return false, err
+		return achievementgoal.State{}, err
 	}
-	source, err := filepath.Abs(input)
-	if err != nil {
-		return false, err
-	}
-	if target == source {
-		return true, nil
-	}
-	// Stat the names used for I/O. Cleaning ".." across a symlink can
-	// otherwise point at a different file.
-	info, err := os.Stat(input)
-	if err != nil {
-		return false, err
-	}
-	out, err := os.Stat(output)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return os.SameFile(info, out), nil
+	return achievementgoal.ParseState(data)
 }
 
-func writeReadOnlyPreview(ctx context.Context, preview any, output string, stdout io.Writer, inputs []string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(preview, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if output == "" {
-		if stdout == nil {
-			return errors.New("preview output writer is required")
-		}
-		_, err = stdout.Write(data)
-		return err
-	}
-	target, err := filepath.Abs(output)
-	if err != nil {
-		return err
-	}
-	for _, input := range inputs {
-		same, err := outputAliases(target, input)
-		if err != nil {
-			return err
-		}
-		if same {
-			return errors.New("preview output must not overwrite an input file")
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-		return err
-	}
-	return os.WriteFile(target, data, 0644)
+// OpenLog streams the Steam log. Unlike bounded inputs it can be empty or
+// continue growing while it is being read.
+func OpenLog(path string) (*os.File, error) {
+	return openRegularInput(path, 0, errors.New("-timelapse-log requires a regular file"))
 }

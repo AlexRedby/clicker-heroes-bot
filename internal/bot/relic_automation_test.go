@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func relicEquipmentFixture() ancientcalc.RelicSnapshot {
@@ -280,11 +281,11 @@ func TestRelicEquipmentInitialSavePrecedesStartupAndCachedAncients(t *testing.T)
 	p.startupCheck, p.startup = false, startupSave
 	p.frame = gameFrame{id: 2, image: screen, context: c, at: now}
 	p.export = saveExporter{requested: true, active: true, purpose: exportInitial, step: exportReadFile, jobFrame: 2, window: "game"}
-	plan := &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}
-	if err := p.accept(ctx, observation{kind: exportAnalysis, frame: p.frame, export: exportResult{plan: plan, relics: &ancientcalc.RelicPreview{Snapshot: relicEquipmentFixture()}}}, now); err != nil {
+	plan := &ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}
+	if err := p.accept(ctx, observation{kind: exportAnalysis, frame: p.frame, export: exportResult{plan: &planfile.Ancients{Plan: *plan}, relics: &ancientcalc.RelicPreview{Snapshot: relicEquipmentFixture()}}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if !p.relic.active || p.export.requested || p.ancient.plan != plan || p.ascension.relicsChecked {
+	if !p.relic.active || p.export.requested || !reflect.DeepEqual(p.ancient.plan, plan) || p.ascension.relicsChecked {
 		t.Fatal("initial snapshot was lost or requested twice")
 	}
 	p.plan(now.Add(time.Second))
@@ -434,7 +435,7 @@ func TestRelicReturnDeadlineAndResumeRecoverHeroes(t *testing.T) {
 	}
 	p.reset(p.generation + 1)
 	p.startup = startupHeroes
-	p.ancient.plan = &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}
+	p.ancient.plan = &ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}
 	p.frame.generation, p.frame.layout = p.generation, p.layout
 	p.plan(now.Add(time.Second))
 	p.plan(now.Add(2 * time.Second))

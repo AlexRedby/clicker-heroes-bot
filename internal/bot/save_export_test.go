@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -11,12 +12,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/vision"
 
 	xdraw "golang.org/x/image/draw"
@@ -142,7 +145,7 @@ func TestSaveMenuRecognitionAndExclusiveExport(t *testing.T) {
 		default:
 		}
 	}
-	if p.export.requested || p.export.active || p.ancient.plan == nil || p.ancient.plan.savePath != filepath.Join(dir, "clickerHeroSave-new.txt") || p.relicMessage == "" {
+	if p.export.requested || p.export.active || p.ancient.plan == nil || p.relicMessage == "" {
 		t.Fatal("fresh plan not installed")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "clickerHeroSave-new.txt")); !errors.Is(err, os.ErrNotExist) {
@@ -151,17 +154,25 @@ func TestSaveMenuRecognitionAndExclusiveExport(t *testing.T) {
 	if _, err := os.Stat(old); err != nil {
 		t.Fatal("pre-existing export was removed", err)
 	}
-	if p.ancient.plan.Gilds == nil || p.ancient.plan.GildError != "" || p.ancient.plan.Gilds.Cost != "160" || p.ancient.plan.Gilds.Reserve != "1.6" || p.ancient.plan.Gilds.SaveHash != p.ancient.plan.SaveHash {
-		t.Fatalf("fresh plan omitted gild preview: %+v error=%q", p.ancient.plan.Gilds, p.ancient.plan.GildError)
+	report, err := os.ReadFile(filepath.Join(dir, "plan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan planfile.Ancients
+	if err := json.Unmarshal(report, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.SaveHash != ancientcalc.DecodeSave(t.Context(), data).SaveHash() || !reflect.DeepEqual(plan.Plan, *p.ancient.plan) {
+		t.Fatal("fresh export, persisted report and installed batch disagree")
+	}
+	if plan.Gilds == nil || plan.GildError != "" || plan.Gilds.Cost != "160" || plan.Gilds.Reserve != "1.6" || plan.Gilds.SaveHash != plan.SaveHash {
+		t.Fatalf("fresh plan omitted gild preview: %+v error=%q", plan.Gilds, plan.GildError)
 	}
 	if len(steps) != 3 || steps[0] != exportOpenMenu || steps[1] != exportSave || steps[2] != exportCloseMenu {
 		t.Fatalf("click sequence %v", steps)
 	}
 	if p.ascension.highestZone != 110 || p.ascension.wallZone != 110 || p.ascension.latest.frame.id != 0 {
 		t.Fatal("owned Explorer handoff lost boss history or retained current reward")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "plan.json")); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -268,10 +279,14 @@ func TestExportRejectedReceiptPreservesFile(t *testing.T) {
 				p.relic = relicPlanner{active: true, step: relicVerifyEquip, original: relicEquipmentFixture()}
 				result.relics = &ancientcalc.RelicPreview{}
 			case "plan output":
-				result.plan = &ancientPlan{}
+				result.plan = &planfile.Ancients{}
+				p.options.ascensionCapital = 62
 			}
 			if err := p.accept(t.Context(), observation{kind: exportAnalysis, frame: f, export: result}, f.at); err != nil {
 				t.Fatal(err)
+			}
+			if kind == "plan output" && (!p.controls.isPaused() || p.ancient.plan != nil || p.options.ascensionCapital != 62) {
+				t.Fatal("failed report write changed the allocation or let the run continue")
 			}
 			if _, err := os.Stat(path); err != nil {
 				t.Fatal("rejected export was removed", err)
@@ -297,7 +312,7 @@ func TestExportF8CancelsInputAndFileRead(t *testing.T) {
 	// Old observations cannot install a plan after a new generation starts.
 	controls.toggle()
 	p.reset(controls.snapshot())
-	p.accept(context.Background(), observation{kind: exportAnalysis, frame: a.frame, export: exportResult{plan: &ancientPlan{}}}, time.Now())
+	p.accept(context.Background(), observation{kind: exportAnalysis, frame: a.frame, export: exportResult{plan: &planfile.Ancients{}}}, time.Now())
 	if p.ancient.plan != nil {
 		t.Fatal("stale export installed")
 	}
@@ -397,8 +412,11 @@ func TestExportReadWaitsForCompleteSave(t *testing.T) {
 	if writeErr := <-done; writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	if err != nil || result.plan == nil || result.plan.savePath != path {
+	if err != nil || result.plan == nil || result.plan.SaveHash != ancientcalc.DecodeSave(ctx, data).SaveHash() {
 		t.Fatalf("partial export: %v %v", result.plan, err)
+	}
+	if err := result.plan.Write(t.Context(), path, io.Discard); err == nil {
+		t.Fatal("export report lost its source path")
 	}
 }
 
@@ -408,7 +426,7 @@ func TestExportStartsAfterConfirmedAscension(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: &saveExportOptions{dir: t.TempDir()}})
 	p.export.requested = false
 	p.export.purpose = exportRelics
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, finished: true}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, finished: true}
 	p.frame = testPipelineFrame()
 	p.frame.id = 4
 	p.layout = p.frame.layout
@@ -474,7 +492,7 @@ func TestRelicCheckPrecedesAscensionAndRequiresFreshProgress(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{ascension: true, ascensionStall: 3 * time.Minute, ascensionMinGain: .25, ascensionCapital: 62, fishInterval: time.Second, export: &saveExportOptions{dir: t.TempDir()}})
 	p.frame, p.layout = frame, frame.layout
 	p.export.requested = false
-	oldPlan := &ancientPlan{}
+	oldPlan := &ancientcalc.Plan{}
 	p.ancient = ancientPlanner{plan: oldPlan, finished: true}
 	p.ascension = ascensionPlanner{highestZone: 110, wallZone: 110, fullCombatFailed: true, lastObservation: now, lastProgress: now}
 	p.reads.latest[fishAnalysis] = observation{frame: frame}

@@ -49,7 +49,7 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 	ctx = withOCR(ctx, engine)
 	switch c.mode {
 	case "run":
-		options, err := c.runOptions(ctx, stdout)
+		options, startupReport, err := c.prepareRun(ctx, stdout)
 		if err != nil {
 			return err
 		}
@@ -59,8 +59,9 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if options.ancientPlan != nil {
-			if err := c.export.writeAncientPlan(*options.ancientPlan, stdout); err != nil {
+		if startupReport != nil {
+			options.ancientPlan, err = c.export.writeAncientPlan(ctx, startupReport, stdout)
+			if err != nil {
 				return err
 			}
 		}
@@ -68,11 +69,11 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 	case "shot", "click":
 		return c.oneShot(ctx, stdout)
 	case "ancients-plan":
-		plan, err := c.ancientPlan(ctx, c.inputs.save)
+		plan, err := c.export.allocation().Read(ctx, c.inputs.save)
 		if err != nil {
 			return err
 		}
-		return c.export.writeAncientPlan(plan, stdout)
+		return plan.Write(ctx, c.export.planOutput, stdout)
 	case "relics-plan":
 		return previewRelics(ctx, c.inputs.save, stdout)
 	default:

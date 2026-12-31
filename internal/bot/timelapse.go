@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/timelapse"
 )
 
@@ -68,7 +69,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 	var shop *rubyShopObservation
 	inputs := []string{}
 	if in.screenshot != "" {
-		screen, err := readPreviewScreenshot(in.screenshot)
+		screen, err := planfile.ReadScreenshot(in.screenshot)
 		if err != nil {
 			return err
 		}
@@ -78,7 +79,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			if in.save != "" {
 				return errors.New("purchase dialog is not an offer: supply a Ruby Shop or duration chooser screenshot")
 			}
-			return writeReadOnlyPreview(ctx, dialog, output, stdout, []string{in.screenshot})
+			return planfile.WritePreview(ctx, dialog, output, stdout, in.screenshot)
 		} else if !errors.Is(err, errUnrecognizedRubyDialog) {
 			return err
 		}
@@ -97,10 +98,10 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		shop = &ui
 		inputs = append(inputs, in.screenshot)
 		if in.save == "" {
-			return writeReadOnlyPreview(ctx, shop, output, stdout, inputs)
+			return planfile.WritePreview(ctx, shop, output, stdout, inputs...)
 		}
 	}
-	exported, err := readPreviewSave(in.save)
+	exported, err := planfile.ReadSave(in.save)
 	if err != nil {
 		return err
 	}
@@ -130,14 +131,14 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 		}
 	}
 	if in.afterSave != "" {
-		after, err := readPreviewSave(in.afterSave)
+		after, err := planfile.ReadSave(in.afterSave)
 		if err != nil {
 			return err
 		}
 		var result *rubyDialogObservation
 		inputs = append(inputs, in.afterSave)
 		if in.purchaseResult != "" {
-			screen, err := readPreviewScreenshot(in.purchaseResult)
+			screen, err := planfile.ReadScreenshot(in.purchaseResult)
 			if err != nil {
 				return err
 			}
@@ -152,7 +153,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			return err
 		}
 		if in.playerLog != "" {
-			log, err := openRegularInput(in.playerLog, 0, errors.New("-timelapse-log requires a regular file"))
+			log, err := planfile.OpenLog(in.playerLog)
 			if err != nil {
 				return err
 			}
@@ -163,7 +164,7 @@ func previewTimelapse(ctx context.Context, in timelapseInputs, output string, st
 			inputs = append(inputs, in.playerLog)
 		}
 	}
-	return writeReadOnlyPreview(ctx, preview, output, stdout, append(inputs, in.save))
+	return planfile.WritePreview(ctx, preview, output, stdout, append(inputs, in.save)...)
 }
 
 func (p *timelapsePreview) planPreparation(ui rubyShopObservation, pool *timelapse.ClickerPool, budgetErr error) {

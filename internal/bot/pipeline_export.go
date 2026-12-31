@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"time"
 
@@ -136,7 +135,7 @@ func (p *gamePipeline) consumeExport(ctx context.Context, result exportResult, f
 		p.nextFish, p.nextProgression = time.Time{}, time.Time{}
 		return true, nil
 	}
-	return p.installExportPlan(result, verifying, now)
+	return p.installExportPlan(ctx, result, verifying, now)
 }
 
 func (r exportResult) hasQuickAllocation() bool {
@@ -144,13 +143,14 @@ func (r exportResult) hasQuickAllocation() bool {
 		r.plan != nil && r.plan.SaveHash == r.ascension.SaveHash
 }
 
-func (p *gamePipeline) installExportPlan(result exportResult, verified bool, now time.Time) (bool, error) {
+func (p *gamePipeline) installExportPlan(ctx context.Context, result exportResult, verified bool, now time.Time) (bool, error) {
 	initial := p.export.purpose == exportInitial
 	if result.plan == nil && !initial {
 		return false, errors.New("save export returned no Ancient plan")
 	}
-	next := ancientPlanner{plan: result.plan}
-	if result.plan != nil && result.plan.RequiresQuickVerification() {
+	var next ancientPlanner
+	report := result.plan
+	if report != nil && report.RequiresQuickVerification() {
 		// Keep the credited run across F8 until the batch starts. Only
 		// install rows recalculated from an independent matching export.
 		if result.hasQuickAllocation() {
@@ -160,22 +160,23 @@ func (p *gamePipeline) installExportPlan(result exportResult, verified bool, now
 			fmt.Println("Quick Ascension run unavailable, skipping Ancient purchases")
 		}
 		if !verified {
-			next.plan = nil
+			report = nil
 		}
 	}
-	p.options.ascensionCapital = math.Inf(-1)
-	if next.plan != nil {
-		if err := p.options.export.writeAncientPlan(*next.plan, os.Stdout); err != nil {
+	if report != nil {
+		var err error
+		next.plan, err = p.options.export.writeAncientPlan(ctx, report, os.Stdout)
+		if err != nil {
 			p.export.suspend()
 			p.controls.pauseLocked("save export plan output failed: "+err.Error(), false)
 			return false, nil
 		}
-		capital, err := ascensionSoulCapital(next.plan)
-		if err != nil {
-			return false, err
-		}
-		p.options.ascensionCapital = capital
 	}
+	capital, err := ascensionSoulCapital(next.plan)
+	if err != nil {
+		return false, err
+	}
+	p.options.ascensionCapital = capital
 	p.ancient = next
 	if initial {
 		return p.startFromSave(result, now), nil

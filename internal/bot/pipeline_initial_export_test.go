@@ -217,7 +217,7 @@ func TestAncientHandoffPause(t *testing.T) {
 		{name: "empty plan", empty: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan := &ancientPlan{}
+			plan := &ancientcalc.Plan{}
 			if !tc.empty {
 				plan.Rows = []ancientcalc.Purchase{{Name: "Juggernaut"}}
 			}
@@ -289,7 +289,7 @@ func TestAncientHandoffWindowChanges(t *testing.T) {
 			if tc.owned {
 				p.export.before = exportSnapshot{}
 			}
-			p.ancient.plan = &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}}
+			p.ancient.plan = &ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Bhaal"}}}
 			if err := p.capture(t.Context(), f.at); err != nil {
 				t.Fatal(err)
 			}
@@ -589,7 +589,7 @@ func TestAscensionInvalidatesInitialSetupSnapshot(t *testing.T) {
 	p.frame, p.layout, p.startupCheck = f, f.layout, false
 	p.export.requested = false
 	p.startupExported, p.startupSkillsReady = true, true
-	p.ancient = ancientPlanner{plan: &ancientPlan{}, finished: true}
+	p.ancient = ancientPlanner{plan: &ancientcalc.Plan{}, finished: true}
 	p.ascension = ascensionPlanner{active: true, step: waitAscensionReset, lastInputFrame: f.id - 1}
 	if err := p.accept(context.Background(), observation{kind: ascensionAnalysis, frame: f, ascension: ascensionObservation{frame: f, zone: 1}}, f.at); err != nil {
 		t.Fatal(err)

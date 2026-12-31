@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/transcension"
 )
 
@@ -49,7 +50,7 @@ type exportResult struct {
 	transcensionErr     error
 	achievements        *ancientcalc.AchievementState
 	achievementErr      error
-	plan                *ancientPlan
+	plan                *planfile.Ancients
 	gilds               *ancientcalc.GildPlan
 	gildErr             error
 	prestige            *ancientcalc.TranscensionPreview
@@ -177,7 +178,7 @@ func (job exportJob) readAllocation(save *ancientcalc.DecodedSave, path string, 
 			return nil
 		}
 	}
-	value, err := calculateAncientPlan(job.ctx, save, path, job.options, result.prestige)
+	value, err := job.options.allocation().Calculate(job.ctx, save, path, result.prestige)
 	if err != nil {
 		// A valid reset receipt or initial hero setup can be used without a plan.
 		if job.purpose != exportInitial && !prestige {

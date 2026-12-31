@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
-	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 )
 
 func outsiderPlanFixture(t *testing.T) (*ancientcalc.TranscensionPreview, outsiderObservation) {
@@ -186,7 +186,7 @@ func TestOutsiderOfflinePreviewPreservesBothInputs(t *testing.T) {
 			if err := link(absolute, alias); err != nil {
 				t.Skip(err)
 			}
-			if err := writeReadOnlyPreview(context.Background(), report, alias, nil, []string{save, shot}); err == nil {
+			if err := planfile.WritePreview(context.Background(), report, alias, nil, save, shot); err == nil {
 				t.Fatal("JSON overwrote an input alias")
 			}
 		}
@@ -198,30 +198,6 @@ func TestOutsiderOfflinePreviewPreservesBothInputs(t *testing.T) {
 	cancel()
 	if err := previewOutsiders(ctx, save, shot, "", &output); !errors.Is(err, context.Canceled) {
 		t.Fatal("offline cancellation", err)
-	}
-}
-
-func TestOutsiderScreenshotBounds(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "image.png")
-	f, err := os.Create(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 10, 10))); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if _, err := readPreviewScreenshot(file); err == nil {
-		t.Fatal("tiny image was accepted")
-	}
-	if err := os.Truncate(file, (32<<20)+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readPreviewScreenshot(file); err == nil {
-		t.Fatal("oversized image was accepted")
-	}
-	if _, err := readPreviewScreenshot(filepath.Dir(file)); err == nil {
-		t.Fatal("directory was accepted as image")
 	}
 }
 

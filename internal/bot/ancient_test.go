@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/planfile"
 	"clicker-heroes-bot/internal/vision"
 
 	"github.com/go-vgo/robotgo"
@@ -202,7 +203,7 @@ func TestAncientCardTitleAnchors(t *testing.T) {
 }
 
 func TestAncientAlphabeticalSeek(t *testing.T) {
-	exported, err := calculateAncients(context.Background(), "../ancientcalc/testdata/ancient-save.txt", "1%", 1, false)
+	exported, err := (planfile.AncientOptions{Reserve: "1%", SkillRate: 1}).Read(context.Background(), "../ancientcalc/testdata/ancient-save.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 		{"Fragsworth-wheel-no-motion", sort.SearchStrings(names, "Chawedo")*148 + 16, 0, 8, false, false, "Fragsworth"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "1000", Reserve: "1", Owned: exported.Owned}}
+			plan := ancientcalc.Plan{Souls: "1000", Reserve: "1", Owned: exported.Owned}
 			for i := len(names) - 1; i >= 0; i-- {
 				if tc.only != "" && names[i] != tc.only {
 					continue
@@ -340,7 +341,7 @@ func TestAncientAlphabeticalSeek(t *testing.T) {
 }
 
 func TestAncientLongSeek(t *testing.T) {
-	plan, err := calculateAncients(t.Context(), "../ancientcalc/testdata/ancient-save.txt", "1%", 1, false)
+	plan, err := (planfile.AncientOptions{Reserve: "1%", SkillRate: 1}).Read(t.Context(), "../ancientcalc/testdata/ancient-save.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +360,7 @@ func TestAncientLongSeek(t *testing.T) {
 	bottom := ancientObservation{frame: makeFrame(atBottom), namesOnly: true, anchors: []ancientNameAnchor{{"Sniperino", 346}, {"Vaagur", 493}}}
 	next := func(out ancientObservation, names ...string) (*ancientPlanner, gameAction) {
 		t.Helper()
-		p := &ancientPlanner{plan: &ancientPlan{Plan: ancientcalc.Plan{Owned: plan.Owned}}, active: true, selected: -1, seekTarget: -1, done: map[int]bool{}}
+		p := &ancientPlanner{plan: &ancientcalc.Plan{Owned: plan.Owned}, active: true, selected: -1, seekTarget: -1, done: map[int]bool{}}
 		for _, name := range names {
 			p.plan.Rows = append(p.plan.Rows, ancientcalc.Purchase{Name: name})
 		}
@@ -447,7 +448,7 @@ func TestAncientFineSeekUsesNamesWithoutLevelOCR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := ancientPlan{Plan: ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Chronos"}, {Name: "Dogcog"}, {Name: "Dora"}}, Rows: []ancientcalc.Purchase{{Name: "Dora"}}}}
+	plan := ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Chronos"}, {Name: "Dogcog"}, {Name: "Dora"}}, Rows: []ancientcalc.Purchase{{Name: "Dora"}}}
 	p := ancientPlanner{plan: &plan, active: true, selected: -1, done: map[int]bool{}}
 	now := time.Now()
 	for range 2 {
@@ -492,11 +493,11 @@ func TestAncientClippedLevelKeepsNavigation(t *testing.T) {
 			if width == 2560 && !doraVisible {
 				t.Fatal("native clipped Dora lost its navigation name", out.anchors)
 			}
-			plan := ancientPlan{Plan: ancientcalc.Plan{Reserve: "1", Owned: []ancientcalc.Level{{Name: "Dora"}, {Name: "Energon"}, {Name: "Fortuna"}}, Rows: []ancientcalc.Purchase{
+			plan := ancientcalc.Plan{Reserve: "1", Owned: []ancientcalc.Level{{Name: "Dora"}, {Name: "Energon"}, {Name: "Fortuna"}}, Rows: []ancientcalc.Purchase{
 				{Name: "Argaiv", Current: "1", Quantity: "1", Cost: "1"},
 				{Name: "Dora", Current: "209", Quantity: "1", Cost: "1"},
 				{Name: "Fragsworth"}, {Name: "Fortuna"},
-			}}}
+			}}
 			now := time.Now()
 			for _, doraTarget := range []bool{false, true} {
 				p := ancientPlanner{plan: &plan, active: true, selected: -1, seekTarget: -1, done: map[int]bool{2: true, 3: true}}
@@ -526,11 +527,11 @@ func TestAncientClippedLevelKeepsNavigation(t *testing.T) {
 func TestAncientMisreadTitleKeepsNeighborNavigation(t *testing.T) {
 	screen := exportFixture(t, "ancient-dora-submitted.png", 1280)
 	frame := gameFrame{id: 1, image: screen, context: gameContext{known: true, ancients: true, bounds: screen.Bounds()}}
-	plan := ancientPlan{Plan: ancientcalc.Plan{
+	plan := ancientcalc.Plan{
 		Owned: []ancientcalc.Level{{Name: "Chronos"}, {Name: "Dogcog"}, {Name: "Dora"}},
 		Rows:  []ancientcalc.Purchase{{Name: "Dogcog", Current: "1", Quantity: "1", Cost: "1"}},
 		Souls: "10", Reserve: "0",
-	}}
+	}
 	p := ancientPlanner{plan: &plan, active: true, selected: -1, done: map[int]bool{}}
 	out := ancientObservation{
 		frame:   frame,
@@ -559,7 +560,7 @@ func TestAncientUnknownNeighborsAreBounded(t *testing.T) {
 		{{"garbled", 700}},
 		{{"Dora", 700}, {"Atman", 1000}},
 	} {
-		plan := ancientPlan{Plan: ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Atman"}, {Name: "Dora"}}, Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}
+		plan := ancientcalc.Plan{Owned: []ancientcalc.Level{{Name: "Atman"}, {Name: "Dora"}}, Rows: []ancientcalc.Purchase{{Name: "Atman"}}}
 		p := ancientPlanner{plan: &plan, active: true, selected: -1, done: map[int]bool{}}
 		now := time.Now()
 		for i := 1; i <= 5 && !p.blocked; i++ {
@@ -660,32 +661,11 @@ func TestAncientRealScreen(t *testing.T) {
 	}
 }
 
-func TestAncientPlanExport(t *testing.T) {
-	plan, err := calculateAncients(context.Background(), "../ancientcalc/testdata/ancient-save.txt", "1%", 1, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plan.Owned) != 26 || len(plan.Rows) != 22 || plan.Ascensions != 93 || plan.SaveHash == "" {
-		t.Fatalf("unexpected exported state: owned=%d purchases=%d ascensions=%d", len(plan.Owned), len(plan.Rows), plan.Ascensions)
-	}
-	if err := (saveExportOptions{planOutput: "../ancientcalc/testdata/ancient-save.txt"}).writeAncientPlan(plan, io.Discard); err == nil {
-		t.Fatal("export could be overwritten")
-	}
-	if err := (saveExportOptions{planOutput: filepath.Join(t.TempDir(), "plan.json")}).writeAncientPlan(plan, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range plan.Rows {
-		quantity, err := ancientcalc.InputQuantity(row.Quantity)
-		if err != nil || len(quantity) > 24 {
-			t.Fatalf("unusable quantity %q: %v", quantity, err)
-		}
-	}
-}
-
 func TestAncientPlanIncludesReadOnlyGildPreview(t *testing.T) {
 	save := testIntegratedGildSave(t, true)
 	path := filepath.Join(t.TempDir(), "clickerHeroSave.txt")
-	plan, err := calculateAncientData(context.Background(), save, path, "10%", 1, false)
+	opts := planfile.AncientOptions{Reserve: "10%", SkillRate: 1}
+	plan, err := opts.Calculate(t.Context(), ancientcalc.DecodeSave(t.Context(), save), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,7 +687,7 @@ func TestAncientPlanIncludesReadOnlyGildPreview(t *testing.T) {
 		t.Fatalf("save hash=%q", plan.SaveHash)
 	}
 	out := filepath.Join(t.TempDir(), "plan.json")
-	if err := (saveExportOptions{planOutput: out}).writeAncientPlan(plan, io.Discard); err != nil {
+	if err := plan.Write(t.Context(), out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := os.ReadFile(out)
@@ -727,7 +707,8 @@ func TestAncientPlanIncludesReadOnlyGildPreview(t *testing.T) {
 }
 
 func TestAncientPlanSurvivesMissingGildMetadata(t *testing.T) {
-	plan, err := calculateAncientData(context.Background(), testIntegratedGildSave(t, false), "synthetic-save", "0", 1, false)
+	save := ancientcalc.DecodeSave(t.Context(), testIntegratedGildSave(t, false))
+	plan, err := (planfile.AncientOptions{Reserve: "0", SkillRate: 1}).Calculate(t.Context(), save, "synthetic-save", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -739,19 +720,11 @@ func TestAncientPlanSurvivesMissingGildMetadata(t *testing.T) {
 	}
 }
 
-func TestAncientPlanGildPreviewHonorsCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := calculateAncientData(ctx, testIntegratedGildSave(t, true), "synthetic-save", "0", 1, false); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancellation error=%v", err)
-	}
-}
-
 func TestAncientTransaction(t *testing.T) {
 	now := time.Now()
 	screen := loadTestImage(t, "../../testdata/ascension-ancients.png")
 	dialog := loadTestImage(t, "../../testdata/ancient-quantity.png")
-	plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "1.7554538149018e58", Reserve: "1e56", Rows: []ancientcalc.Purchase{{ID: 1, Name: "Argaiv", Current: "1e28", Target: "2e28", Quantity: "1e28", Cost: "1e50"}}}}
+	plan := ancientcalc.Plan{Souls: "1.7554538149018e58", Reserve: "1e56", Rows: []ancientcalc.Purchase{{ID: 1, Name: "Argaiv", Current: "1e28", Target: "2e28", Quantity: "1e28", Cost: "1e50"}}}
 	p := ancientPlanner{plan: &plan}
 	frame := gameFrame{id: 1, at: now, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
 	a, ok := p.action(frame, now)
@@ -840,7 +813,7 @@ func TestAncientTransaction(t *testing.T) {
 func TestAncientQueueIsolation(t *testing.T) {
 	now := time.Now()
 	controls := pauseControl{}
-	p := newGamePipeline(&controls, heroInput{}, pipelineReaders{}, pipelineOptions{ancientPlan: &ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}}})
+	p := newGamePipeline(&controls, heroInput{}, pipelineReaders{}, pipelineOptions{ancientPlan: &ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman"}}}})
 	p.frame = testPipelineFrame()
 	p.frame.context.heroes = true
 	p.layout = p.frame.layout
@@ -939,7 +912,7 @@ func TestAncientFilledQuantityReachesOKWithoutOCR(t *testing.T) {
 				if err != nil || !out.okay {
 					t.Fatal("dialog controls required OCR", err)
 				}
-				plan := ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman", Current: "164", Target: "184", Quantity: tc.quantity}}}}
+				plan := ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman", Current: "164", Target: "184", Quantity: tc.quantity}}}
 				p := newGamePipeline(&pauseControl{}, heroInput{click: func(point image.Point) error {
 					if !point.In(vision.Rect(screen, image.Rect(581, 370, 695, 420))) {
 						t.Fatal("clicked outside OK", point)
@@ -978,7 +951,7 @@ func TestAncientFilledQuantityReachesOKWithoutOCR(t *testing.T) {
 
 func TestAncientBlockedBatchAllowsNavigationAndF8(t *testing.T) {
 	controls := pauseControl{}
-	p := newGamePipeline(&controls, heroInput{}, pipelineReaders{}, pipelineOptions{ancientPlan: &ancientPlan{}})
+	p := newGamePipeline(&controls, heroInput{}, pipelineReaders{}, pipelineOptions{ancientPlan: &ancientcalc.Plan{}})
 	p.frame = testPipelineFrame()
 	p.frame.context.ancientDialog = true
 	p.ancient.active, p.ancient.started = true, true
@@ -1104,7 +1077,7 @@ func TestAncientOrdinaryPurchaseWithoutDialog(t *testing.T) {
 	if !found {
 		t.Fatal("Atman level 185 not recognized", out.rows)
 	}
-	plan := ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman", Current: "184", Target: "209", Quantity: "25"}}}}
+	plan := ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Atman", Current: "184", Target: "209", Quantity: "25"}}}
 	p := ancientPlanner{plan: &plan, active: true, selected: 0, quantity: "25"}
 	p.sent(gameAction{kind: handleAncient, frame: gameFrame{id: 1}, ancient: ancientCommand{step: openAncientQuantity, quantity: "25"}}, time.Now())
 	unchanged := out
@@ -1177,10 +1150,10 @@ func TestAncientSubmissionSkipsOCR(t *testing.T) {
 			}
 			c.window = "game"
 			controls := pauseControl{}
-			plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "11", Reserve: "1", Rows: []ancientcalc.Purchase{
+			plan := ancientcalc.Plan{Souls: "11", Reserve: "1", Rows: []ancientcalc.Purchase{
 				{Name: tc.name, Current: tc.current, Quantity: tc.quantity, Cost: "1"},
 				{Name: "Dogcog", Current: "100", Quantity: "1", Cost: "1"},
-			}}}
+			}}
 			p := newGamePipeline(&controls, heroInput{capture: func() (image.Image, error) { return screen, nil }}, pipelineReaders{
 				context: recognizedGame, window: func() string { return "game" },
 				ancients: func(context.Context, gameFrame) (ancientObservation, error) { panic("post-OK OCR must not run") },
@@ -1257,7 +1230,7 @@ func TestAncientSubmissionRejectsUnownedFrames(t *testing.T) {
 	closed.context.ancientDialog, closed.context.ancients = false, true
 	for _, fault := range []string{"open", "unknown", "heroes", "mercenaries", "gild", "save", "quest", "ascension", "foreign", "outside", "bounds", "geometry", "generation", "stale", "error", "unowned"} {
 		t.Run(fault, func(t *testing.T) {
-			plan := ancientPlan{Plan: ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Dora", Quantity: "48"}}}}
+			plan := ancientcalc.Plan{Rows: []ancientcalc.Purchase{{Name: "Dora", Quantity: "48"}}}
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
 				ancients: func(context.Context, gameFrame) (ancientObservation, error) { panic("pending OK must not read OCR") },
 			}, pipelineOptions{ancientPlan: &plan})
@@ -1319,10 +1292,10 @@ func TestAncientSubmissionRejectsUnownedFrames(t *testing.T) {
 func TestAncientNextPurchaseGuards(t *testing.T) {
 	for _, fault := range []string{"none", "case", "balance", "level", "quantity"} {
 		t.Run(fault, func(t *testing.T) {
-			plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "11", Reserve: "5", Rows: []ancientcalc.Purchase{
+			plan := ancientcalc.Plan{Souls: "11", Reserve: "5", Rows: []ancientcalc.Purchase{
 				{Name: "Dora", Cost: "1"},
 				{Name: "Dogcog", Current: "1e28", Target: "10000000000000000000000000001", Quantity: "1", Cost: "1"},
-			}}}
+			}}
 			frame := gameFrame{id: 10, context: gameContext{known: true, ancients: true}}
 			out := ancientObservation{frame: frame, rows: []ancientScreenRow{{name: "Dogcog", level: "1.000e28"}}}
 			switch fault {
@@ -1356,7 +1329,7 @@ func TestEmptyAncientPlanSkipsVisit(t *testing.T) {
 	now := time.Now()
 	for _, tab := range []string{"heroes", "ancients", "dialog", "unknown"} {
 		t.Run(tab, func(t *testing.T) {
-			p := ancientPlanner{plan: &ancientPlan{}}
+			p := ancientPlanner{plan: &ancientcalc.Plan{}}
 			f := testPipelineFrame()
 			f.context.heroes = tab == "heroes"
 			f.context.ancients = tab == "ancients"

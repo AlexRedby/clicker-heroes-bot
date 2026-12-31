@@ -2,14 +2,10 @@ package bot
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"math/big"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,146 +16,6 @@ import (
 
 	"github.com/go-vgo/robotgo"
 )
-
-type ancientPlan struct {
-	ancientcalc.Plan
-	SaveHash          string                           `json:"saveHash"`
-	CreatedAt         time.Time                        `json:"createdAt"`
-	Gilds             *ancientcalc.GildPlan            `json:"gilds,omitempty"`
-	GildError         string                           `json:"gildError,omitempty"`
-	Transcension      *ancientcalc.TranscensionPreview `json:"transcension,omitempty"`
-	TranscensionError string                           `json:"transcensionError,omitempty"`
-
-	savePath string
-}
-
-func validateAncientSettings(reserve string, skillRate float64) error {
-	if _, err := ancientcalc.Value(strings.TrimSuffix(reserve, "%")); err != nil {
-		return fmt.Errorf("soul reserve: %w", err)
-	}
-	if !(skillRate >= 0 && skillRate <= 1) {
-		return errors.New("-ancient-skill-rate must be between 0 and 1")
-	}
-	return nil
-}
-
-func calculateAncients(ctx context.Context, savePath, reserve string, skillRate float64, beyond8k bool) (ancientPlan, error) {
-	var plan ancientPlan
-	if err := validateAncientSettings(reserve, skillRate); err != nil {
-		return plan, err
-	}
-	invalid := errors.New("exported save must be a nonempty regular file no larger than 4 MiB")
-	save, err := readBoundedInput(savePath, ancientcalc.MaxSaveInput, invalid)
-	if err == invalid {
-		return plan, err
-	}
-	if err != nil {
-		return plan, fmt.Errorf("read exported save: %w", err)
-	}
-	return calculateAncientData(ctx, save, savePath, reserve, skillRate, beyond8k)
-}
-
-func calculateAncientData(ctx context.Context, save []byte, savePath, reserve string, skillRate float64, beyond8k bool) (ancientPlan, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	options := saveExportOptions{reserve: reserve, skillRate: skillRate, beyond8k: beyond8k}
-	return calculateAncientPlan(ctx, ancientcalc.DecodeSave(ctx, save), savePath, options, nil)
-}
-
-func calculateAncientPlan(ctx context.Context, save *ancientcalc.DecodedSave, savePath string, options saveExportOptions, preview *ancientcalc.TranscensionPreview) (ancientPlan, error) {
-	var plan ancientPlan
-	var err error
-	plan.Plan, err = save.Calculate(ctx, options.reserve, options.skillRate, options.beyond8k)
-	if err != nil {
-		return plan, fmt.Errorf("Ancient calculator: %w", err)
-	}
-	// The transfer owner refreshes the wallet after Ancient spending; these
-	// read-only calculations do not reserve each other's budget.
-	gilds, err := save.CalculateGilds(ctx, options.reserve)
-	if ctx.Err() != nil {
-		return plan, ctx.Err()
-	}
-	if err != nil {
-		// Ancient-only exports can still be planned; report unavailable gild metadata.
-		plan.GildError = err.Error()
-	} else {
-		plan.Gilds = &gilds
-	}
-	if preview != nil && preview.SaveHash == save.SaveHash() {
-		plan.Transcension = preview
-	} else {
-		prestige, err := save.PreviewTranscension(ctx)
-		if ctx.Err() != nil {
-			return plan, ctx.Err()
-		}
-		if err != nil {
-			plan.TranscensionError = err.Error()
-		} else {
-			plan.Transcension = &prestige
-		}
-	}
-
-	plan.SaveHash = save.SaveHash()
-	plan.CreatedAt = time.Now().UTC()
-	plan.savePath, err = filepath.Abs(savePath)
-	return plan, err
-}
-
-func (o saveExportOptions) checkPlanOutput(savePath string) error {
-	for _, path := range []string{savePath, o.baselinePath, o.goalsPath} {
-		if path == "" {
-			continue
-		}
-		same, err := outputAliases(o.planOutput, path)
-		// An accepted export may already have been cleaned up.
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if same {
-			return errors.New("plan output must not overwrite an input file")
-		}
-	}
-	return nil
-}
-
-func (o saveExportOptions) writeAncientPlan(plan ancientPlan, stdout io.Writer) error {
-	if err := o.checkPlanOutput(plan.savePath); err != nil {
-		return err
-	}
-	path := o.planOutput
-	data, err := json.MarshalIndent(plan, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "Ancient plan: %d purchases, %s Hero Souls spent, %s remaining\n", len(plan.Rows), plan.Spent, plan.Remaining)
-	for _, a := range plan.Rows {
-		fmt.Fprintf(stdout, "%s: %s -> %s (+%s), cost %s Hero Souls\n", a.Name, a.Current, a.Target, a.Quantity, a.Cost)
-	}
-	if plan.Gilds != nil {
-		g := plan.Gilds
-		fmt.Fprintf(stdout, "Gild redistribution preview: %d gilds to %s, cost %s Hero Souls\n", g.MoveGilds, g.Target.Name, g.Cost)
-		if len(g.Reasons) > 0 {
-			fmt.Fprintln(stdout, "Gild redistribution blocked:", strings.Join(g.Reasons, "; "))
-		}
-	} else if plan.GildError != "" {
-		fmt.Fprintln(stdout, "Gild redistribution preview unavailable:", plan.GildError)
-	}
-	if plan.Transcension != nil {
-		p := plan.Transcension
-		fmt.Fprintf(stdout, "Transcension preview: recommendation=%s, Ancient Souls=%d; informational only\n", p.Recommendation, p.AncientSouls)
-	} else if plan.TranscensionError != "" {
-		fmt.Fprintln(stdout, "Transcension preview unavailable:", plan.TranscensionError)
-	}
-	fmt.Fprintln(stdout, "saved", path)
-	return nil
-}
 
 // A decimal UI value may be rounded or truncated at its last displayed digit.
 func ancientDisplayMatches(display, exact string) bool {
@@ -249,7 +105,7 @@ type ancientCommand struct {
 }
 type ancientPlanner struct {
 	quickCredit                                                                        *ancientcalc.AscensionState
-	plan                                                                               *ancientPlan
+	plan                                                                               *ancientcalc.Plan
 	refresh                                                                            bool
 	active, started, finished, blocked                                                 bool
 	quantityEntered, needFullRead                                                      bool

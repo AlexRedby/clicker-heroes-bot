@@ -33,7 +33,7 @@ func TestNewlySummonedAncientLevelOne(t *testing.T) {
 			}
 		}
 		for _, row := range out.rows {
-			plan := ancientPlan{Plan: ancientcalc.Plan{Souls: "1080000", Reserve: "0", Rows: []ancientcalc.Purchase{{Name: row.name, Current: "1", Quantity: "100", Cost: "5150"}}}}
+			plan := ancientcalc.Plan{Souls: "1080000", Reserve: "0", Rows: []ancientcalc.Purchase{{Name: row.name, Current: "1", Quantity: "100", Cost: "5150"}}}
 			p := ancientPlanner{plan: &plan, active: true, started: true, selected: -1, done: map[int]bool{}}
 			now := time.Now()
 			p.observe(out, nil, now)
