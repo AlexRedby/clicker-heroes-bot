@@ -640,7 +640,7 @@ func TestMercenaryCachedScrollRequiresCurrentThumb(t *testing.T) {
 	if !ok || a.mercenary.step != scrollMercenariesTop || !mercenaryActionStable(a, f) {
 		t.Fatal("expected scroll on the original roster")
 	}
-	p.enqueue(a, f.at)
+	p.enqueue(a)
 	if _, ok := p.nextAction(f.at); ok || !p.mercenary.needsRead(f.context) || p.mercenary.scrollRetried {
 		t.Fatal("movement must invalidate cached coordinates without consuming an input retry")
 	}

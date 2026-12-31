@@ -36,7 +36,7 @@ func (p *gamePipeline) planMonsterAssist(now time.Time) {
 		b := p.frame.context.bounds
 		point, interval = monsterCenter(b), 100*time.Millisecond
 	}
-	p.enqueue(gameAction{kind: clickMonster, frame: p.frame, point: point}, now)
+	p.enqueue(gameAction{kind: clickMonster, frame: p.frame, point: point})
 	p.nextMonster = now.Add(interval)
 }
 

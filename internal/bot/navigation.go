@@ -325,7 +325,7 @@ func (p *gamePipeline) planNavigation(now time.Time) (recovering bool) {
 		}
 		a.point = point
 	}
-	p.enqueue(a, now)
+	p.enqueue(a)
 	return true
 }
 

@@ -428,7 +428,7 @@ func TestFishBeforeHeroDrag(t *testing.T) {
 	p.frame = gameFrame{id: 1, at: now, layout: 1, image: screen, context: gameContext{known: true, heroes: true, bounds: screen.Bounds()}}
 	point := image.Pt(1211, 575)
 	p.fishTarget = &point
-	p.enqueue(gameAction{kind: scrollHeroes, frame: p.frame, point: image.Pt(1172, 1331)}, now)
+	p.enqueue(gameAction{kind: scrollHeroes, frame: p.frame, point: image.Pt(1172, 1331)})
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != collectFish {
 		t.Fatal("fish did not take priority over scrolling")
@@ -436,7 +436,7 @@ func TestFishBeforeHeroDrag(t *testing.T) {
 	p.actionCompleted(actionResult{action: a, acted: true}, now)
 	p.frame.id++
 	p.frame.at = now.Add(time.Second)
-	p.enqueue(gameAction{kind: scrollHeroes, frame: p.frame, point: image.Pt(1172, 1331)}, p.frame.at)
+	p.enqueue(gameAction{kind: scrollHeroes, frame: p.frame, point: image.Pt(1172, 1331)})
 	if a, ok := p.nextAction(p.frame.at); !ok || a.kind != scrollHeroes {
 		t.Fatal("scroll waited for a post-click fish scan")
 	}

@@ -52,7 +52,7 @@ func TestAutoClickerSharedPipeline(t *testing.T) {
 	}
 	// An open settings/quantity dialog suppresses all placement.
 	p.frame.context.saveMenu = true
-	p.enqueue(next, p.frame.at)
+	p.enqueue(next)
 	if _, ok := p.nextAction(p.frame.at); ok {
 		t.Fatal("placement reached menu")
 	}
@@ -320,7 +320,7 @@ func TestAutoClickerPeriodicPoolRecovery(t *testing.T) {
 		t.Fatal("free clicker restoration was not queued", a, ok)
 	}
 	p.frame.context.saveMenu = true
-	p.enqueue(a, f.at)
+	p.enqueue(a)
 	if _, ok := p.nextAction(f.at); ok {
 		t.Fatal("restoration reached covering menu")
 	}
@@ -568,7 +568,7 @@ func TestAutoClickerReserveRevalidatesQueuedPlacements(t *testing.T) {
 			if !ok {
 				t.Fatal("ordinary assignment was not planned", target, available)
 			}
-			p.enqueue(gameAction{kind: placeOwnedClicker, frame: f, point: point, clicker: a}, f.at)
+			p.enqueue(gameAction{kind: placeOwnedClicker, frame: f, point: point, clicker: a})
 			p.clickers.beginIdlePreparation(f)
 			if _, ok := p.clickers.command(f, pool, target, point); ok != (available > 1) {
 				t.Fatal("newly planned input did not honor the reserve", target, available, ok)

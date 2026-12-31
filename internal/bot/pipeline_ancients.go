@@ -60,7 +60,7 @@ func (p *gamePipeline) planAncients(now time.Time) bool {
 		return p.planNavigation(now)
 	}
 	if action, ok := p.ancient.action(p.frame, now); ok {
-		p.enqueue(action, now)
+		p.enqueue(action)
 	}
 	return !p.ancient.blocked
 }

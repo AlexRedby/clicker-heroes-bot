@@ -226,7 +226,7 @@ func TestStartupVisitsHeroesWithoutInputThroughModal(t *testing.T) {
 		t.Fatal("startup did not return to Heroes", a, ok)
 	}
 	p.frame.context.ancientDialog = true
-	p.enqueue(a, now)
+	p.enqueue(a)
 	if _, ok := p.nextAction(now); ok {
 		t.Fatal("Heroes tab clicked through a modal")
 	}

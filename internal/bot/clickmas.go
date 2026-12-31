@@ -34,7 +34,7 @@ func (p *gamePipeline) treeAction(now time.Time) (gameAction, bool) {
 		return gameAction{}, false
 	}
 	p.nextMonster = now.Add(100 * time.Millisecond)
-	return gameAction{kind: clickTree, frame: p.frame, point: monsterCenter(p.frame.context.bounds), queuedAt: now}, true
+	return gameAction{kind: clickTree, frame: p.frame, point: monsterCenter(p.frame.context.bounds), queuedAt: time.Now()}, true
 }
 
 // The ribbon and box are opaque. The playfield around the edges varies by zone.
@@ -115,7 +115,7 @@ func (p *gamePipeline) planPresents(now time.Time) bool {
 		r := vision.Rect(p.frame.image, clickmasPresentRegion)
 		point = r.Min.Add(r.Size().Div(2))
 	}
-	p.enqueue(gameAction{kind: collectPresents, frame: p.frame, point: point}, now)
+	p.enqueue(gameAction{kind: collectPresents, frame: p.frame, point: point})
 	return true
 }
 

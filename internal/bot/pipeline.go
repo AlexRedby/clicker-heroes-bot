@@ -328,7 +328,7 @@ func (p *gamePipeline) plan(now time.Time) {
 	if p.awaitingFrame || p.treeActive || now.Before(p.settleUntil) {
 		return
 	}
-	if p.planTimelapseOffer(now) {
+	if p.planTimelapseOffer() {
 		return
 	}
 	delete(p.queue, collectPresents)
@@ -404,15 +404,15 @@ func (p *gamePipeline) plan(now time.Time) {
 	}
 	if p.options.skills {
 		if key := p.skill.nextKey(p.reads.latest[skillAnalysis].skills, p.reads.latest[skillAnalysis].frame.id, now); key > 0 {
-			p.enqueue(gameAction{kind: castSkill, frame: p.reads.latest[skillAnalysis].frame, key: key, skills: p.reads.latest[skillAnalysis].skills}, now)
+			p.enqueue(gameAction{kind: castSkill, frame: p.reads.latest[skillAnalysis].frame, key: key, skills: p.reads.latest[skillAnalysis].skills})
 		}
 	}
 	if p.options.progression && p.progression.wantAction && p.progression.pending == nil && now.After(p.progression.nextAttempt) {
-		p.enqueue(gameAction{kind: enableProgression, frame: p.reads.latest[progressionAnalysis].frame, progression: p.reads.latest[progressionAnalysis].progression}, now)
+		p.enqueue(gameAction{kind: enableProgression, frame: p.reads.latest[progressionAnalysis].frame, progression: p.reads.latest[progressionAnalysis].progression})
 	}
 	if p.options.heroes && p.frame.context.heroes && !p.mercenary.active && p.mercenary.pending == nil {
 		if action, ok := p.hero.action(now); ok {
-			p.enqueue(action, now)
+			p.enqueue(action)
 		}
 	}
 	p.planMonsterAssist(now)
@@ -423,6 +423,6 @@ func (p *gamePipeline) planMercenary(now time.Time) {
 		return
 	}
 	if action, ok := p.mercenary.action(now); ok {
-		p.enqueue(action, now)
+		p.enqueue(action)
 	}
 }

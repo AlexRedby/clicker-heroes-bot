@@ -32,13 +32,16 @@ const (
 	clickMonster
 )
 
-func (p *gamePipeline) enqueue(action gameAction, now time.Time) {
-	if old, ok := p.queue[action.kind]; ok && old.frame.id > action.frame.id {
-		return
-	}
-	action.queuedAt = now
+// Stamp the queue on insertion, after any recognition or planning work.
+// A newer frame can update a waiting command without restarting its wait.
+func (p *gamePipeline) enqueue(action gameAction) {
 	if old, ok := p.queue[action.kind]; ok {
+		if old.frame.id > action.frame.id {
+			return
+		}
 		action.queuedAt = old.queuedAt
+	} else if p.metrics != nil {
+		action.queuedAt = time.Now()
 	}
 	p.queue[action.kind] = action
 }
@@ -55,7 +58,7 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 			return gameAction{}, false
 		}
 	}
-	p.queuePickup(now)
+	p.queuePickup()
 	for kind := collectFish; kind <= clickMonster; kind++ {
 		a, ok := p.queue[kind]
 		if !ok {
@@ -74,14 +77,14 @@ func (p *gamePipeline) nextAction(now time.Time) (gameAction, bool) {
 	return gameAction{}, false
 }
 
-func (p *gamePipeline) queuePickup(now time.Time) {
+func (p *gamePipeline) queuePickup() {
 	// Collect the fish first because opening the bauble starts a timed event.
 	target := p.fishTarget
 	if target == nil {
 		target = p.baubleTarget
 	}
 	if target != nil && p.frame.id > p.fishAfter && gameScreenVisible(p.frame.context) {
-		p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: *target, bauble: p.fishTarget == nil}, now)
+		p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: *target, bauble: p.fishTarget == nil})
 	} else {
 		delete(p.queue, collectFish)
 	}

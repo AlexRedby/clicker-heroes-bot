@@ -94,7 +94,7 @@ func (p *gamePipeline) planGildRedistribution(now time.Time) bool {
 			a.point, a.target = thumb, image.Pt(thumb.X, cmd.frame.context.bounds.Max.Y-1)
 		}
 	}
-	p.enqueue(a, now)
+	p.enqueue(a)
 	return true
 }
 

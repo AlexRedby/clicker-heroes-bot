@@ -29,7 +29,7 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 				out.found = true
 				out.hero.found = true
 				p.reads.latest[heroAnalysis] = out
-				p.enqueue(gameAction{kind: buyHero, frame: f}, now)
+				p.enqueue(gameAction{kind: buyHero, frame: f})
 			case "passive":
 				p.startupPassive = true
 			case "pending":
@@ -37,9 +37,9 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 			case "scroll":
 				out.hero.startupScroll = image.Pt(1, 2)
 				p.reads.latest[heroAnalysis] = out
-				p.enqueue(gameAction{kind: scrollHeroes, frame: f}, now)
+				p.enqueue(gameAction{kind: scrollHeroes, frame: f})
 			case "quantity":
-				p.enqueue(gameAction{kind: selectQuantity, frame: f}, now)
+				p.enqueue(gameAction{kind: selectQuantity, frame: f})
 			case "failed":
 				out.frame.id++
 				out.err = errors.New("unreadable hero")
@@ -56,7 +56,7 @@ func TestStartupSeedClicksWhenHeroWorkUnavailable(t *testing.T) {
 				p.frame.context.saveMenu = true
 			}
 			// Revalidate previously queued seed clicks against the current observation.
-			p.enqueue(gameAction{kind: clickMonster, frame: f}, now)
+			p.enqueue(gameAction{kind: clickMonster, frame: f})
 			p.planStartup(now)
 			if name == "affordable" || name == "scroll" || name == "quantity" {
 				if p.monsterAssistReady() {

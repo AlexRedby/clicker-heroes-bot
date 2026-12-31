@@ -156,7 +156,7 @@ func TestPrestigeQueueModalAndRecoveredReset(t *testing.T) {
 		t.Fatal("missing Yes accepted")
 	}
 	p.frame.image = screen
-	p.enqueue(a, now)
+	p.enqueue(a)
 	selected, ok := p.nextAction(now)
 	if !ok || selected.kind != handleTranscension {
 		t.Fatal("owned modal cancelled or deadlocked", selected, ok)

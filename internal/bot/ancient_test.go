@@ -817,8 +817,8 @@ func TestAncientQueueIsolation(t *testing.T) {
 	p.frame = testPipelineFrame()
 	p.frame.context.heroes = true
 	p.layout = p.frame.layout
-	p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: image.Pt(1, 1)}, now)
-	p.enqueue(gameAction{kind: castSkill, frame: p.frame}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: image.Pt(1, 1)})
+	p.enqueue(gameAction{kind: castSkill, frame: p.frame})
 	p.plan(now)
 	a, ok := p.nextAction(now)
 	if !ok || a.kind != handleAncient || a.ancient.step != visitAncients {
@@ -828,7 +828,7 @@ func TestAncientQueueIsolation(t *testing.T) {
 	if len(p.queue) != 0 || p.ancient.pending == nil {
 		t.Fatal("queued input survived transition")
 	}
-	p.enqueue(a, now)
+	p.enqueue(a)
 	if _, ok := p.nextAction(now); ok {
 		t.Fatal("input repeated before observation")
 	}
@@ -845,7 +845,7 @@ func TestAncientQueueIsolation(t *testing.T) {
 	q.frame = testPipelineFrame()
 	q.frame.context.ancientDialog = true
 	q.layout = q.frame.layout
-	q.enqueue(gameAction{kind: collectFish, frame: q.frame}, now)
+	q.enqueue(gameAction{kind: collectFish, frame: q.frame})
 	if _, ok := q.nextAction(now); ok {
 		t.Fatal("manual dialog received background input")
 	}

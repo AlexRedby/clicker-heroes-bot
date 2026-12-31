@@ -58,7 +58,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 	}
 	if p.startupCheck || !bootstrapHeroes(p.frame.context) {
 		if p.startupCheck && gameScreenVisible(p.frame.context) && !p.frame.context.heroes {
-			p.enqueue(gameAction{kind: visitHeroes, frame: p.frame, point: ancientTabPoint(p.frame.image, true)}, now)
+			p.enqueue(gameAction{kind: visitHeroes, frame: p.frame, point: ancientTabPoint(p.frame.image, true)})
 		}
 		return true
 	}
@@ -78,14 +78,14 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 			return true
 		}
 		if p.options.progression && !progress.progression.Enabled && p.progression.pending == nil && !now.Before(p.progression.nextAttempt) {
-			p.enqueue(gameAction{kind: enableProgression, frame: progress.frame, progression: progress.progression}, now)
+			p.enqueue(gameAction{kind: enableProgression, frame: progress.frame, progression: progress.progression})
 		}
 	}
 	p.planMonsterAssist(now)
 	switch p.startup {
 	case startupHeroes:
 		if action, ok := p.hero.action(now); ok {
-			p.enqueue(action, now)
+			p.enqueue(action)
 		}
 	case startupUpgrades:
 		if p.clickers.pending != nil && p.clickers.pending.target == autoClickerUpgrades {
@@ -97,11 +97,11 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 			return true
 		}
 		if out.found && !p.startupSkillsReady && !now.Before(p.nextUpgrades) {
-			p.enqueue(gameAction{kind: buyHeroUpgrades, frame: out.frame, point: out.point}, now)
+			p.enqueue(gameAction{kind: buyHeroUpgrades, frame: out.frame, point: out.point})
 		} else if out.upgradesKnown {
 			p.finishStartupUpgradePass(now)
 		} else if action, ok := p.hero.action(now); ok {
-			p.enqueue(action, now)
+			p.enqueue(action)
 		} else {
 			p.hero.latest = heroObservation{}
 			p.reads.latest[heroAnalysis] = observation{}

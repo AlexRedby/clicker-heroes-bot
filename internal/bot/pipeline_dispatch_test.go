@@ -4,8 +4,37 @@ import (
 	"context"
 	"image"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestPipelineStatsQueueStartsAfterPlanning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{
+			stats: true, monster: true, clickInterval: time.Millisecond,
+		})
+		p.frame = testPipelineFrame()
+		planning := time.Now()
+		time.Sleep(100 * time.Millisecond)
+		queued := time.Now()
+		p.planMonsterAssist(planning)
+		time.Sleep(20 * time.Millisecond)
+		p.frame.id++
+		p.planMonsterAssist(time.Now())
+		a := p.queue[clickMonster]
+		if a.frame.id != p.frame.id || a.queuedAt != queued {
+			t.Errorf("replacement has frame %d and wait %v, want latest frame and 20ms", a.frame.id, time.Since(a.queuedAt))
+		}
+		// Tree input goes straight to dispatch, without a map entry.
+		p.treeActive = true
+		p.nextCapture = time.Now().Add(time.Second)
+		p.nextMonster = time.Time{}
+		tree, ok := p.nextAction(planning)
+		if !ok || tree.kind != clickTree || tree.queuedAt != time.Now() {
+			t.Errorf("direct dispatch measured planning as a wait: %v", time.Since(tree.queuedAt))
+		}
+	})
+}
 
 func TestSkillExpiryIndependentOfPickups(t *testing.T) {
 	for _, tc := range []struct {
@@ -129,7 +158,7 @@ func TestExpiredAscensionConfirmationRequestsFreshRead(t *testing.T) {
 		active: true, step: confirmAscension, latest: ascensionObservation{frame: old},
 		nextRead: now.Add(time.Second), deadline: now.Add(10 * time.Second),
 	}
-	p.enqueue(gameAction{kind: handleAscension, frame: old, ascension: confirmAscension}, old.at)
+	p.enqueue(gameAction{kind: handleAscension, frame: old, ascension: confirmAscension})
 	if _, ok := p.nextAction(now); ok {
 		t.Fatal("sent a stale confirmation")
 	}

@@ -91,7 +91,7 @@ func TestGildQueueRejectsOldGenerationAndLeavesUnexpectedDialogsToNavigation(t *
 	p.acceptGildSave(exportResult{gilds: &plan, at: now}, source, now)
 	p.gildMoving = true
 	cmd := gildRedistributionCommand{action: gildScrollHeroes, frame: source, point: image.Pt(700, 1000), saveHash: plan.SaveHash}
-	p.enqueue(gameAction{kind: handleGildRedistribution, frame: source, gildMove: cmd}, now)
+	p.enqueue(gameAction{kind: handleGildRedistribution, frame: source, gildMove: cmd})
 	p.generation++
 	if _, ok := p.nextAction(now); ok {
 		t.Fatal("old generation survived the gild queue guard")

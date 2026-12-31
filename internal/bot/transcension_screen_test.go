@@ -108,7 +108,7 @@ func TestTranscensionModalIsolatesSharedPipeline(t *testing.T) {
 	p.fishTarget = &fish
 	for _, kind := range []actionKind{collectFish, clickMonster, buyHero, handleExport} {
 		a := gameAction{kind: kind, frame: p.frame, point: fish, export: &exportCommand{step: exportOpenMenu}}
-		p.enqueue(a, now)
+		p.enqueue(a)
 		if _, ok := p.nextAction(now); ok {
 			t.Fatalf("modal admitted queued action %v", kind)
 		}

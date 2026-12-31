@@ -191,7 +191,7 @@ func TestAscensionPipelineIsolationAndPause(t *testing.T) {
 	// A manual dialog blocks all unrelated input, even when automatic Ascension is disabled.
 	for kind := collectFish; kind <= clickMonster; kind++ {
 		if kind != handleAscension {
-			p.enqueue(gameAction{kind: kind, frame: p.frame, key: 1}, now)
+			p.enqueue(gameAction{kind: kind, frame: p.frame, key: 1})
 		}
 	}
 	p.plan(now)

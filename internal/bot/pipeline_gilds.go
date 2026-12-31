@@ -59,7 +59,7 @@ func (p *gamePipeline) planGilds(now time.Time) bool {
 		return exclusive
 	}
 	if found {
-		p.enqueue(gameAction{kind: collectGilds, frame: p.frame, point: point}, now)
+		p.enqueue(gameAction{kind: collectGilds, frame: p.frame, point: point})
 	}
 	if modal != noGiftModal {
 		p.gild.opening = false

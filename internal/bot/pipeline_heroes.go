@@ -145,10 +145,10 @@ func (p *gamePipeline) acceptHeroRead(out observation, now time.Time) {
 			return
 		}
 		if out.found {
-			p.enqueue(gameAction{kind: buyHeroUpgrades, frame: out.frame, point: out.point}, now)
+			p.enqueue(gameAction{kind: buyHeroUpgrades, frame: out.frame, point: out.point})
 			p.hero.latest = heroObservation{}
 		} else if action, ok := p.hero.action(now); ok {
-			p.enqueue(action, now)
+			p.enqueue(action)
 		}
 		return
 	}

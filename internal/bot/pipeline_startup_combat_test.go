@@ -50,7 +50,7 @@ func TestStartupCombatRechecksSafeContext(t *testing.T) {
 			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
 			p.frame, p.layout = f, f.layout
 			p.beginStartup()
-			p.enqueue(gameAction{kind: clickMonster, frame: f, point: image.Pt(75, 50)}, f.at)
+			p.enqueue(gameAction{kind: clickMonster, frame: f, point: image.Pt(75, 50)})
 			switch boundary {
 			case "save":
 				p.frame.context.saveMenu = true

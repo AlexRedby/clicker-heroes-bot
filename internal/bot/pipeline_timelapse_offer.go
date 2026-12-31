@@ -77,7 +77,7 @@ func (p *gamePipeline) offerLaneFree() bool {
 		p.hero.pending == nil && p.clickers.pending == nil && p.progression.pending == nil && p.skill.pending == nil
 }
 
-func (p *gamePipeline) planTimelapseOffer(now time.Time) bool {
+func (p *gamePipeline) planTimelapseOffer() bool {
 	t := p.options.timelapse
 	if t == nil || t.check == nil || t.check.visit == nil || t.check.waitingForPool {
 		return false
@@ -100,7 +100,7 @@ func (p *gamePipeline) planTimelapseOffer(now time.Time) bool {
 	}
 	if v.step == openRubyShop || v.step == openTimelapseChooser {
 		if point, ok := timelapseOfferPoint(f, v.step); ok {
-			p.enqueue(gameAction{kind: inspectTimelapseOffer, frame: f, point: point, offer: v.step}, now)
+			p.enqueue(gameAction{kind: inspectTimelapseOffer, frame: f, point: point, offer: v.step})
 		}
 	}
 	return true

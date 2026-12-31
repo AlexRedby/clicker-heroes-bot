@@ -112,7 +112,7 @@ func TestHeroScrollUsesLatestThumbCenter(t *testing.T) {
 		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
 		p.startupCheck = false
 		p.frame, p.layout = latest, 1
-		p.enqueue(a, latest.at)
+		p.enqueue(a)
 		fresh, ok := p.nextAction(latest.at)
 		if !ok || fresh.point != center {
 			t.Fatal("drag retained stale center", fresh.point, center, ok)

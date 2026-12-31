@@ -224,7 +224,7 @@ func TestOptInTranscensionProductionAdmission(t *testing.T) {
 				if !found {
 					t.Fatal("recognized control did not provide an action", cmd)
 				}
-				p.enqueue(a, time.Now())
+				p.enqueue(a)
 				a, found = p.nextAction(time.Now())
 				if !found || a.kind != handleTranscension {
 					t.Fatal("production queue refused input", a, found)

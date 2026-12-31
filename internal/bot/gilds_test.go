@@ -369,10 +369,10 @@ func TestPipelineGildBatchIsolationAndPause(t *testing.T) {
 					t.Fatal("modal scheduled background analysis")
 				}
 			}
-			p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: image.Pt(10, 10)}, now)
-			p.enqueue(gameAction{kind: castSkill, frame: p.frame, key: 1}, now)
-			p.enqueue(gameAction{kind: buyHero, frame: p.frame}, now)
-			p.enqueue(gameAction{kind: clickMonster, frame: p.frame}, now)
+			p.enqueue(gameAction{kind: collectFish, frame: p.frame, point: image.Pt(10, 10)})
+			p.enqueue(gameAction{kind: castSkill, frame: p.frame, key: 1})
+			p.enqueue(gameAction{kind: buyHero, frame: p.frame})
+			p.enqueue(gameAction{kind: clickMonster, frame: p.frame})
 			if err := p.accept(ctx, observation{kind: fishAnalysis, frame: stale, found: true, point: image.Pt(10, 10)}, now); err != nil {
 				t.Fatal(err)
 			}

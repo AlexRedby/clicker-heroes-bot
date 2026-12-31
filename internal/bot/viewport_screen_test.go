@@ -198,7 +198,7 @@ func TestViewportContextFollowsOnlyTheVerifiedFrame(t *testing.T) {
 		t.Fatalf("lost frame identity: %+v", c)
 	}
 	old := p.frame
-	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)})
 	shot = &viewportImage{Image: modal, geometry: g, recognized: viewportContext(modal)}
 	if c := capture(); !c.ancientDialog || c.heroes || p.layout == old.layout || len(p.queue) != 0 {
 		t.Fatalf("modal retained the previous HUD or pending input: %+v", c)
@@ -232,7 +232,7 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := p.frame
-	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)})
 	g.Scene.Bounds = g.Scene.Bounds.Add(image.Pt(20, 0))
 	g.ROI = g.ROI.Add(image.Pt(20, 0))
 	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
@@ -248,7 +248,7 @@ func TestViewportRelocationInvalidatesPipeline(t *testing.T) {
 		t.Fatal("stale fish survived movement")
 	}
 	old = p.frame
-	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: old, point: image.Pt(5, 5)})
 	g.Scene.DPI = 144
 	if err := p.capture(context.Background(), now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)

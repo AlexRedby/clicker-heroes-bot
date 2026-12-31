@@ -129,7 +129,7 @@ func TestPostInputGateAndStreamTransitions(t *testing.T) {
 	}
 	old := p.layout
 	p.fishTarget = &image.Point{X: 20, Y: 20}
-	p.enqueue(gameAction{kind: collectFish, frame: p.frame}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: p.frame})
 	g.Epoch++
 	capture()
 	if p.layout == old || p.fishTarget != nil || len(p.queue) != 0 {

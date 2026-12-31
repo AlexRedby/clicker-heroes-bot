@@ -120,7 +120,7 @@ func TestPipelineFrameOwnershipAndContext(t *testing.T) {
 	if progression.frame.id != skills.frame.id || progression.skills != skillsReady(3) {
 		t.Fatal("progression did not reuse this frame's skills")
 	}
-	p.enqueue(gameAction{kind: buyHero, frame: p.frame}, now)
+	p.enqueue(gameAction{kind: buyHero, frame: p.frame})
 	current.heroes = false
 	if err := p.capture(context.Background(), now.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -172,17 +172,17 @@ func TestPipelineQueueAndInputGuards(t *testing.T) {
 	frame.context.heroes = true
 	p.frame = frame
 	now := frame.at
-	p.enqueue(gameAction{kind: scrollHeroes, frame: frame}, now)
+	p.enqueue(gameAction{kind: scrollHeroes, frame: frame})
 	if _, ok := p.nextAction(now); ok {
 		t.Fatal("unknown fish allowed mouse-related action")
 	}
-	p.enqueue(gameAction{kind: selectQuantity, frame: frame}, now)
+	p.enqueue(gameAction{kind: selectQuantity, frame: frame})
 	if a, ok := p.nextAction(now); !ok || a.kind != selectQuantity {
 		t.Fatal("T hotkey waited for fish analysis")
 	}
-	p.enqueue(gameAction{kind: castSkill, frame: frame, key: 1}, now)
+	p.enqueue(gameAction{kind: castSkill, frame: frame, key: 1})
 	p.reads.latest[skillAnalysis] = observation{frame: frame, skills: skillsReady(1)}
-	p.enqueue(gameAction{kind: collectFish, frame: frame, point: image.Pt(20, 20)}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: frame, point: image.Pt(20, 20)})
 	point := image.Pt(20, 20)
 	p.fishTarget = &point
 	p.reads.latest[fishAnalysis] = observation{frame: frame, found: true, point: point}
@@ -198,7 +198,7 @@ func TestPipelineQueueAndInputGuards(t *testing.T) {
 	for i := uint64(2); i < 100; i++ {
 		f := frame
 		f.id = i
-		p.enqueue(gameAction{kind: castSkill, frame: f, key: 1}, now)
+		p.enqueue(gameAction{kind: castSkill, frame: f, key: 1})
 	}
 	if len(p.queue) != 1 || p.queue[castSkill].frame.id != 99 {
 		t.Fatal("queue not bounded/coalesced")
@@ -344,7 +344,7 @@ func TestPipelineObservationFreshness(t *testing.T) {
 	if p.fishTarget != nil || len(p.queue) != 0 {
 		t.Fatal("pre-action observation passed invalidation barrier")
 	}
-	p.enqueue(gameAction{kind: collectFish, frame: frame}, now)
+	p.enqueue(gameAction{kind: collectFish, frame: frame})
 	if _, ok := p.nextAction(frame.at.Add(10 * time.Second)); ok {
 		t.Fatal("expired fish coordinates were replayed")
 	}

@@ -352,7 +352,7 @@ func (p *gamePipeline) planTranscension(now time.Time) bool {
 			if cmd.Action == transcension.SummonAllAncients {
 				t.report("summoning all missing Ancients for " + cmd.Offer.Cost + " Hero Souls")
 			}
-			p.enqueue(a, now)
+			p.enqueue(a)
 		} else if p.frame.context.ancients && (cmd.Action == transcension.OpenSummonOffers || cmd.Action == transcension.NoSummonAction) {
 			p.unsupportedSummon(now)
 		}
@@ -377,7 +377,7 @@ func (p *gamePipeline) planTranscension(now time.Time) bool {
 		t.report("Outsiders restored; starting heroes and first Hero Souls")
 	default:
 		if a, found := p.prestigeAction(cmd); found {
-			p.enqueue(a, now)
+			p.enqueue(a)
 		} else if cmd.Action == transcension.ScrollOutsidersTop || cmd.Action == transcension.ScrollOutsidersDown {
 			t.report("Outsider scrollbar not recognized; observing")
 		}

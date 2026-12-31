@@ -76,7 +76,7 @@ func (p *gamePipeline) planAscension(now time.Time) bool {
 		point, found, err := ascensionControl(p.frame.image, ascensionSpiral)
 		if found && err == nil {
 			clear(p.queue)
-			p.enqueue(gameAction{kind: handleAscension, frame: p.frame, point: point, ascension: openAscension}, now)
+			p.enqueue(gameAction{kind: handleAscension, frame: p.frame, point: point, ascension: openAscension})
 			return true
 		}
 		return false
@@ -112,7 +112,7 @@ func (p *gamePipeline) planAscension(now time.Time) bool {
 	}
 	point, found, err := ascensionActionPoint(p.frame.image, p.ascension.step)
 	if found && err == nil {
-		p.enqueue(gameAction{kind: handleAscension, frame: p.ascension.latest.frame, point: point, ascension: p.ascension.step}, now)
+		p.enqueue(gameAction{kind: handleAscension, frame: p.ascension.latest.frame, point: point, ascension: p.ascension.step})
 	}
 	return true
 }

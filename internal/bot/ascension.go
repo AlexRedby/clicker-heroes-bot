@@ -261,16 +261,16 @@ func (p *gamePipeline) planFirstAscension(now time.Time) bool {
 	}
 	if action, ok := p.ascension.unlock.action(); !spiral && ok && action.frame.id != 0 && action.frame.id >= p.reads.minFrame[heroAnalysis] && action.frame.context == p.frame.context && now.Sub(action.frame.at) <= heroReadMaxAge {
 		action.unlock = true
-		p.enqueue(action, now)
+		p.enqueue(action)
 	} else if !spiral && (p.ascension.unlock.unavailable || p.ascension.unlock.ready) {
 		p.planAutoClickers(now)
 		if action, ok := p.hero.action(now); ok {
-			p.enqueue(action, now)
+			p.enqueue(action)
 		}
 	}
 	progress := p.reads.latest[progressionAnalysis]
 	if p.options.progression && progress.progression.Known && !progress.progression.Enabled && p.progression.pending == nil && !now.Before(p.progression.nextAttempt) {
-		p.enqueue(gameAction{kind: enableProgression, frame: progress.frame, progression: progress.progression}, now)
+		p.enqueue(gameAction{kind: enableProgression, frame: progress.frame, progression: progress.progression})
 	}
 	p.planMonsterAssist(now)
 	return true

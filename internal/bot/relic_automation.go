@@ -403,7 +403,7 @@ func (p *gamePipeline) planRelics(now time.Time) bool {
 	default:
 		return true
 	}
-	p.enqueue(a, now)
+	p.enqueue(a)
 	return true
 }
 

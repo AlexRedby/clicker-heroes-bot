@@ -125,7 +125,7 @@ func TestSaveMenuRecognitionAndExclusiveExport(t *testing.T) {
 			}
 		}
 		p.plan(now)
-		p.enqueue(gameAction{kind: clickMonster, frame: p.frame, point: image.Pt(100, 100)}, now)
+		p.enqueue(gameAction{kind: clickMonster, frame: p.frame, point: image.Pt(100, 100)})
 		if a, ok := p.nextAction(now); ok {
 			if a.kind != handleExport {
 				t.Fatalf("background input %v", a.kind)

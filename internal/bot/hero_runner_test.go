@@ -276,7 +276,7 @@ func TestOrdinarySparseHeroes(t *testing.T) {
 	if !ok || a.kind != buyHero {
 		t.Fatalf("short-list action %+v %t", a, ok)
 	}
-	p.enqueue(a, now)
+	p.enqueue(a)
 	if a, ok = p.nextAction(now); !ok || a.kind != buyHero {
 		t.Fatalf("short-list dispatch %+v %t", a, ok)
 	}
