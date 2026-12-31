@@ -168,7 +168,7 @@ jobs:
       - name: Check pipeline timings and input acknowledgement
         run: >-
           go test -count=1 -tags customenv
-          -run '^Test(PipelineStats.*|TimingCollectorIsolatedByContext|OCRTimeoutRateIncludesOlderExecutions|WaitReason.*|ReplaceJobRefreshesQueueTimestamp|CachedFishResponseUsesOriginalFrameOnce|FishWaitsAcrossCoveringModals|HeroResponseMeasuresSourceFrameThroughInput|PipelineSlowClicksYieldToFinishedReads|PipelineSkillReadDuringInputCannotUndoAcknowledgement|ActiveRateExcludesGapsAndResets)$'
+          -run '^Test(PipelineStats.*|TimingCollectorIsolatedByContext|OCRTimeoutRateIncludesOlderExecutions|WaitReason.*|ReplaceJobRefreshesQueueTimestamp|CachedFishResponseUsesOriginalFrameOnce|FishWaitsAcrossCoveringModals|HeroResponseMeasuresSourceFrameThroughInput|PipelineResumeInterruptsOldRecognition|PipelineSlowClicksYieldToFinishedReads|PipelineSkillReadDuringInputCannotUndoAcknowledgement|ActiveRateExcludesGapsAndResets)$'
           ./internal/bot
       - name: Verify plan sources, input protection and Quick Ascension purchases
         run: >-

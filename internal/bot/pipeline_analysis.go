@@ -118,10 +118,11 @@ func (p *gamePipeline) analyzeFrames(ctx context.Context, kind analysisKind, job
 			if p.metrics != nil && !job.queuedAt.IsZero() {
 				p.metrics.analyzers[kind].queue.Record(time.Since(job.queuedAt))
 			}
-			if !p.controls.valid(ctx, job.frame.generation) {
+			readCtx, ok := p.controls.analysisContext(ctx, job.frame.generation)
+			if !ok {
 				continue
 			}
-			out := p.analyze(ctx, kind, job)
+			out := p.analyze(readCtx, kind, job)
 			select {
 			case results <- out:
 			case <-ctx.Done():

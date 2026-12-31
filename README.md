@@ -289,7 +289,7 @@ Run with `-stats` and stop the bot to print the `pipeline:` line. It includes th
 
 - `context` includes viewport discovery and HUD checks, including unsuccessful attempts. The remaining capture time appears under `capture` for actual images and `viewport-unavailable` for missing viewports. Idle polls and failed reads appear as `stream-idle` and `capture-error`.
 - For each analyzer, `analyzer-queue` ends when the worker takes the job. The analyzer time covers the read. `result-wait` measures how long a finished result waited for the coordinator, including time blocked by input. A read that finishes during shutdown can have no corresponding delivery.
-- `ocr-wait` measures contention for a Tesseract slot. `ocr-exec` measures execution. The timeout fraction covers all executions.
+- `ocr-wait` measures contention for a Tesseract slot. `ocr-exec` measures execution. The timeout rate covers all executions. F8 cancels queued and running screen OCR without recording a timeout.
 - `queue` and `action-queue` measure the total and distribution of waits until the input worker receives each command. `input-time` covers completed gestures. Fish and hero response times start at the source frame, include any wait for a dialog to close and end when the gesture finishes. Without native timestamps, timing starts at the capture request. Game confirmation follows separately.
 - `stale` counts discarded results. `wait-polls` counts timer observations of each state. Stages can overlap, so their percentiles do not add up to response time.
 

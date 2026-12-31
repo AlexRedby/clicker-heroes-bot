@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"clicker-heroes-bot/internal/ocr"
 	"clicker-heroes-bot/internal/vision"
 	"clicker-heroes-bot/internal/windowcapture"
 )
@@ -116,6 +117,53 @@ func TestPendingHeroReadRevokedWithScreen(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPipelineResumeInterruptsOldRecognition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := testPipelineFrame()
+		started := make(chan context.Context, 1)
+		p := newGamePipeline(&pauseControl{}, heroInput{
+			capture: func() (image.Image, error) { return f.image, nil },
+		}, pipelineReaders{
+			context: func(image.Image) (gameContext, error) { return f.context, nil },
+			pickups: func(image.Image) (vision.Pickups, error) { return vision.Pickups{}, nil },
+			skills: func(ctx context.Context, _ image.Image) ([9]skillState, error) {
+				started <- ctx
+				// Stand in for a slow OCR process or a wait for a free OCR slot.
+				return skillsReady(), waitInput(ctx, ocrFor(ctx).Timeout)
+			},
+		}, pipelineOptions{stats: true, skills: true, fishInterval: time.Second})
+		const timeout = 5 * time.Second
+		ctx, cancel := context.WithCancel(withOCR(t.Context(), ocr.Engine{Timeout: timeout}))
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- p.run(ctx) }()
+		next := func() context.Context {
+			t.Helper()
+			select {
+			case read := <-started:
+				return read
+			case <-time.After(time.Second):
+				t.Fatal("no fresh read before the old OCR deadline")
+				return nil
+			}
+		}
+		old := next()
+		p.controls.toggle()
+		p.controls.toggle() // resume before the next coordinator tick
+		fresh := next()
+		if old.Err() != context.Canceled || fresh.Err() != nil {
+			t.Fatalf("unexpected contexts after resume: old=%v new=%v", old.Err(), fresh.Err())
+		}
+		if engine := ocrFor(fresh); engine.Timeout != timeout || engine.RecordWait == nil || engine.RecordExecution == nil {
+			t.Fatal("resumed reader lost OCR configuration or timing")
+		}
+		cancel()
+		if err := <-done; err != nil || fresh.Err() != context.Canceled || p.actions != 0 {
+			t.Fatalf("stop: err=%v read=%v actions=%d", err, fresh.Err(), p.actions)
+		}
+	})
 }
 
 func TestPipelineSlowClicksYieldToFinishedReads(t *testing.T) {

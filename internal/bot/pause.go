@@ -9,12 +9,14 @@ import (
 )
 
 type pauseControl struct {
-	mu            sync.Mutex
-	paused        bool
-	resumeBlocked bool
-	pauseReason   string
-	generation    uint64
-	cancelCapture context.CancelFunc
+	mu             sync.Mutex
+	paused         bool
+	resumeBlocked  bool
+	pauseReason    string
+	generation     uint64
+	cancelCapture  context.CancelFunc
+	analysisCtx    context.Context
+	cancelAnalysis context.CancelFunc
 }
 
 // F8 interrupts a pending read. Only the pipeline owns the capture session
@@ -23,7 +25,7 @@ func (control *pauseControl) captureContext(parent context.Context, generation u
 	control.mu.Lock()
 	defer control.mu.Unlock()
 	ctx, cancel := context.WithCancel(parent)
-	if control.paused || control.generation != generation {
+	if !control.validLocked(parent, generation) {
 		cancel()
 		return ctx
 	}
@@ -34,11 +36,29 @@ func (control *pauseControl) captureContext(parent context.Context, generation u
 	return ctx
 }
 
+// All analyzers in a run share one parent. Register cancellation atomically
+// with checking the frame so a quick pause/resume cannot miss a starting read.
+func (control *pauseControl) analysisContext(parent context.Context, generation uint64) (context.Context, bool) {
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	if !control.validLocked(parent, generation) {
+		return nil, false
+	}
+	if control.analysisCtx == nil || control.analysisCtx.Err() != nil {
+		control.analysisCtx, control.cancelAnalysis = context.WithCancel(parent)
+	}
+	return control.analysisCtx, true
+}
+
 func (control *pauseControl) changeGenerationLocked() {
 	control.generation++
 	if control.cancelCapture != nil {
 		control.cancelCapture()
 		control.cancelCapture = nil
+	}
+	if control.cancelAnalysis != nil {
+		control.cancelAnalysis()
+		control.analysisCtx, control.cancelAnalysis = nil, nil
 	}
 }
 
@@ -62,6 +82,7 @@ func (control *pauseControl) pause(reason string) {
 	defer control.mu.Unlock()
 	control.pauseLocked(reason, false)
 }
+
 func (control *pauseControl) block(reason string) {
 	control.mu.Lock()
 	defer control.mu.Unlock()
@@ -79,6 +100,7 @@ func (control *pauseControl) pauseLocked(reason string, blocked bool) {
 	control.changeGenerationLocked()
 	fmt.Printf("paused: %s\n", reason)
 }
+
 func (control *pauseControl) message() string {
 	control.mu.Lock()
 	defer control.mu.Unlock()
@@ -97,6 +119,10 @@ func (control *pauseControl) snapshot() uint64 {
 func (control *pauseControl) valid(ctx context.Context, generation uint64) bool {
 	control.mu.Lock()
 	defer control.mu.Unlock()
+	return control.validLocked(ctx, generation)
+}
+
+func (control *pauseControl) validLocked(ctx context.Context, generation uint64) bool {
 	return !control.paused && ctx.Err() == nil && control.generation == generation
 }
 
@@ -109,7 +135,7 @@ func (control *pauseControl) isPaused() bool {
 func (control *pauseControl) runClick(ctx context.Context, generation uint64, action func() error) (bool, error) {
 	control.mu.Lock()
 	defer control.mu.Unlock()
-	if control.paused || ctx.Err() != nil || control.generation != generation {
+	if !control.validLocked(ctx, generation) {
 		return false, nil
 	}
 	if err := action(); err != nil {

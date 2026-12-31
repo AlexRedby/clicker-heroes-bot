@@ -34,16 +34,24 @@ func TestViewportTrim(t *testing.T) {
 
 func TestPauseInterruptsReadAndPreservesInGenerationStream(t *testing.T) {
 	c := pauseControl{}
-	read := c.captureContext(t.Context(), c.snapshot())
+	gen := c.snapshot()
+	read := c.captureContext(t.Context(), gen)
+	analysis, ok := c.analysisContext(t.Context(), gen)
+	if !ok {
+		t.Fatal("initial analysis refused")
+	}
 	reset := 0
 	p := newGamePipeline(&c, heroInput{resetCapture: func(uint64) { reset++ }}, pipelineReaders{}, pipelineOptions{})
 	p.reset(p.generation) // Ascension and Gild hold pending receipts
-	if reset != 0 || read.Err() != nil {
-		t.Fatal("in-generation reset restarted capture")
+	if reset != 0 || read.Err() != nil || analysis.Err() != nil {
+		t.Fatal("in-generation reset interrupted active reads")
 	}
 	c.toggle()
-	if !errors.Is(read.Err(), context.Canceled) {
-		t.Fatal("F8 left native read active")
+	if !errors.Is(read.Err(), context.Canceled) || !errors.Is(analysis.Err(), context.Canceled) {
+		t.Fatal("F8 left a read active")
+	}
+	if _, ok := c.analysisContext(t.Context(), c.snapshot()); ok {
+		t.Fatal("analysis allowed while paused")
 	}
 	if paused := c.captureContext(t.Context(), c.snapshot()); paused.Err() == nil {
 		t.Fatal("capture allowed while paused")
@@ -54,12 +62,16 @@ func TestPauseInterruptsReadAndPreservesInGenerationStream(t *testing.T) {
 		t.Fatal("pause/resume did not require a new frame")
 	}
 	next := c.captureContext(t.Context(), c.snapshot())
-	if next.Err() != nil {
+	resumed, ok := c.analysisContext(t.Context(), c.snapshot())
+	if !ok || next.Err() != nil || resumed.Err() != nil {
 		t.Fatal("fresh session still cancelled")
 	}
+	if _, ok := c.analysisContext(t.Context(), gen); ok || resumed.Err() != nil {
+		t.Fatal("stale frame affected the resumed analysis")
+	}
 	c.pause("fixture")
-	if !errors.Is(next.Err(), context.Canceled) {
-		t.Fatal("internal pause left native read active")
+	if !errors.Is(next.Err(), context.Canceled) || !errors.Is(resumed.Err(), context.Canceled) {
+		t.Fatal("internal pause left a read active")
 	}
 }
 
