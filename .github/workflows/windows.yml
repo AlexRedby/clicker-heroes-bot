@@ -6,6 +6,7 @@ on:
       - '.github/workflows/windows.yml'
       - 'scripts/build-windows-opencv.ps1'
       - 'scripts/test-windows-shot.ps1'
+      - 'scripts/test-windows-bot.ps1'
       - 'testdata/hero-panel-max.png'
       - 'go.mod'
       - 'go.sum'
@@ -162,33 +163,27 @@ jobs:
           Write-Output '::notice title=Windowed capture::Verified WGC, saved HUD, click and drag responses, post-input frames, F8 restart and run statistics'
       - name: Test bot capture integration
         run: >-
-          go test -count=1 -v -tags customenv
-          -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
-          ./internal/bot
+          ./scripts/test-windows-bot.ps1 -Pattern
+          '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
       - name: Check pipeline timings and input acknowledgement
         run: >-
-          go test -count=1 -tags customenv
-          -run '^Test(PipelineStats.*|LatestReads.*|DelayedHeroReadNeedsCurrentRow|TimingCollectorIsolatedByContext|OCRTimeoutRateIncludesOlderExecutions|WaitReason.*|ReplaceJobRefreshesQueueTimestamp|CachedFishResponseUsesOriginalFrameOnce|FishWaitsAcrossCoveringModals|HeroResponseMeasuresSourceFrameThroughInput|PipelineResumeInterruptsOldRecognition|PipelineSlowClicksYieldToFinishedReads|PipelineSkillReadDuringInputCannotUndoAcknowledgement|ActiveRateExcludesGapsAndResets)$'
-          ./internal/bot
+          ./scripts/test-windows-bot.ps1 -Pattern
+          '^Test(PipelineStats.*|LatestReads.*|DelayedHeroReadNeedsCurrentRow|TimingCollectorIsolatedByContext|OCRTimeoutRateIncludesOlderExecutions|WaitReason.*|ReplaceJobRefreshesQueueTimestamp|CachedFishResponseUsesOriginalFrameOnce|FishWaitsAcrossCoveringModals|HeroResponseMeasuresSourceFrameThroughInput|PipelineResumeInterruptsOldRecognition|PipelineSlowClicksYieldToFinishedReads|PipelineSkillReadDuringInputCannotUndoAcknowledgement|ActiveRateExcludesGapsAndResets)$'
       - name: Verify plan sources, input protection and Quick Ascension purchases
         run: >-
-          go test -count=1 -tags customenv
-          -run '^Test(QuickAncient.*|SteamReceipt.*|TimelapseCheckOwnsOnlyItsDecodedSave|RubyBudgetRequiresAnExportBeforeOpening|Command(ProtectsRubyLedgerWithoutAllowance|PlanSources|AncientBatchUsesExplicitSource|QuestGoalsNeedNoAncientReport|RejectsPlanOverRunInputs|RechecksPlanOutputBeforeWrite|CanceledBeforePreview))$'
-          ./internal/bot
+          ./scripts/test-windows-bot.ps1 -Pattern
+          '^Test(QuickAncient.*|SteamReceipt.*|TimelapseCheckOwnsOnlyItsDecodedSave|RubyBudgetRequiresAnExportBeforeOpening|Command(ProtectsRubyLedgerWithoutAllowance|PlanSources|AncientBatchUsesExplicitSource|QuestGoalsNeedNoAncientReport|RejectsPlanOverRunInputs|RechecksPlanOutputBeforeWrite|CanceledBeforePreview))$'
       - name: Verify Auto Clicker input and compact HUD readings
         run: >-
-          go test -count=1 -tags customenv
-          -run '^Test(AutoClickerNoReplayAndInputGuards|AutoClickerPlanningRejectsStalePoolContext|CompactAutoClickerPoolStability|CompactHUDTextRequiresIdenticalSource|StartupSavedSkillsWaitForCurrentClickerPool)$'
-          ./internal/bot
+          ./scripts/test-windows-bot.ps1 -Pattern
+          '^Test(AutoClickerNoReplayAndInputGuards|AutoClickerPlanningRejectsStalePoolContext|CompactAutoClickerPoolStability|CompactHUDTextRequiresIdenticalSource|StartupSavedSkillsWaitForCurrentClickerPool)$'
       - name: Test zone labels, mercenary clicks and Ascension receipts
         run: >-
-          go test -count=1 -tags customenv
-          -run '^Test(ProgressionZoneOCRLabels|MercenaryCancellationStopsOptionalReads|MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
-          ./internal/bot
+          ./scripts/test-windows-bot.ps1 -Pattern
+          '^Test(ProgressionZoneOCRLabels|MercenaryCancellationStopsOptionalReads|MercenaryMissedTabReturnsControlToHeroes|MercenaryRecruitmentCollectRequiresCurrentButton|MercenaryRecovery.*|PipelineMercenaryRecovery.*|AscensionFirstRunSaveEvidence|AncientDisplayPrecision|AncientHandoff.*|InitialFreshExportPrecedesReadySetupAndIsReused|ReadFreshExport.*|ExportCleanup.*|ExportRejectedReceipt.*|GeneratedExportCleanup.*|SteamQuick.*|SteamHeroRequirements.*|TimelapseOfferHoldsOnlyTheOriginalFloor|TimelapseOfferChooserEvidence|QuickReplan.*|SavedOffer.*|QuickResultMatches.*|TimelapseLogRequires.*|TimelapseReceipt.*|NativeOfferResult.*|PendingTranscensionFeedExportPrecedesStartup)$'
       - name: Check Hero captions, skill strips and progression controls
         run: >-
-          go test -count=1 -tags customenv
-          -run '^Test(HeroButtonNativeCaptions|HeroButtonObscuredCaption|HeroLockedUpgradeNativeFrames|ReadSkillStatesRealFixtures|ReadSkillStatesReadyIcons|ProgressionReaderUsesSharedBuffsAndModeOnly)$'
-          ./internal/bot
+          ./scripts/test-windows-bot.ps1 -Pattern
+          '^Test(HeroButtonNativeCaptions|HeroButtonObscuredCaption|HeroLockedUpgradeNativeFrames|ReadSkillStatesRealFixtures|ReadSkillStatesReadyIcons|ProgressionReaderUsesSharedBuffsAndModeOnly)$'
       - name: Test OpenCV recognition
         run: go test -count=1 -tags customenv ./internal/vision
