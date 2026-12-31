@@ -51,6 +51,27 @@ func TestCompactAutoClickerPool(t *testing.T) {
 	}
 }
 
+func TestCompactAutoClickerPoolStability(t *testing.T) {
+	hud := exportFixture(t, "hero-startup-zero.png", 960)
+	if !autoClickerPoolStable(hud, hud) {
+		t.Fatal("visible compact pool was rejected")
+	}
+	covered := compactCrop(hud, hud.Bounds())
+	icon := vision.Rect(hud, poolIconRegion)
+	draw.Draw(covered, icon, image.Black, image.Point{}, draw.Src)
+	if autoClickerPoolStable(hud, covered) {
+		t.Fatal("changed compact icon was accepted")
+	}
+	draw.Draw(covered, icon, hud, icon.Min, draw.Src)
+	draw.Draw(covered, autoClickerCountRegion(covered), image.Black, image.Point{}, draw.Src)
+	if autoClickerPoolStable(hud, covered) {
+		t.Fatal("covered compact count was accepted")
+	}
+	if autoClickerPoolStable(covered, covered) {
+		t.Fatal("identical blank compact counts were accepted")
+	}
+}
+
 func TestTimelapsePoolRejectsUnknown(t *testing.T) {
 	for _, screen := range []image.Image{nil, image.NewRGBA(image.Rect(0, 0, 1280, 720))} {
 		if got := readTimelapsePool(t.Context(), screen); got.known {

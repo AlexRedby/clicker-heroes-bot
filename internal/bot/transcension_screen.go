@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -73,7 +74,7 @@ func readTranscensionObservation(ctx context.Context, frame gameFrame) (transcen
 			mask.Pix[i] = 0
 		}
 	}
-	raw, err := readGameText(ctx, mask, mask.Bounds(), max(1, (5120+width-1)/width), 7, 230, "0123456789,abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+	raw, err := readGameText(ctx, mask, mask.Bounds(), max(1, (5120+width-1)/width), 7, textmask.White(230), "0123456789,abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
 	if err != nil {
 		return out, err
 	}

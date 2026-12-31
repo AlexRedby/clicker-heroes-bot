@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -46,7 +47,7 @@ func readHeroUpgradeButton(ctx context.Context, screen image.Image) (image.Point
 		if height < h/40 || height > h/10 {
 			continue
 		}
-		raw, err := readGameText(ctx, screen, heroUpgradeButtonRegion(screen, point), max(1, 2048/w), 7, 180, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ")
+		raw, err := readGameText(ctx, screen, heroUpgradeButtonRegion(screen, point), max(1, 2048/w), 7, textmask.White(180), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ")
 		if err != nil {
 			return image.Point{}, false, err
 		}
@@ -123,7 +124,7 @@ func readHeroUpgradeFooter(ctx context.Context, screen image.Image) (image.Point
 	b := screen.Bounds()
 	region := image.Rect(b.Min.X+b.Dx()*268/1000, b.Min.Y+b.Dy()*4/10, b.Min.X+b.Dx()*425/1000, b.Min.Y+b.Dy()*98/100)
 	scale := max(1, 2048/b.Dx())
-	raw, err := readGameText(ctx, screen, region, scale, 11, 180, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ", "tsv")
+	raw, err := readGameText(ctx, screen, region, scale, 11, textmask.White(180), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz ", "tsv")
 	if err != nil {
 		return image.Point{}, false, false, err
 	}
@@ -145,7 +146,7 @@ func heroFooterTextPoint(raw string, region image.Rectangle, scale, x int) (imag
 		}
 		y, ye := strconv.Atoi(fields[7])
 		h, he := strconv.Atoi(fields[9])
-		if ye != nil || he != nil || h <= 0 || y < gameTextPadding || y+h > gameTextPadding+region.Dy()*scale {
+		if ye != nil || he != nil || h <= 0 || y < textmask.Padding || y+h > textmask.Padding+region.Dy()*scale {
 			continue
 		}
 		key := strings.Join(fields[1:5], "/")
@@ -165,7 +166,7 @@ func heroFooterTextPoint(raw string, region image.Rectangle, scale, x int) (imag
 		if found {
 			return image.Point{}, false
 		}
-		point = image.Pt(x, region.Min.Y+((value.top+value.bottom)/2-gameTextPadding)/scale)
+		point = image.Pt(x, region.Min.Y+((value.top+value.bottom)/2-textmask.Padding)/scale)
 		found = true
 	}
 	return point, found

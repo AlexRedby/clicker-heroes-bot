@@ -249,7 +249,11 @@ func (p *gamePipeline) timelapseOfferActionCurrent(a gameAction, now time.Time) 
 // A newer HUD frame can arrive while OCR runs. Compare the same zone label
 // before using its reading to open the store.
 func sameOfferZone(before, after image.Image) bool {
-	return before != nil && sameGameText(before, after, progressionZoneRegion(before), zoneWhiteThreshold)
+	if before == nil {
+		return false
+	}
+	filter, _ := zoneText(before)
+	return sameHUDText(before, after, progressionZoneRegion(before), filter)
 }
 
 // A late frame can invalidate the wallet or pool independently of the price.
@@ -258,7 +262,7 @@ func (v *timelapseOfferVisit) chooserObservation(out observation, current gameFr
 	ui := out.rubyShop
 	before, after := out.frame.image, current.image
 	newer := current.id != out.frame.id
-	if newer && (before == nil || !sameGameText(before, after, vision.Rect(before, chooserWalletRegion), -230)) {
+	if newer && !chooserWallet.same(before, after) {
 		ui.Rubies = -1
 	}
 	if ui.Rubies < 0 || uint64(ui.Rubies) != v.preview.State.Rubies {
@@ -269,7 +273,7 @@ func (v *timelapseOfferVisit) chooserObservation(out observation, current gameFr
 	if pool == nil {
 		return ui
 	}
-	if int64(pool.Owned) != v.preview.State.AutoClickers || newer && !sameGameText(before, after, autoClickerCountRegion(before), dimmedPoolThreshold) {
+	if int64(pool.Owned) != v.preview.State.AutoClickers || newer && !samePoolCount(before, after, dimmedPoolThreshold) {
 		v.free, ui.Clickers = -1, nil
 		return ui
 	}

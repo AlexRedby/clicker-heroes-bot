@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"clicker-heroes-bot/internal/ancientcalc"
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
 	"gocv.io/x/gocv"
@@ -142,7 +143,7 @@ func ancientLevelOne(screen image.Image, point image.Point) (bool, error) {
 		xdraw.CatmullRom.Scale(mask, mask.Bounds(), ink, ink.Bounds(), xdraw.Src, nil)
 		size = region.Size().Mul(2)
 	} else {
-		mask, err = gameTextMask(screen, region.Inset(-max(2, width/640)), 0)
+		mask, err = textmask.Yellow().Mask(screen, region.Inset(-max(2, width/640)))
 		if err != nil {
 			return false, err
 		}
@@ -183,11 +184,11 @@ func readAncientTitle(ctx context.Context, screen image.Image, crop image.Rectan
 	// Resize the color crop first. Binarizing a small title first erases
 	// the distinction between rounded letters such as o and e.
 	if width < 1920 {
-		screen = scaleTextCrop(screen, crop, crop.Size().Mul(2560).Div(width))
+		screen = textmask.ScaleColor(screen, crop, crop.Size().Mul(2560).Div(width))
 		crop = screen.Bounds()
 	}
-	read := func(threshold int) (string, error) {
-		raw, err := readGameText(ctx, screen, crop, 1, 7, threshold, alphabet)
+	read := func(threshold uint8) (string, error) {
+		raw, err := readGameText(ctx, screen, crop, 1, 7, textmask.IsolatedWhite(threshold), alphabet)
 		if err != nil {
 			return "", err
 		}
@@ -201,12 +202,12 @@ func readAncientTitle(ctx context.Context, screen image.Image, crop image.Rectan
 	if width < 1280 {
 		// Preserve thin strokes. Retry a missing or unknown name with the
 		// standard threshold to separate letters joined by antialiasing.
-		name, err := read(-180)
+		name, err := read(180)
 		if err != nil || ancientcalc.KnownAncientName(name) {
 			return name, err
 		}
 	}
-	return read(-205)
+	return read(205)
 }
 
 func readAncientNames(ctx context.Context, frame gameFrame) (ancientObservation, error) {
@@ -262,7 +263,7 @@ func readAncientLevel(ctx context.Context, screen image.Image, point image.Point
 	region := ancientLevelRegion(screen, point)
 	width := screen.Bounds().Dx()
 	if width >= 1280 {
-		return readGameText(ctx, screen, region, 2, 7, 0, alphabet)
+		return readGameText(ctx, screen, region, 2, 7, textmask.Yellow(), alphabet)
 	}
 	// Leave space above and below the small Lvl prefix before scaling.
 	listTop := screen.Bounds().Min.Y + screen.Bounds().Dy()*275/720

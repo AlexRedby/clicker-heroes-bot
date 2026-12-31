@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -11,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
 	xdraw "golang.org/x/image/draw"
@@ -154,13 +154,13 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 	if !frame.context.outsiders || !outsiderTabSelected(screen) {
 		return out, nil
 	}
-	read := func(r image.Rectangle, threshold int, chars string) (string, error) {
+	read := func(r image.Rectangle, chars string) (string, error) {
 		w := screen.Bounds().Dx()
-		raw, err := readGameText(ctx, screen, vision.Rect(screen, r), max(1, (5120+w-1)/w), 7, threshold, chars)
+		raw, err := readGameText(ctx, screen, vision.Rect(screen, r), max(1, (5120+w-1)/w), 7, textmask.White(180), chars)
 		return strings.TrimSpace(raw), err
 	}
 	chars := "0123456789.,eE%+'-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ :"
-	raw, err := readGameText(ctx, screen, vision.Rect(screen, image.Rect(292, 180, 382, 198)), max(1, 2560/screen.Bounds().Dx()), 7, 230, "0123456789.%")
+	raw, err := readGameText(ctx, screen, vision.Rect(screen, image.Rect(292, 180, 382, 198)), max(1, 2560/screen.Bounds().Dx()), 7, textmask.White(230), "0123456789.%")
 	raw = strings.TrimSpace(raw)
 	if err != nil {
 		return out, err
@@ -194,7 +194,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		prefix, suffix := strings.ReplaceAll(field.prefix, " ", ""), strings.ReplaceAll(field.suffix, " ", "")
 		region := vision.Rect(screen, field.r)
 		readValue := func(scale int, alphabet string) (string, error) {
-			raw, err := readGameText(ctx, screen, region, scale, 7, 230, alphabet)
+			raw, err := readGameText(ctx, screen, region, scale, 7, textmask.White(230), alphabet)
 			if err != nil {
 				return "", err
 			}
@@ -276,7 +276,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 			}
 		}
 		if name == "" {
-			name, err = read(nameRegion, 180, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ '-")
+			name, err = read(nameRegion, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ '-")
 			if err != nil {
 				return out, err
 			}
@@ -319,7 +319,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 		if row.cost == 0 {
 			// Isolate the yellow price ink and try both line segmentation modes.
 			for _, mode := range []int{13, 7} {
-				raw, err := readGameText(ctx, screen, priceRegion, max(1, 3840/width), mode, 0, priceChars)
+				raw, err := readGameText(ctx, screen, priceRegion, max(1, 3840/width), mode, textmask.Yellow(), priceChars)
 				if err != nil {
 					return out, err
 				}
@@ -365,22 +365,7 @@ func readOutsiderObservation(ctx context.Context, frame gameFrame) (outsiderObse
 // Compare only the opaque panel. Combat animations outside it should not
 // restart the read-only report. Purchases always use a fresh analysis.
 func sameOutsiderPanel(before, after image.Image) bool {
-	a, aOK := before.(*image.RGBA)
-	b, bOK := after.(*image.RGBA)
-	if !aOK || !bOK || a.Bounds() != b.Bounds() {
-		return false
-	}
-	r := vision.Rect(a, image.Rect(35, 172, 605, 718))
-	if r.Empty() {
-		return false
-	}
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		i, j := a.PixOffset(r.Min.X, y), b.PixOffset(r.Min.X, y)
-		if !bytes.Equal(a.Pix[i:i+4*r.Dx()], b.Pix[j:j+4*r.Dx()]) {
-			return false
-		}
-	}
-	return true
+	return before != nil && vision.SamePixels(before, after, vision.Rect(before, image.Rect(35, 172, 605, 718)))
 }
 
 func (o outsiderObservation) String() string {

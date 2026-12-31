@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -40,8 +41,8 @@ func readAutoClickerPool(ctx context.Context, frame gameFrame) (autoClickerPool,
 
 const (
 	// The digits stay white against snow in the undimmed HUD.
-	activePoolThreshold = -200
-	dimmedPoolThreshold = -110
+	activePoolThreshold = 200
+	dimmedPoolThreshold = 110
 )
 
 // A duration chooser dims the HUD. A missing count does not invalidate its prices.
@@ -56,19 +57,31 @@ func readTimelapsePool(ctx context.Context, screen image.Image) autoClickerPool 
 	return pool
 }
 
-func readPoolCount(ctx context.Context, screen image.Image, threshold int) (autoClickerPool, error) {
-	found, err := vision.MatchControl(screen, image.Rect(1197, 368, 1257, 409), "ui/autoclicker-pool.png")
+var poolIconRegion = image.Rect(1197, 368, 1257, 409)
+
+func autoClickerPoolIcon(screen image.Image) (bool, error) {
+	return vision.MatchControl(screen, poolIconRegion, "ui/autoclicker-pool.png")
+}
+
+// Share the color scaling and threshold with the check on a newer frame.
+func poolText(screen image.Image, threshold uint8) (textmask.Filter, int) {
+	width := screen.Bounds().Dx()
+	scale := max(2, 4096/width)
+	if width < 1280 {
+		// The small separator disappears when the mask is scaled after binarization.
+		size := autoClickerCountRegion(screen).Size().Mul(scale)
+		return textmask.IsolatedWhite(threshold - 10).ResizeColor(size), 1
+	}
+	return textmask.IsolatedWhite(threshold), scale
+}
+
+func readPoolCount(ctx context.Context, screen image.Image, threshold uint8) (autoClickerPool, error) {
+	found, err := autoClickerPoolIcon(screen)
 	if err != nil || !found {
 		return autoClickerPool{}, err
 	}
-	region := autoClickerCountRegion(screen)
-	scale := max(2, 4096/screen.Bounds().Dx())
-	if screen.Bounds().Dx() < 1280 {
-		// The small separator disappears when the mask is scaled after binarization.
-		screen = scaleTextCrop(screen, region, region.Size().Mul(scale))
-		region, scale, threshold = screen.Bounds(), 1, threshold+10
-	}
-	raw, err := readGameText(ctx, screen, region, scale, 7, threshold, "0123456789/")
+	filter, scale := poolText(screen, threshold)
+	raw, err := readGameText(ctx, screen, autoClickerCountRegion(screen), scale, 7, filter, "0123456789/")
 	if err != nil {
 		return autoClickerPool{}, err
 	}
@@ -259,13 +272,32 @@ func autoClickerCommandStable(a autoClickerCommand, current gameFrame) bool {
 }
 
 func autoClickerPoolFrameStable(before, current gameFrame) bool {
-	return bootstrapHeroes(current.context) && current.generation == before.generation && current.layout == before.layout &&
-		current.id >= before.id && current.context == before.context && autoClickerPoolStable(before.image, current.image)
+	return before.id != 0 && current.id >= before.id && current.generation == before.generation &&
+		current.layout == before.layout && current.context == before.context && bootstrapHeroes(current.context) &&
+		autoClickerPoolStable(before.image, current.image)
 }
 
 // Reconcile pool OCR with a newer shared footer/capture frame without another OCR call.
 func autoClickerPoolStable(before, after image.Image) bool {
-	return before != nil && sameGameText(before, after, autoClickerCountRegion(before), activePoolThreshold)
+	return samePoolCount(before, after, activePoolThreshold)
+}
+
+// The digits alone cannot authorize a placement if the icon is now covered.
+func samePoolCount(before, after image.Image, threshold uint8) bool {
+	if before == nil || before.Bounds().Empty() {
+		return false
+	}
+	filter, _ := poolText(before, threshold)
+	if !sameHUDText(before, after, autoClickerCountRegion(before), filter) {
+		return false
+	}
+	// A successful reading already matched the icon in the original frame.
+	// Changing scenery behind transparent artwork still needs a fresh match.
+	if vision.ControlUnchanged(before, after, poolIconRegion) {
+		return true
+	}
+	found, err := autoClickerPoolIcon(after)
+	return err == nil && found
 }
 
 // Official 6144: footer mouse-up (39010) uses C to call Add...Button (28424),

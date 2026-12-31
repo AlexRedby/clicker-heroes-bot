@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"clicker-heroes-bot/internal/planfile"
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 )
 
@@ -170,7 +171,7 @@ func TestRubyDialogLocalFrames(t *testing.T) {
 					sizes = append(sizes, image.Pt(1920, 1080), image.Pt(2560, 1440))
 				}
 				for _, size := range sizes {
-					resized, err := readRubyDialog(t.Context(), scaleTextCrop(im, im.Bounds(), size))
+					resized, err := readRubyDialog(t.Context(), textmask.ScaleColor(im, im.Bounds(), size))
 					if err != nil || !reflect.DeepEqual(resized, ui) {
 						t.Fatalf("purchase dialog changed after rescaling to %v: %v", size, err)
 					}

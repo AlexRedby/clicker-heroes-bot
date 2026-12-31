@@ -2,6 +2,7 @@ package vision
 
 import (
 	"image"
+	"image/color"
 	"io/fs"
 	"strings"
 	"testing"
@@ -42,5 +43,29 @@ func TestEmbeddedTemplatesDecodeOnce(t *testing.T) {
 	}
 	if img, err := Template("ui/missing.png"); err == nil || img != nil || !strings.Contains(err.Error(), "ui/missing.png") {
 		t.Fatalf("missing template: image=%v error=%v", img, err)
+	}
+}
+
+func TestControlUnchangedIncludesSearchMargin(t *testing.T) {
+	bounds := image.Rect(-20, 10, 620, 370)
+	a := image.NewRGBA(bounds.Inset(-5)).SubImage(bounds).(*image.RGBA)
+	b := image.NewRGBA(bounds)
+	control := image.Rect(120, 80, 260, 100)
+	r := Rect(a, control)
+	b.Set(r.Min.X-3, r.Max.Y-1, color.White)
+	if !ControlUnchanged(a, b, control) {
+		t.Fatal("an unrelated pixel outside the search changed the control")
+	}
+	b.Set(r.Min.X-2, r.Max.Y-1, color.White)
+	if !SamePixels(a, b, r) || ControlUnchanged(a, b, control) {
+		t.Fatal("reused a match after the search margin changed")
+	}
+	b.Set(r.Max.X-1, r.Max.Y-1, color.White)
+	if SamePixels(a, b, r) {
+		t.Fatal("missed a changed pixel in the last row of a strided viewport")
+	}
+	if SamePixels(a, a, r.Add(bounds.Size())) || SamePixels(nil, b, r) ||
+		SamePixels(a, image.NewRGBA(bounds.Inset(-1)), r) || SamePixels(a, b, image.Rectangle{}) {
+		t.Fatal("incomplete or incompatible captures counted as identical")
 	}
 }

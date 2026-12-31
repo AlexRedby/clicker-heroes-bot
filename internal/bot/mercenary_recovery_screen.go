@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"clicker-heroes-bot/internal/textmask"
 )
 
 type mercenaryDeadCard struct {
@@ -106,11 +108,11 @@ func readMercenaryDeadCard(ctx context.Context, screen image.Image, row image.Po
 	w, h := b.Dx(), b.Dy()
 	levelRegion := image.Rect(b.Min.X+w*118/1000, row.Y-h*39/1000, b.Min.X+w*220/1000, row.Y-h*5/1000)
 	bonusRegion := image.Rect(b.Min.X+w*92/1000, row.Y+h*20/1000, b.Min.X+w*220/1000, row.Y+h*60/1000)
-	level, err := readGameText(ctx, screen, levelRegion, max(2, 4096/w), 7, -170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+ ")
+	level, err := readGameText(ctx, screen, levelRegion, max(2, 4096/w), 7, textmask.IsolatedWhite(170), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+ ")
 	if err != nil {
 		return card, err
 	}
-	bonus, err := readGameText(ctx, screen, bonusRegion, max(2, 2560/w), 6, -170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+%.: ")
+	bonus, err := readGameText(ctx, screen, bonusRegion, max(2, 2560/w), 6, textmask.IsolatedWhite(170), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+%.: ")
 	if err != nil {
 		return card, err
 	}
@@ -156,7 +158,7 @@ func readMercenaryRecoveryPrompt(ctx context.Context, screen image.Image) (*merc
 	}
 	b := screen.Bounds()
 	region := image.Rectangle{Min: mercenaryPoint(b, 318, 416), Max: mercenaryPoint(b, 683, 460)}
-	raw, err := readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, -170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789? ")
+	raw, err := readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, textmask.IsolatedWhite(170), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789? ")
 	if err != nil {
 		return &prompt, err
 	}
@@ -169,7 +171,7 @@ func readMercenaryRecoveryPrompt(ctx context.Context, screen image.Image) (*merc
 		return &prompt, fmt.Errorf("invalid native revive price %q", raw)
 	}
 	region = image.Rectangle{Min: mercenaryPoint(b, 39, 303), Max: mercenaryPoint(b, 145, 334)}
-	raw, err = readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, -80, "0123456789Rubies ")
+	raw, err = readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, textmask.IsolatedWhite(80), "0123456789Rubies ")
 	if err != nil {
 		return &prompt, err
 	}

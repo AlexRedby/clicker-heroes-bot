@@ -20,9 +20,54 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
+func TestCompactHUDTextRequiresIdenticalSource(t *testing.T) {
+	bounds := image.Rect(-20, 10, 940, 550)
+	hud := image.NewRGBA(bounds)
+	for _, tc := range []struct {
+		name   string
+		region image.Rectangle
+		same   func(image.Image, image.Image) bool
+		stroke uint8
+	}{
+		{"zone", progressionZoneRegion(hud), sameOfferZone, 181},
+		{"wallet", vision.Rect(hud, chooserWallet.region), chooserWallet.same, 231},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.region
+			a, b := image.NewRGBA(bounds), image.NewRGBA(bounds)
+			if tc.same(a, b) {
+				t.Fatal("empty compact text accepted")
+			}
+			// A lone pixel just above the cutoff can disappear when resampled.
+			// It must not pass as a complete label in the original resolution.
+			a.Set(r.Min.X+4, r.Min.Y+4, color.Gray{Y: tc.stroke})
+			if tc.same(a, a) {
+				t.Fatal("accepted a stroke removed by color scaling")
+			}
+			draw.Draw(a, r.Inset(3), image.White, image.Point{}, draw.Src)
+			draw.Draw(b, r.Inset(3), image.White, image.Point{}, draw.Src)
+			if !tc.same(a, b) {
+				t.Fatal("unchanged compact text rejected")
+			}
+			// A dim neighbor can affect a thin digit after color interpolation.
+			b.Set(r.Min.X+2, r.Min.Y+3, color.Gray{Y: 70})
+			if tc.same(a, b) {
+				t.Fatal("reused compact text after a sub-threshold change")
+			}
+		})
+	}
+}
+
 func TestTimelapseOfferChooserEvidence(t *testing.T) {
-	hud := image.NewRGBA(image.Rect(0, 0, 1280, 720))
-	wallet, counter := vision.Rect(hud, chooserWalletRegion), autoClickerCountRegion(hud)
+	hud := image.NewRGBA(image.Rect(0, 0, 2560, 1440))
+	icon := vision.Rect(hud, image.Rect(1197, 368, 1257, 409))
+	poolTemplate, err := vision.Template("ui/autoclicker-pool.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draw.Draw(hud, icon, poolTemplate, poolTemplate.Bounds().Min, draw.Src)
+	draw.Draw(hud, icon, image.NewUniform(color.RGBA{A: 100}), image.Point{}, draw.Over)
+	wallet, counter := vision.Rect(hud, chooserWallet.region), autoClickerCountRegion(hud)
 	for _, region := range []image.Rectangle{wallet, counter} {
 		draw.Draw(hud, region.Inset(5), image.White, image.Point{}, draw.Src)
 	}
@@ -31,7 +76,7 @@ func TestTimelapseOfferChooserEvidence(t *testing.T) {
 	estimate := &timelapse.NogardnitPreview{StartZone: 41, Observed: count, Offers: []timelapse.NogardnitProjection{{
 		Hours: 8, Rubies: 90, NoBonusZones: 151, ObservedPoolZones: 153, AllFreeZones: 156, DistinctPartial: &timelapse.PartialPool{Free: 1, Zones: 153},
 	}}}
-	for _, tc := range []string{"new count", "hidden", "changed counter", "changed balance", "changed balance without counter", "no distinct gain", "unavailable"} {
+	for _, tc := range []string{"new count", "hidden", "changed counter", "covered icon", "changed balance", "changed balance without counter", "no distinct gain", "unavailable"} {
 		t.Run(tc, func(t *testing.T) {
 			visit := timelapseOfferVisit{preview: &timelapsePreview{}, free: 3}
 			visit.preview.State.Rubies, visit.preview.State.AutoClickers = 700, 3
@@ -43,6 +88,8 @@ func TestTimelapseOfferChooserEvidence(t *testing.T) {
 				ui.Clickers = nil
 			case "changed counter":
 				draw.Draw(after, counter, image.Black, image.Point{}, draw.Src)
+			case "covered icon":
+				draw.Draw(after, icon, image.Black, image.Point{}, draw.Src)
 			case "changed balance", "changed balance without counter":
 				if tc == "changed balance without counter" {
 					ui.Clickers = nil
@@ -69,7 +116,7 @@ func TestTimelapseOfferChooserEvidence(t *testing.T) {
 				if visit.free != 3 || got.Clickers != nil || visit.preview.NogardnitPreview != nil {
 					t.Fatal(report)
 				}
-			case "changed counter":
+			case "changed counter", "covered icon":
 				if visit.free != -1 || got.Rubies != 700 || got.Clickers != nil || visit.preview.NogardnitPreview != nil {
 					t.Fatal(report)
 				}
@@ -148,7 +195,7 @@ func TestTimelapseOfferChooserReplay(t *testing.T) {
 			if tc == "changed clickers" || tc == "changed wallet" {
 				region := autoClickerCountRegion(screen)
 				if tc == "changed wallet" {
-					region = vision.Rect(screen, chooserWalletRegion)
+					region = vision.Rect(screen, chooserWallet.region)
 				}
 				changed := compactCrop(screen, screen.Bounds())
 				draw.Draw(changed, region, image.Black, image.Point{}, draw.Src)

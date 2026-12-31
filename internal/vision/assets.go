@@ -66,11 +66,45 @@ func MatchSmoothedControl(screen image.Image, region image.Rectangle, name strin
 	return matchControl(screen, region, name, image.Point{}, true)
 }
 
+func controlSearch(screen image.Image, r image.Rectangle) image.Rectangle {
+	margin := max(2, screen.Bounds().Dx()/640)
+	return r.Inset(-margin).Intersect(screen.Bounds())
+}
+
 func matchControl(screen image.Image, region image.Rectangle, name string, trim image.Point, smooth bool) (bool, error) {
 	r := Rect(screen, region)
-	margin := max(2, screen.Bounds().Dx()/640)
-	_, found, err := findControl(screen, r.Inset(-margin).Intersect(screen.Bounds()), r.Size().Sub(trim), name, smooth)
+	_, found, err := findControl(screen, controlSearch(screen, r), r.Size().Sub(trim), name, smooth)
 	return found, err
+}
+
+// SamePixels compares a capture-pixel region in two RGBA viewports.
+// Other formats and clipped or empty regions cannot prove equality.
+func SamePixels(before, after image.Image, r image.Rectangle) bool {
+	a, aOK := before.(*image.RGBA)
+	b, bOK := after.(*image.RGBA)
+	if !aOK || !bOK || a == nil || b == nil || a.Bounds() != b.Bounds() {
+		return false
+	}
+	if r.Empty() || !r.In(a.Bounds()) {
+		return false
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		i, j := a.PixOffset(r.Min.X, y), b.PixOffset(r.Min.X, y)
+		if !bytes.Equal(a.Pix[i:i+4*r.Dx()], b.Pix[j:j+4*r.Dx()]) {
+			return false
+		}
+	}
+	return true
+}
+
+// ControlUnchanged reuses a positive MatchControl result only when the entire
+// search area, including its rendering margin, is identical in both frames.
+func ControlUnchanged(before, after image.Image, region image.Rectangle) bool {
+	if before == nil || region.Empty() {
+		return false
+	}
+	r := Rect(before, region)
+	return !r.Empty() && SamePixels(before, after, controlSearch(before, r))
 }
 
 // FindControl locates fixed-size artwork within a reference-coordinate region.

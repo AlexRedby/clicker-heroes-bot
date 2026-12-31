@@ -11,6 +11,8 @@ import (
 	"time"
 
 	xdraw "golang.org/x/image/draw"
+
+	"clicker-heroes-bot/internal/textmask"
 )
 
 func TestMercenaryScrollbarIgnoresPointerAtTrackEdge(t *testing.T) {
@@ -226,13 +228,13 @@ func TestMercenaryBatchOCRKeepsLabelsAtTheirRows(t *testing.T) {
 	im := mercenaryScaled(t, "../../testdata/mercenary-collect.png", 1)
 	frame := gameFrame{image: im}
 	scale := max(2, 4096/im.Bounds().Dx())
-	separator := gameTextPadding + scale*2*(im.Bounds().Dy()*27/1000)
+	separator := textmask.Padding + scale*2*(im.Bounds().Dy()*27/1000)
 	for _, tc := range []struct {
 		name, label, wantError string
 		top                    int
 	}{
 		{"separator", "Collect", "ambiguous mercenary OCR word position", separator - 4},
-		{"paid hire", "HireNewMercenary", "unreadable mercenary row button", gameTextPadding + 4},
+		{"paid hire", "HireNewMercenary", "unreadable mercenary row button", textmask.Padding + 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := fmt.Sprintf("5\t1\t1\t1\t1\t1\t20\t%d\t60\t8\t90\t%s\n", tc.top, tc.label)

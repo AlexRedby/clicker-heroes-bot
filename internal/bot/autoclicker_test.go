@@ -18,11 +18,12 @@ import (
 func TestAutoClickerNativePool(t *testing.T) {
 	for _, path := range []string{"../../testdata/hero-startup-zero.png", "../../testdata/hero-startup-gold.png"} {
 		s := loadTestImage(t, path)
-		frame := gameFrame{image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}
+		frame := gameFrame{id: 1, image: s, context: gameContext{known: true, heroes: true, bounds: s.Bounds()}}
 		pool, err := readAutoClickerPool(context.Background(), frame)
 		if err != nil || pool != (autoClickerPool{known: true, available: 3, total: 3}) {
-			icon, iconErr := vision.MatchControl(s, image.Rect(1197, 368, 1257, 409), "ui/autoclicker-pool.png")
-			raw, rawErr := readGameText(context.Background(), s, autoClickerCountRegion(s), max(2, 4096/s.Bounds().Dx()), 7, activePoolThreshold, "0123456789/")
+			icon, iconErr := autoClickerPoolIcon(s)
+			filter, scale := poolText(s, activePoolThreshold)
+			raw, rawErr := readGameText(context.Background(), s, autoClickerCountRegion(s), scale, 7, filter, "0123456789/")
 			t.Fatalf("%s pool=%+v error=%v icon=%t %v raw=%q %v", path, pool, err, icon, iconErr, raw, rawErr)
 		}
 		// Location pixels outside the extracted hand/pool artwork must not participate in recognition.
@@ -46,17 +47,28 @@ func TestAutoClickerNativePool(t *testing.T) {
 		if masked == 0 {
 			t.Fatal("pool asset has no transparent location mask")
 		}
+		before := frame
+		frame.id++
 		frame.image = changed
 		if got, err := readAutoClickerPool(context.Background(), frame); err != nil || got != pool {
 			t.Fatalf("changed location rejected: %+v %v", got, err)
 		}
+		b := frame.context.bounds
+		point := b.Min.Add(image.Pt(b.Dx()*3/4, b.Dy()/2))
+		command := autoClickerCommand{frame: before, pool: pool, target: autoClickerMonster, point: point}
+		if !autoClickerPoolStable(s, changed) || !autoClickerCommandStable(command, frame) {
+			t.Fatal("visible icon and unchanged count did not authorize placement")
+		}
 		// The count alone cannot identify the owned pool when its icon is covered.
 		covered := image.NewRGBA(s.Bounds())
 		draw.Draw(covered, covered.Bounds(), s, s.Bounds().Min, draw.Src)
-		draw.Draw(covered, vision.Rect(s, image.Rect(1197, 368, 1257, 409)), image.NewUniform(color.Black), image.Point{}, draw.Src)
+		draw.Draw(covered, r, image.Black, image.Point{}, draw.Src)
 		frame.image = covered
 		if got, err := readAutoClickerPool(context.Background(), frame); err != nil || got.known {
 			t.Fatalf("covered icon accepted: %+v %v", got, err)
+		}
+		if autoClickerPoolStable(s, covered) || autoClickerCommandStable(command, frame) {
+			t.Fatal("covered icon retained placement authorization")
 		}
 		frame.image, frame.context.saveMenu = s, true
 		if got, err := readAutoClickerPool(context.Background(), frame); err != nil || got.known {
@@ -182,6 +194,11 @@ func TestAutoClickerNoReplayAndInputGuards(t *testing.T) {
 	}
 	if !autoClickerPoolStable(s, s) || autoClickerPoolStable(nil, s) || autoClickerPoolStable(s, image.NewRGBA(image.Rect(0, 0, 1280, 720))) {
 		t.Fatal("pool-only frame reconciliation guards failed")
+	}
+	unidentified := a
+	unidentified.frame.id = 0
+	if autoClickerCommandStable(unidentified, f) {
+		t.Fatal("command without a captured frame accepted")
 	}
 	current := f
 	current.generation++

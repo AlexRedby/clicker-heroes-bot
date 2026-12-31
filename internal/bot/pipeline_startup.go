@@ -45,20 +45,7 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 		}
 		p.startupDeadline = now.Add(budget)
 	}
-	// A final drag may finish at the deadline. Allow its settled capture and
-	// recognized footer one fixed grace period, never an unbounded retry.
-	pool := p.reads.latest[autoClickerAnalysis]
-	noFooterClicker := !p.options.autoClickers || pool.frame.id != 0 && pool.clickerPool.known &&
-		(pool.clickerPool.available == 0 || pool.clickerPool.total <= 1) && autoClickerPoolStable(pool.frame.image, p.frame.image)
-	if p.startup == startupUpgrades && (p.clickers.upgrades || p.startupSkillsReady && noFooterClicker || now.After(p.startupDeadline) && !p.startupFooterGrace(now)) {
-		if p.clickers.upgrades {
-			fmt.Println("startup: existing footer Auto Clicker handles upgrades")
-		} else if p.startupSkillsReady && noFooterClicker {
-			fmt.Println("startup: saved upgrades ready; continuing without a footer purchase")
-		} else {
-			fmt.Println("startup: upgrade footer unavailable; continuing with periodic upgrade checks")
-		}
-		p.finishStartupUpgradePass(now)
+	if p.startup == startupUpgrades && p.advanceStartupUpgrades(now) {
 		return true
 	}
 	if p.startup != startupUpgrades && now.After(p.startupDeadline) || !p.hero.enabled {
@@ -124,6 +111,23 @@ func (p *gamePipeline) planStartup(now time.Time) bool {
 	return true
 }
 
+func (p *gamePipeline) advanceStartupUpgrades(now time.Time) bool {
+	switch {
+	case p.clickers.upgrades:
+		fmt.Println("startup: existing footer Auto Clicker handles upgrades")
+	case p.startupSkillsReady && p.startupHasNoFooterClicker():
+		fmt.Println("startup: saved upgrades ready; continuing without a footer purchase")
+	case now.After(p.startupDeadline) && !p.startupFooterGrace(now):
+		fmt.Println("startup: upgrade footer unavailable; continuing with periodic upgrade checks")
+	default:
+		return false
+	}
+	p.beginStartupProgression()
+	return true
+}
+
+// A final drag may finish at the deadline. Allow its settled capture and
+// recognized footer one fixed grace period, never an unbounded retry.
 func (p *gamePipeline) startupFooterGrace(now time.Time) bool {
 	foot := p.reads.latest[heroAnalysis]
 	return p.startup == startupUpgrades && now.Before(p.startupDeadline.Add(2*time.Second)) &&
@@ -131,18 +135,25 @@ func (p *gamePipeline) startupFooterGrace(now time.Time) bool {
 			foot.frame.id != 0 && now.Sub(foot.frame.at) < 2*time.Second && foot.upgradesKnown)
 }
 
+func (p *gamePipeline) startupHasNoFooterClicker() bool {
+	pool := p.reads.latest[autoClickerAnalysis]
+	return !p.options.autoClickers || pool.clickerPool.known &&
+		(pool.clickerPool.available == 0 || pool.clickerPool.total <= 1) && autoClickerPoolFrameStable(pool.frame, p.frame)
+}
+
 // The footer pass buys upgrades unlocked by the bounded level sweep.
 func (p *gamePipeline) finishStartupUpgradePass(now time.Time) {
-	pool := p.reads.latest[autoClickerAnalysis]
-	poolCurrent := pool.frame.id != 0 && pool.clickerPool.known && pool.frame.generation == p.frame.generation &&
-		pool.frame.layout == p.frame.layout && pool.frame.context == p.frame.context && autoClickerPoolStable(pool.frame.image, p.frame.image)
 	// A bulk upgrade purchase does not establish footer clicker placement.
 	// Keep the existing bounded pass while its pool result is pending or eligible.
-	if p.options.autoClickers && !p.clickers.upgrades && !p.clickers.footerAttempted && p.clickers.footerPasses == 0 &&
-		(now.Before(p.startupDeadline) || p.startupFooterGrace(now)) && (!poolCurrent || pool.clickerPool.available > 0 && pool.clickerPool.total > 1) {
+	if !p.clickers.upgrades && !p.clickers.footerAttempted && p.clickers.footerPasses == 0 &&
+		(now.Before(p.startupDeadline) || p.startupFooterGrace(now)) && !p.startupHasNoFooterClicker() {
 		p.hero.latest = heroObservation{}
 		return
 	}
+	p.beginStartupProgression()
+}
+
+func (p *gamePipeline) beginStartupProgression() {
 	p.hero.interrupt()
 	p.invalidateReads(heroAnalysis)
 	if !p.clickers.upgrades {

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"clicker-heroes-bot/internal/textmask"
 )
 
 var levelNumber = regexp.MustCompile(`(?i)^[li]v[li]\s*([0-9]+)$`)
@@ -19,18 +21,18 @@ func readHeroGold(ctx context.Context, screen image.Image) (float64, error) {
 	b := screen.Bounds()
 	w, h := b.Dx(), b.Dy()
 	region := image.Rect(b.Min.X+w*156/1000, b.Min.Y+h*25/1000, b.Min.X+w*34/100, b.Min.Y+h*12/100)
-	threshold := 180
+	threshold := uint8(180)
 	if w >= 2048 {
 		// Isolate the bright core of large digits so the first digit stays separate from the decimal point.
 		threshold = 194
 	}
 	// Exclude bright scenery connected to the translucent panel's crop edges.
-	value, err := readGameNumber(ctx, screen, region, max(1, 2048/w), 7, -threshold)
+	value, err := readGameNumber(ctx, screen, region, max(1, 2048/w), 7, textmask.IsolatedWhite(threshold))
 	if !errors.Is(err, errUnreadableGameNumber) || ctx.Err() != nil {
 		return value, err
 	}
 	// A faint leading digit can disappear in the mask; retry only an unreadable result.
-	return readGameNumber(ctx, screen, region, max(1, 2048/w), 7, -170)
+	return readGameNumber(ctx, screen, region, max(1, 2048/w), 7, textmask.IsolatedWhite(170))
 }
 
 func readHeroPrice(ctx context.Context, screen image.Image, button image.Point) (float64, error) {
@@ -46,7 +48,7 @@ func readHeroPrice(ctx context.Context, screen image.Image, button image.Point) 
 	region := heroPriceRegion(screen, button)
 	psm := 7
 	if kind, _ := readHeroButtonKind(screen, button); kind == heroButtonHire {
-		mask, err := gameTextMask(screen, region, 0)
+		mask, err := textmask.Yellow().Mask(screen, region)
 		if err != nil {
 			return 0, err
 		}
@@ -74,7 +76,7 @@ func readHeroPrice(ctx context.Context, screen image.Image, button image.Point) 
 			}
 		}
 	}
-	return readGameNumber(ctx, screen, region, scale, psm, 0)
+	return readGameNumber(ctx, screen, region, scale, psm, textmask.Yellow())
 }
 
 // Retain the full region so callers can reject prices clipped by the viewport.
@@ -144,7 +146,7 @@ func readHeroLevel(ctx context.Context, screen image.Image, button image.Point) 
 	}
 	region.Min.Y = max(region.Min.Y, bestStart-3)
 	region.Max.Y = min(region.Max.Y, bestEnd+4)
-	raw, err := readGameText(ctx, screen, region, max(1, 2048/w), 7, 180, "0123456789LVlviI")
+	raw, err := readGameText(ctx, screen, region, max(1, 2048/w), 7, textmask.White(180), "0123456789LVlviI")
 	if err != nil {
 		return 0, err
 	}

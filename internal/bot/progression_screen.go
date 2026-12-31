@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
 	"gocv.io/x/gocv"
@@ -107,7 +108,7 @@ func readProgressionState(ctx context.Context, frame gameFrame, states [9]skillS
 		// Keep the labels in the crop. With only digits allowed, Tesseract
 		// can join part of the DPS label to a scientific exponent.
 		region := image.Rect(w*35/1000, h*243/1000, w*175/1000, h*307/1000).Add(b.Min)
-		damage := scaleTextCrop(screen, region, region.Size().Mul(max(2, 3840/w)))
+		damage := textmask.ScaleColor(screen, region, region.Size().Mul(max(2, 3840/w)))
 		raw, err := readTextImage(ctx, damage, 6, "0123456789.eE DPS(idle)ClickDamage")
 		if err != nil {
 			return s, err
@@ -136,25 +137,25 @@ func progressionDamage(raw string) (float64, bool) {
 	return max(a, b), true
 }
 
-// Separate the white glyphs from bright scenery before removing components
-// touching the crop edge. Otherwise snow can erase an entire digit.
-const zoneWhiteThreshold = -220
-
 func progressionZoneRegion(screen image.Image) image.Rectangle {
 	b := screen.Bounds()
 	w, h := b.Dx(), b.Dy()
 	return image.Rect(b.Min.X+w*62/100, b.Min.Y+h*118/1000, b.Min.X+w*89/100, b.Min.Y+h*154/1000)
 }
 
-func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
-	region := progressionZoneRegion(screen)
-	scale, threshold := max(3, 8192/screen.Bounds().Dx()), zoneWhiteThreshold
-	if screen.Bounds().Dx() < 1280 {
+func zoneText(screen image.Image) (textmask.Filter, int) {
+	width := screen.Bounds().Dx()
+	if width < 1280 {
 		// Preserve the Lvl prefix and fine digit strokes before removing the scenery.
-		screen = scaleTextCrop(screen, region, region.Size().Mul(4))
-		region, scale, threshold = screen.Bounds(), 1, -180
+		return textmask.IsolatedWhite(180).ResizeColor(progressionZoneRegion(screen).Size().Mul(4)), 1
 	}
-	raw, err := readGameText(ctx, screen, region, scale, 7, threshold, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+	// A lower cutoff can join the final digit to the snow at the crop edge.
+	return textmask.IsolatedWhite(220), max(3, 8192/width)
+}
+
+func readProgressionZone(ctx context.Context, screen image.Image) (int, error) {
+	filter, scale := zoneText(screen)
+	raw, err := readGameText(ctx, screen, progressionZoneRegion(screen), scale, 7, filter, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
 	if err != nil {
 		return 0, err
 	}

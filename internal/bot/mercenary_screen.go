@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/vision"
 
 	"gocv.io/x/gocv"
@@ -147,7 +148,7 @@ func readMercenaryQuestOkay(ctx context.Context, screen image.Image) (image.Poin
 	}
 	b := screen.Bounds()
 	region := mercenaryOkayRegion(b)
-	raw, err := readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, 170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
+	raw, err := readGameText(ctx, screen, region, max(2, 4096/b.Dx()), 7, textmask.White(170), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
 	if err != nil {
 		return image.Point{}, err
 	}
@@ -302,14 +303,13 @@ func mercenaryButtonRegion(b image.Rectangle, y int) image.Rectangle {
 }
 
 func readMercenaryButtons(ctx context.Context, screen image.Image, region image.Rectangle, scale, psm int, formats ...string) (string, error) {
+	filter := textmask.IsolatedWhite(170)
 	if scale >= 6 {
-		// At 640px, thresholding first destroys the small rounded glyph strokes.
-		// Resize the color crop first; TSV positions retain the same total scale.
-		scaled := image.NewRGBA(image.Rect(0, 0, region.Dx()*scale, region.Dy()*scale))
-		xdraw.CatmullRom.Scale(scaled, scaled.Bounds(), screen, region, draw.Src, nil)
-		screen, region, scale = scaled, scaled.Bounds(), 1
+		// At 640px the color crop preserves rounded strokes and TSV positions.
+		filter = filter.ResizeColor(region.Size().Mul(scale))
+		scale = 1
 	}
-	return readGameText(ctx, screen, region, scale, psm, -170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789: ", formats...)
+	return readGameText(ctx, screen, region, scale, psm, filter, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789: ", formats...)
 }
 
 var mercenaryDurationText = regexp.MustCompile(`(?i)^time:\s*([0-9]{1,4})\s+(minute|hour|day)s?$`)
@@ -481,9 +481,9 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 				height, hErr := strconv.Atoi(fields[9])
 				// OCR bounds may cross a separator; the word center identifies its row.
 				center := y + height/2
-				index := (center - gameTextPadding) / (scale * (cropHeight + 2))
-				if yErr != nil || hErr != nil || height <= 0 || height > scale*cropHeight || y < gameTextPadding || index < 0 || index >= len(labels) ||
-					center >= gameTextPadding+scale*(index*(cropHeight+2)+cropHeight) || y+height > gameTextPadding+scale*buttons.Bounds().Dy() {
+				index := (center - textmask.Padding) / (scale * (cropHeight + 2))
+				if yErr != nil || hErr != nil || height <= 0 || height > scale*cropHeight || y < textmask.Padding || index < 0 || index >= len(labels) ||
+					center >= textmask.Padding+scale*(index*(cropHeight+2)+cropHeight) || y+height > textmask.Padding+scale*buttons.Bounds().Dy() {
 					return out, fmt.Errorf("ambiguous mercenary OCR word position %q", line)
 				}
 				labels[index] += " " + strings.TrimSpace(fields[11])
@@ -538,7 +538,7 @@ func readMercenaryObservation(ctx context.Context, frame gameFrame) (mercenaryOb
 			continue
 		}
 		region := mercenaryQuestTextRegion(b, start)
-		raw, err := readGameText(ctx, screen, region, max(2, 4096/w), 6, 170, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+% .:")
+		raw, err := readGameText(ctx, screen, region, max(2, 4096/w), 6, textmask.White(170), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+% .:")
 		if err != nil {
 			return out, err
 		}

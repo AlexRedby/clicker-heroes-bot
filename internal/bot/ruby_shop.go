@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -86,20 +87,37 @@ func rubyShopControls(screen image.Image) (rubyShopObservation, bool) {
 }
 
 type shopTextLine struct {
-	region                         image.Rectangle
-	compactWidth, compactThreshold int
+	region           image.Rectangle
+	compactWidth     int
+	compactThreshold uint8
 }
 
-var chooserWalletRegion = image.Rect(661, 143, 751, 171)
+var chooserWallet = shopTextLine{image.Rect(661, 143, 751, 171), 2560, 230}
+
+func (line shopTextLine) filter(compact bool) textmask.Filter {
+	if compact {
+		// Resize in color first to preserve narrow letter strokes.
+		size := line.region.Size().Mul(line.compactWidth).Div(1280)
+		return textmask.IsolatedWhite(line.compactThreshold).ResizeColor(size)
+	}
+	return textmask.IsolatedWhite(230)
+}
+
+func (line shopTextLine) same(before, after image.Image) bool {
+	if before == nil {
+		return false
+	}
+	return sameHUDText(before, after, vision.Rect(before, line.region), line.filter(before.Bounds().Dx() < 1280))
+}
 
 func shopTextLines(chooser, compact bool) ([]shopTextLine, string) {
 	const text = "0123456789. Hero Souls Timelapse Quick Ascension"
 	if chooser {
-		rows := []shopTextLine{{chooserWalletRegion, 2560, -230}}
+		rows := []shopTextLine{chooserWallet}
 		for i := range timelapse.Offers() {
 			y := 110 * i
-			rows = append(rows, shopTextLine{image.Rect(517, 217+y, 625, 257+y), 2560, -230},
-				shopTextLine{image.Rect(787, 227+y, 843, 252+y), 2560, -230})
+			rows = append(rows, shopTextLine{image.Rect(517, 217+y, 625, 257+y), 2560, 230},
+				shopTextLine{image.Rect(787, 227+y, 843, 252+y), 2560, 230})
 		}
 		return rows, "0123456789h"
 	}
@@ -110,14 +128,14 @@ func shopTextLines(chooser, compact bool) ([]shopTextLine, string) {
 	}
 	reward := image.Rect(848, 331, 1071, 354)
 	rows := []shopTextLine{
-		{balance, 2560, -230},
-		{reward, 2560, -202},
-		{image.Rect(992, 388, 1038, 411), 2560, -230}, // Quick Ascension price
-		{image.Rect(237, 401, 337, 420), 2560, -220},  // Timelapse label
-		{quickLabel, 2560, -230},
+		{balance, 2560, 230},
+		{reward, 2560, 202},
+		{image.Rect(992, 388, 1038, 411), 2560, 230}, // Quick Ascension price
+		{image.Rect(237, 401, 337, 420), 2560, 220},  // Timelapse label
+		{quickLabel, 2560, 230},
 	}
 	if compact {
-		rows = append(rows, shopTextLine{reward, 2240, -210})
+		rows = append(rows, shopTextLine{reward, 2240, 210})
 	}
 	return rows, text
 }
@@ -137,19 +155,13 @@ func readRubyShop(ctx context.Context, screen image.Image) (rubyShopObservation,
 	if compact {
 		width, rowHeight = 2560/5, 2*46
 	}
-	batch := image.NewGray(image.Rect(0, 0, width, rowHeight*len(rows)+gameTextPadding))
+	batch := image.NewGray(image.Rect(0, 0, width, rowHeight*len(rows)+textmask.Padding))
 	for i, row := range rows {
-		source, crop, threshold := screen, vision.Rect(screen, row.region), -230
-		if compact {
-			// Resize in color first to preserve narrow letter strokes.
-			source = scaleTextCrop(screen, crop, row.region.Size().Mul(row.compactWidth).Div(1280))
-			crop, threshold = source.Bounds(), row.compactThreshold
-		}
-		mask, err := gameTextMask(source, crop, threshold)
+		mask, err := row.filter(compact).Mask(screen, vision.Rect(screen, row.region))
 		if err != nil {
 			return rubyShopObservation{}, err
 		}
-		draw.Draw(batch, mask.Bounds().Add(image.Pt(gameTextPadding, gameTextPadding+i*rowHeight)), mask, image.Point{}, draw.Src)
+		draw.Draw(batch, mask.Bounds().Add(image.Pt(textmask.Padding, textmask.Padding+i*rowHeight)), mask, image.Point{}, draw.Src)
 	}
 	text, err := readTextImage(ctx, batch, 6, chars)
 	if err != nil {

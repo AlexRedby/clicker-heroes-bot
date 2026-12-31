@@ -326,6 +326,41 @@ func TestAutoClickerPeriodicPoolRecovery(t *testing.T) {
 	}
 }
 
+func TestStartupSavedSkillsWaitForCurrentClickerPool(t *testing.T) {
+	f := clickerPreparationFrame(t)
+	for _, tc := range []struct {
+		name   string
+		change func(*gameFrame)
+	}{
+		{"generation", func(f *gameFrame) { f.generation-- }},
+		{"layout", func(f *gameFrame) { f.layout-- }},
+		{"future frame", func(f *gameFrame) { f.id++ }},
+		{"missing frame", func(f *gameFrame) { f.id = 0 }},
+		{"context", func(f *gameFrame) { f.context.window = "another window" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true, autoClickers: true})
+			p.frame, p.generation, p.layout = f, f.generation, f.layout
+			p.startup, p.startupCheck, p.startupSkillsReady = startupUpgrades, false, true
+			p.hero.latest = heroObservation{frame: f}
+			pool := observation{frame: f, clickerPool: autoClickerPool{known: true, total: 3}}
+			tc.change(&pool.frame)
+			p.reads.latest[autoClickerAnalysis] = pool
+			p.planStartup(f.at)
+			if p.startup != startupUpgrades || p.hero.latest.frame.id != f.id {
+				t.Fatalf("stale pool affected startup: phase=%v, hero frame=%v", p.startup, p.hero.latest.frame.id)
+			}
+			pool.frame = f
+			pool.frame.id--
+			p.reads.latest[autoClickerAnalysis] = pool
+			p.planStartup(f.at)
+			if p.startup != startupProgression {
+				t.Fatal("empty pool on a stable frame delayed startup handoff")
+			}
+		})
+	}
+}
+
 func TestStartupBulkWaitsForFooterPool(t *testing.T) {
 	requireOCR(t)
 	screen := loadTestImage(t, "../../testdata/hero-startup-zero.png")
@@ -554,6 +589,7 @@ func TestAutoClickerPlanningRejectsStalePoolContext(t *testing.T) {
 		func(f *gameFrame) { f.generation++ },
 		func(f *gameFrame) { f.layout++ },
 		func(f *gameFrame) { f.id++ },
+		func(f *gameFrame) { f.id = 0 },
 		func(f *gameFrame) { f.context.window = "another window" },
 	} {
 		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{autoClickers: true})

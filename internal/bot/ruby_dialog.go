@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"clicker-heroes-bot/internal/rubybudget"
+	"clicker-heroes-bot/internal/textmask"
 	"clicker-heroes-bot/internal/timelapse"
 	"clicker-heroes-bot/internal/vision"
 )
@@ -159,14 +160,14 @@ func readRubyDialog(ctx context.Context, screen image.Image) (rubyDialogObservat
 	scale := max(1, (2560+screen.Bounds().Dx()-1)/screen.Bounds().Dx())
 	const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz?.,:! "
 	for i, row := range spec.lines {
-		psm, alphabet, threshold := 7, chars, 245
+		psm, alphabet, threshold := 7, chars, uint8(245)
 		switch row.style {
 		case rubyDialogLabel:
 			psm, alphabet, threshold = 13, "YesNoOkay", 230
 		case rubyDialogDimmedWallet:
 			alphabet, threshold = "0123456789,", 151
 		}
-		text, err := readGameText(ctx, screen, vision.Rect(screen, row.region), scale, psm, threshold, alphabet)
+		text, err := readGameText(ctx, screen, vision.Rect(screen, row.region), scale, psm, textmask.White(threshold), alphabet)
 		if err != nil {
 			return rubyDialogObservation{}, fmt.Errorf("read Ruby Shop purchase dialog: %w", err)
 		}

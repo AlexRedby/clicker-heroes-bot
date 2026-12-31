@@ -90,10 +90,10 @@ jobs:
             }
           }
           exit $status
-      - name: Verify plan files, OCR execution, Quick Ascension, ordinary resets and journal recovery
-        run: go test -count=1 -timeout=3m ./internal/ocr ./internal/planfile ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+      - name: Verify plan files, OCR masks and execution, Quick Ascension, ordinary resets and journal recovery
+        run: go test -count=1 -timeout=3m ./internal/ocr ./internal/textmask ./internal/planfile ./internal/ancientcalc ./internal/timelapse ./internal/transcension
       - name: Vet capture, OCR, plan files, private state files and progression
-        run: go vet ./internal/windowcapture ./internal/ocr ./internal/planfile ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+        run: go vet ./internal/windowcapture ./internal/ocr ./internal/textmask ./internal/planfile ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
 
   bot:
     name: Build and test the bot
@@ -169,6 +169,11 @@ jobs:
         run: >-
           go test -count=1 -tags customenv
           -run '^Test(QuickAncient.*|SteamReceipt.*|TimelapseCheckOwnsOnlyItsDecodedSave|RubyBudgetRequiresAnExportBeforeOpening|Command(ProtectsRubyLedgerWithoutAllowance|PlanSources|AncientBatchUsesExplicitSource|QuestGoalsNeedNoAncientReport|RejectsPlanOverRunInputs|RechecksPlanOutputBeforeWrite|CanceledBeforePreview))$'
+          ./internal/bot
+      - name: Verify Auto Clicker input and compact HUD readings
+        run: >-
+          go test -count=1 -tags customenv
+          -run '^Test(AutoClickerNoReplayAndInputGuards|AutoClickerPlanningRejectsStalePoolContext|CompactAutoClickerPoolStability|CompactHUDTextRequiresIdenticalSource|StartupSavedSkillsWaitForCurrentClickerPool)$'
           ./internal/bot
       - name: Test zone labels, mercenary clicks and Ascension receipts
         run: >-
