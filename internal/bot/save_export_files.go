@@ -32,14 +32,27 @@ var (
 	errExportUnstable  = errors.New("exported save is still changing")
 )
 
+// On Unix, cleaning ".." across a symlink can select a different directory
+// from the one ReadDir listed. Keep the same path through read and cleanup.
+func exportEntryPath(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(dir, name)
+	}
+	if !strings.HasSuffix(dir, "/") {
+		dir += "/"
+	}
+	return dir + name
+}
+
 func snapshotExports(dir string) (exportSnapshot, error) {
 	entries, err := os.ReadDir(dir)
 	if runtime.GOOS == "darwin" && os.IsNotExist(err) && filepath.Base(dir) == "export" {
 		// Steam creates this directory on the first Save. Keep an empty
 		// baseline for that transaction without creating any game files.
-		path := filepath.Clean(dir)
+		path := strings.TrimRight(dir, "/")
+		parent, _ := filepath.Split(path)
 		_, pathErr := os.Lstat(path)
-		save, saveErr := os.Lstat(filepath.Join(filepath.Dir(path), "playerSaveData.txt"))
+		save, saveErr := os.Lstat(parent + "playerSaveData.txt")
 		if os.IsNotExist(pathErr) && saveErr == nil && save.Mode().IsRegular() {
 			return make(exportSnapshot), nil
 		}
@@ -52,7 +65,7 @@ func snapshotExports(dir string) (exportSnapshot, error) {
 		if !entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0 || !strings.HasPrefix(entry.Name(), "clickerHeroSave") || !strings.HasSuffix(entry.Name(), ".txt") {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
+		path := exportEntryPath(dir, entry.Name())
 		info, err := os.Lstat(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {

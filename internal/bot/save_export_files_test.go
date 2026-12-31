@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -81,6 +82,73 @@ func TestReadFreshExportIgnoresStaleAndFindsNew(t *testing.T) {
 	got, err := readFreshExport(ctx, dir, before)
 	if err != nil || got.path != newPath || string(got.data) != string(want) {
 		t.Fatalf("unexpected export: %+v, %v", got, err)
+	}
+}
+
+func TestReadFreshExportKeepsSelectedDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symlink parent resolution")
+	}
+	root := t.TempDir()
+	selected := filepath.Join(root, "selected")
+	nested := filepath.Join(selected, "nested")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "current")
+	if err := os.Symlink(nested, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dir := link + "/.."
+	if runtime.GOOS == "darwin" {
+		if err := os.WriteFile(filepath.Join(selected, "playerSaveData.txt"), []byte("existing"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if first, err := snapshotExports(dir + "/export/"); err != nil || first == nil || len(first) != 0 {
+			t.Error("first Save checked the wrong Steam directory", err)
+		}
+	}
+
+	// An unrelated save already exists in the directory that would be
+	// reached by cleaning ".." before resolving the symlink.
+	const name = "clickerHeroSave.txt"
+	other := filepath.Join(root, name)
+	existing := testIntegratedGildSave(t, false)
+	if err := os.WriteFile(other, existing, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshotExports(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(selected, name)
+	data := testIntegratedGildSave(t, true)
+	if err := os.WriteFile(fresh, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	options := &saveExportOptions{dir: dir, reserve: "0", skillRate: 1, planOutput: filepath.Join(root, "plan.json")}
+	result, err := readExport(exportJob{ctx: ctx, options: *options, before: before, purpose: exportAllocation})
+	if err != nil || result.plan == nil || result.file == nil {
+		t.Fatal("missing fresh export", err)
+	}
+	if result.plan.SaveHash != ancientcalc.DecodeSave(ctx, data).SaveHash() {
+		t.Error("calculated purchases from a save outside the selected directory")
+	}
+	f := testPipelineFrame()
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{export: options})
+	p.frame, p.layout = f, f.layout
+	p.export = saveExporter{requested: true, active: true, step: exportReadFile, window: f.context.window, jobFrame: f.id, purpose: exportAllocation}
+	if err := p.accept(ctx, observation{kind: exportAnalysis, frame: f, export: result}, f.at); err != nil || p.ancient.plan == nil {
+		t.Fatal("fresh export was not accepted", err)
+	}
+	if got, err := os.ReadFile(other); err != nil || !bytes.Equal(got, existing) {
+		t.Error("cleanup changed an unrelated save", err)
+	}
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Error("accepted generated export was not cleaned up", err)
 	}
 }
 

@@ -31,13 +31,14 @@ func (f outputFile) check() error {
 		if err != nil && (!f.allowMissing || !os.IsNotExist(err)) {
 			return err
 		}
-		if source != nil && out != nil {
-			if !os.SameFile(source, out) {
+		if source != nil {
+			// A new output can have the same cleaned spelling as an
+			// existing input in a different directory reached via a link.
+			if out == nil || !os.SameFile(source, out) {
 				continue
 			}
 		} else {
-			// Preflight can run before the output folder exists. A generated
-			// export may also have been cleaned up. Keep those names reserved.
+			// Keep the name of a removed export reserved.
 			target, err := filepath.Abs(f.path)
 			if err != nil {
 				return err

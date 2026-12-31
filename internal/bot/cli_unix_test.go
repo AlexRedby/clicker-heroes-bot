@@ -66,6 +66,23 @@ func TestCommandPreservesSaveThroughSymlinkParent(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "report.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("created a report at the cleaned path")
 	}
+
+	// These spellings collapse to the same absolute path, but only the
+	// first one resolves into exports. The new report is a separate file.
+	distinct := filepath.Join(dir, "save.txt")
+	cmd, err = parseTestCommand("-mode", "ancients-plan", "-save", viaLink, "-ancient-plan-out", distinct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.execute(t.Context(), io.Discard); err != nil {
+		t.Fatal("rejected a distinct output", err)
+	}
+	if data, err := os.ReadFile(distinct); err != nil || len(data) == 0 || bytes.Equal(data, save) {
+		t.Fatal("missing separate report", err)
+	}
+	if data, err := os.ReadFile(source); err != nil || !bytes.Equal(data, save) {
+		t.Fatal("changed the selected save", err)
+	}
 }
 
 func TestCommandScreenshotOCRDeadline(t *testing.T) {
