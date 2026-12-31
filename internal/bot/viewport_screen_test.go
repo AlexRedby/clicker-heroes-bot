@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"clicker-heroes-bot/internal/planfile"
@@ -22,25 +23,33 @@ func TestViewportRecognitionTimingSurvivesRejection(t *testing.T) {
 	blank := image.NewRGBA(window)
 	desktop := image.Rect(0, 0, 1280, 720)
 	scene := nativeScene{Window: "game", Display: 1, Bounds: window, Desktop: desktop, Pixels: desktop.Size()}
-	v := captureSession{windowed: true, epoch: 1}
-	taken := time.Now()
-	for _, cached := range []bool{false, true} {
-		if cached {
-			shot := v.windowFrame(screen, scene, taken)
-			if !shot.verifiedContext() || shot.taken != taken || shot.geometry.ROI != window || shot.recognitionTime <= 0 {
-				t.Fatal("HUD did not establish the viewport")
+	// With a fixed clock, successful and rejected reads both take zero ticks.
+	synctest.Test(t, func(t *testing.T) {
+		v := captureSession{windowed: true, epoch: 1}
+		var metrics pipelineMetrics
+		taken := time.Now()
+		for _, cached := range []bool{false, true} {
+			if cached {
+				shot := v.windowFrame(screen, scene, taken)
+				if !shot.verifiedContext() || shot.taken != taken || shot.geometry.ROI != window {
+					t.Fatal("HUD did not establish the viewport")
+				}
+				metrics.recordCapture(0, shot)
 			}
+			missing := v.windowFrame(blank, scene, taken)
+			if missing.reason == "" || !missing.taken.IsZero() ||
+				missing.recognized.known || v.geometry != (viewportGeometry{}) || missing.verifiedContext() {
+				t.Fatalf("cached=%t: failed recognition retained actionable pixels", cached)
+			}
+			metrics.recordCapture(0, missing)
 		}
-		missing := v.windowFrame(blank, scene, taken)
-		if missing.reason == "" || missing.recognitionTime <= 0 || !missing.taken.IsZero() ||
-			missing.recognized.known || v.geometry != (viewportGeometry{}) || missing.verifiedContext() {
-			t.Fatalf("cached=%t: failed recognition lost timing or retained actionable pixels", cached)
+		wrongSize := v.windowFrame(hud, scene, taken)
+		if wrongSize.reason == "" || wrongSize.contextChecked {
+			t.Fatal("inconsistent geometry must be rejected before HUD recognition")
 		}
-	}
-	wrongSize := v.windowFrame(hud, scene, taken)
-	if wrongSize.reason == "" || wrongSize.recognitionTime != 0 {
-		t.Fatal("geometry rejected before recognition was counted as a HUD check")
-	}
+		metrics.recordCapture(0, wrongSize)
+		requirePipelineStats(t, metrics.String(), "captures=1 ", "context=count=3 window=3 p50=0s p95=0s", "viewport-unavailable={count=3 ")
+	})
 }
 
 func TestViewportNativeGuardAndRelease(t *testing.T) {
@@ -222,7 +231,7 @@ func TestViewportContextFollowsOnlyTheVerifiedFrame(t *testing.T) {
 	if err != nil || roi != bounds || !first.heroes {
 		t.Fatalf("HUD discovery failed: %v %+v %v", roi, first, err)
 	}
-	shot = &viewportImage{Image: hud, geometry: g, recognized: first, recognitionTime: time.Millisecond, taken: now}
+	shot = &viewportImage{Image: hud, geometry: g, recognized: first, contextChecked: true, recognitionTime: time.Millisecond, taken: now}
 	if c := capture(); !c.heroes || c.geometry != g || c.window != window || p.frame.at != shot.taken {
 		t.Fatalf("lost frame identity: %+v", c)
 	}

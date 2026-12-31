@@ -174,8 +174,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 		}
 		return fmt.Errorf("capture game: %w", err)
 	}
-	verified := tagged && (shot.verifiedContext() || !p.options.windowed && shot.focus != nil)
-	p.metrics.recordCapture(captureElapsed, shot, verified)
+	p.metrics.recordCapture(captureElapsed, shot)
 	if !p.controls.valid(ctx, p.generation) {
 		return nil
 	}
@@ -192,7 +191,7 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 	}
 	var c gameContext
 	switch {
-	case verified:
+	case tagged && (shot.verifiedContext() || !p.options.windowed && shot.focus != nil):
 		c = shot.recognized
 	case tagged && (shot.reason != "" || shot.recognized.known):
 		// An unavailable or inconsistent viewport must never be treated as

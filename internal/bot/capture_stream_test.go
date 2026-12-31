@@ -302,10 +302,13 @@ func TestPrimaryDisplayFocusBarrierAndMidCaptureSwitch(t *testing.T) {
 			t.Fatal("duplicate HUD recognition")
 			return gameContext{}, nil
 		},
-	}, pipelineOptions{fishInterval: time.Second})
+	}, pipelineOptions{fishInterval: time.Second, stats: true})
 	capture := func() error { return p.capture(t.Context(), time.Now()) }
 	if err := capture(); err != nil || p.frame.context.window != "game A" || barriers != 1 {
 		t.Fatal("missing initial focus barrier", err, barriers)
+	}
+	if p.metrics.contextTime.Snapshot().Count != 1 {
+		t.Fatal("missing primary display recognition sample")
 	}
 	before := p.frame
 	changeDuringCapture = true

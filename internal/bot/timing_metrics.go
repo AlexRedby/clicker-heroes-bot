@@ -141,17 +141,16 @@ func (m *pipelineMetrics) recordInput(a *gameAction, start, end time.Time, compl
 	}
 }
 
-func (m *pipelineMetrics) recordCapture(elapsed time.Duration, shot *viewportImage, verified bool) {
+func (m *pipelineMetrics) recordCapture(elapsed time.Duration, shot *viewportImage) {
 	if m == nil {
 		return
 	}
-	unavailable := shot != nil && shot.reason != ""
-	if verified || unavailable && shot.recognitionTime > 0 {
+	if shot != nil && shot.contextChecked {
 		// Native discovery and recognition are already part of this call.
 		m.contextTime.Record(shot.recognitionTime)
 		elapsed = max(0, elapsed-shot.recognitionTime)
 	}
-	if unavailable {
+	if shot != nil && shot.reason != "" {
 		// A placeholder clears stale controls but contains no game pixels.
 		m.unavailable.Record(elapsed)
 		return

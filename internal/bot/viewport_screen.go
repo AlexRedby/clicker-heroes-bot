@@ -18,6 +18,7 @@ type viewportImage struct {
 	// Belongs to this exact immutable crop. Only geometry survives into the
 	// next capture, which must recognize the HUD or modal again.
 	recognized      gameContext
+	contextChecked  bool // A check can finish within one clock tick, even on failure.
 	recognitionTime time.Duration
 }
 
@@ -134,7 +135,7 @@ func withCaptureFocus(read captureReader, window func() string, windowed bool) c
 			if err != nil {
 				return nil, err
 			}
-			shot.recognitionTime = time.Since(start)
+			shot.contextChecked, shot.recognitionTime = true, time.Since(start)
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -232,7 +233,7 @@ func (v *captureSession) windowFrame(screen image.Image, scene nativeScene, take
 	elapsed := time.Since(start)
 	if err != nil {
 		shot := v.unavailable(scene, err.Error())
-		shot.recognitionTime = elapsed
+		shot.contextChecked, shot.recognitionTime = true, elapsed
 		return shot
 	}
 	if discover {
@@ -240,5 +241,5 @@ func (v *captureSession) windowFrame(screen image.Image, scene nativeScene, take
 	}
 	v.geometry = geometry
 	return &viewportImage{Image: viewportCrop(screen, geometry), geometry: geometry,
-		taken: taken, recognized: recognized, recognitionTime: elapsed}
+		taken: taken, recognized: recognized, contextChecked: true, recognitionTime: elapsed}
 }

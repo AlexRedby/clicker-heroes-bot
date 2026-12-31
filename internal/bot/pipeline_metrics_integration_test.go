@@ -200,11 +200,11 @@ func TestPipelineStatsCaptureOutcomes(t *testing.T) {
 		window := "private-window-name"
 		p.readers.window = func() string { t.Fatal("repeated focus lookup"); return "" }
 		native := &viewportImage{Image: image.NewRGBA(bounds), focus: &window,
-			recognized: gameContext{known: true, bounds: bounds}, recognitionTime: 15 * time.Millisecond,
+			recognized: gameContext{known: true, bounds: bounds}, contextChecked: true, recognitionTime: 15 * time.Millisecond,
 			taken: time.Now().Add(-30 * time.Millisecond)}
 		capture(native, nil)
 		p.readers.window = nil
-		placeholder.recognitionTime = 25 * time.Millisecond
+		placeholder.contextChecked, placeholder.recognitionTime = true, 25*time.Millisecond
 		capture(placeholder, nil)
 		report := p.statsSummary(t.Context())
 		requirePipelineStats(t, report, "captures=2 capture=85ms", "context=count=3 window=3 p50=15ms p95=25ms",
@@ -217,31 +217,32 @@ func TestPipelineStatsCaptureOutcomes(t *testing.T) {
 }
 
 func TestWaitReasonPrecedence(t *testing.T) {
-	p := gamePipeline{settleUntil: time.Now().Add(time.Second)}
-	if got := p.waitReason(time.Now()); got != waitSettling {
+	now := time.Unix(100, 0)
+	p := gamePipeline{settleUntil: now.Add(time.Second)}
+	if got := p.waitReason(now); got != waitSettling {
 		t.Fatalf("settling reason = %d", got)
 	}
 	p.settleUntil = time.Time{}
-	if got := p.waitReason(time.Now()); got != waitUnknownContext {
+	if got := p.waitReason(now); got != waitUnknownContext {
 		t.Fatalf("unknown context reason = %d", got)
 	}
 	p.frame.context.known = true
 	p.frame.context.questDialog = true
-	if got := p.waitReason(time.Now()); got != waitCoveringModal {
+	if got := p.waitReason(now); got != waitCoveringModal {
 		t.Fatalf("covering dialog reason = %d", got)
 	}
 	p.frame.context.questDialog = false
 	p.frame.context.overlayClose = image.Pt(20, 30)
-	if got := p.waitReason(time.Now()); got != waitCoveringModal {
+	if got := p.waitReason(now); got != waitCoveringModal {
 		t.Fatalf("overlay reason = %d", got)
 	}
 	p.frame.context.overlayClose = image.Point{}
 	p.hero.pending = &heroAttempt{}
-	if got := p.waitReason(time.Now()); got != waitAwaitingConfirmation {
+	if got := p.waitReason(now); got != waitAwaitingConfirmation {
 		t.Fatalf("hero confirmation reason = %d", got)
 	}
 	p.hero.pending = nil
-	if got := p.waitReason(time.Now()); got != waitNoDueAction {
+	if got := p.waitReason(now); got != waitNoDueAction {
 		t.Fatalf("idle reason = %d", got)
 	}
 }
