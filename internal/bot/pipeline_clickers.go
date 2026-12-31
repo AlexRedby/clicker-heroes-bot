@@ -133,7 +133,7 @@ func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
 		}
 	}
 	p.observeFooterClicker(out)
-	p.reads.latest[autoClickerAnalysis] = out
+	p.reads.remember(&out)
 	p.checkTimelapsePool(out, now)
 	if p.clickers.pending == nil && out.clickerPool.known && (out.clickerPool.available == 0 || p.clickers.blocked) {
 		p.nextClickerRead = now.Add(clickerRecheckInterval)

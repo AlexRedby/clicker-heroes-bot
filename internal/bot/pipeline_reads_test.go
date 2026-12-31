@@ -65,6 +65,103 @@ func TestProgressionModeAndZoneShareFrameWithoutSharingCompletion(t *testing.T) 
 	}
 }
 
+func TestLatestReadsReleasePixelsAfterHandoff(t *testing.T) {
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{
+		skills: true, progression: true, mercenaries: true,
+	})
+	f := testPipelineFrame()
+	f.context.heroes = true
+	p.frame, p.layout = f, f.layout
+	accept := func(out observation) {
+		t.Helper()
+		if err := p.accept(t.Context(), out, out.frame.at); err != nil {
+			t.Fatal(err)
+		}
+		cached := &p.reads.latest[out.kind]
+		if cached.frame.image != nil || cached.mercenary.frame.image != nil {
+			t.Errorf("%s cache retained the screenshot", pipelineAnalyzerNames[out.kind])
+		}
+		if cached.frame.id != out.frame.id || cached.frame.at != out.frame.at || cached.frame.context != out.frame.context {
+			t.Fatal("lost the original frame identity")
+		}
+	}
+	target := image.Pt(12, 13)
+	accept(observation{kind: fishAnalysis, frame: f, found: true, point: target})
+	accept(observation{kind: skillAnalysis, frame: f, skills: skillsReady(1)})
+	var job analysisJob
+	select {
+	case job = <-p.reads.jobs[progressionAnalysis]:
+	default:
+		t.Fatal("skill read did not schedule zone recognition")
+	}
+	if job.frame.image != f.image || job.skills != skillsReady(1) {
+		t.Fatal("dependent zone read lost its immutable source")
+	}
+	accept(observation{kind: progressionAnalysis, frame: job.frame, readID: job.readID,
+		progression: progressionState{Known: true, Enabled: true, Zone: 170}})
+	if p.fishTarget == nil || *p.fishTarget != target || p.reads.latest[progressionAnalysis].progression.Zone != 170 ||
+		p.reads.latest[skillAnalysis].skills != job.skills || p.frame.image != f.image {
+		t.Fatal("caching changed the current frame or discarded planning data")
+	}
+	accept(observation{kind: mercenaryAnalysis, frame: f, mercenary: mercenaryObservation{frame: f, notify: true}})
+	if p.mercenary.latest.frame.image != nil {
+		t.Error("unconfirmed notification retained the Heroes screen")
+	}
+	f.id++
+	p.frame = f
+	accept(observation{kind: mercenaryAnalysis, frame: f, mercenary: mercenaryObservation{frame: f, notify: true}})
+	if !p.mercenary.tabConfirmed || p.mercenary.latest.frame.image != f.image {
+		t.Fatal("notification confirmation lost its source or previous evidence")
+	}
+
+	f.id++
+	f.context.heroes, f.context.mercenaries = false, true
+	p.frame = f
+	accept(observation{kind: mercenaryAnalysis, frame: f, mercenary: mercenaryObservation{frame: f, readable: true}})
+	if p.mercenary.latest.frame.image != f.image || p.mercenary.roster == nil || p.mercenary.roster.frame.image != f.image {
+		t.Fatal("mercenary planner lost roster pixels needed before input")
+	}
+}
+
+func TestLatestReadsKeepHeroPixelsWithTheirOwner(t *testing.T) {
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{heroes: true})
+	p.frame = testPipelineFrame()
+	p.frame.context.heroes = true
+	p.layout, p.startupCheck = p.frame.layout, false
+	row := heroObservation{frame: p.frame, found: true, owned: true, gold: 100, nextPrice: 101}
+	if err := p.accept(t.Context(), observation{kind: heroAnalysis, frame: p.frame, hero: row}, p.frame.at); err != nil {
+		t.Fatal(err)
+	}
+	last := &p.reads.latest[heroAnalysis]
+	if p.hero.latest.frame.id != 0 || last.hero.gold != row.gold || last.frame.image != nil || last.hero.frame.image != nil {
+		t.Fatal("saving for a hero should keep the numbers without pinning the screen")
+	}
+
+	p.frame.id++
+	row.frame, row.nextPrice = p.frame, 110
+	if err := p.accept(t.Context(), observation{kind: heroAnalysis, frame: p.frame, hero: row}, p.frame.at); err != nil {
+		t.Fatal(err)
+	}
+	if p.hero.latest.frame.image != row.frame.image {
+		t.Fatal("the unconfirmed row needs its original pixels")
+	}
+
+	for _, stage := range []startupPhase{noStartup, startupUpgrades} {
+		p.startup = stage
+		p.frame.id++
+		footer := observation{
+			kind: heroAnalysis, frame: p.frame, hero: heroObservation{frame: p.frame},
+			startup: stage, upgrades: stage == noStartup, upgradesKnown: true, found: true, point: image.Pt(5, 6),
+		}
+		if err := p.accept(t.Context(), footer, p.frame.at); err != nil {
+			t.Fatal(err)
+		}
+		if last.frame.id != p.frame.id || last.frame.image != p.frame.image {
+			t.Fatal("footer stability requires the original image")
+		}
+	}
+}
+
 func TestClickerReadCannotCrossPlacement(t *testing.T) {
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
 		autoClickers: func(context.Context, gameFrame) (autoClickerPool, error) {

@@ -70,7 +70,7 @@ func (p *gamePipeline) acceptProgressionRead(out observation, now time.Time) {
 		p.ascension.firstRun = false
 		p.skill.reset()
 	}
-	p.reads.latest[progressionAnalysis] = out
+	p.reads.remember(&out)
 	if out.progression.Known && out.progression.Zone > p.save.highestZone {
 		p.save.rewardDirty = true
 		p.save.highestZone = out.progression.Zone

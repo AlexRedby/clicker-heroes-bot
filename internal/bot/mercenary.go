@@ -311,6 +311,11 @@ func (p *mercenaryPlanner) observe(o mercenaryObservation, now time.Time) {
 	} else if (o.frame.context.mercenaries || o.frame.context.questDialog) && p.unreadableUntil.IsZero() {
 		p.unreadableUntil = now.Add(5 * time.Second)
 	}
+	// Between visits only the notification flags and their age matter.
+	// Keep the full frame for actionable tabs, rosters and dialogs.
+	if c := o.frame.context; !p.active && !p.tabConfirmed && c.heroes && !c.mercenaries && gameScreenVisible(c) {
+		o.frame.image = nil
+	}
 	p.latest = o
 	if o.readable && len(o.dead) > 0 && !p.deathLogged {
 		fmt.Printf("mercenary death detected at %v; checking verified recovery traits and controls\n", o.dead)

@@ -135,7 +135,7 @@ func (p *gamePipeline) acceptHeroRead(out observation, now time.Time) {
 		p.nextUpgrades = time.Time{}
 		return
 	}
-	p.reads.latest[heroAnalysis] = out
+	p.reads.remember(&out)
 	p.hero.observe(out.hero, p.reads.latest[fishAnalysis], now)
 	if out.upgrades {
 		if p.hero.pending != nil || p.hero.latest.frame.id != out.frame.id {

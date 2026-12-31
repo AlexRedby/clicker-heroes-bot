@@ -150,7 +150,7 @@ func (p *gamePipeline) applyGameplayRead(ctx context.Context, out observation, n
 		if out.err != nil {
 			return out.err
 		}
-		p.reads.latest[out.kind] = out
+		p.reads.remember(&out)
 		if out.kind == fishAnalysis {
 			p.observePickups(out)
 		} else {
@@ -182,7 +182,7 @@ func (p *gamePipeline) acceptMercenaryRead(out observation, now time.Time) {
 		out.mercenary = mercenaryObservation{frame: out.frame, selected: -1}
 		fmt.Printf("mercenary panel unreadable: %v\n", out.err)
 	}
-	p.reads.latest[mercenaryAnalysis] = out
+	p.reads.remember(&out)
 	c := out.frame.context
 	if out.err == nil && p.save.mercenaryWindow != "" && p.save.mercenaryWindow == c.window {
 		if c.mercenaries && !c.questDialog && !c.mercenaryDialog && out.mercenary.readable {
@@ -216,7 +216,7 @@ func (p *gamePipeline) acceptOutsiderRead(ctx context.Context, out observation) 
 	} else {
 		message += "\n" + out.outsiderPlan.String()
 	}
-	p.reads.latest[out.kind] = out
+	p.reads.remember(&out)
 	if message != p.outsiderMessage {
 		fmt.Println(message)
 		p.outsiderMessage = message

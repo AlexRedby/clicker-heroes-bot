@@ -49,6 +49,27 @@ func (r *pipelineReads) finish(out *observation, generation, layout uint64) bool
 	return out.frame.id >= r.minFrame[kind]
 }
 
+// Cache a copy. Follow-up jobs and diagnostics still need the original pixels.
+// Only retain images for results that will be compared with a later screen.
+func (r *pipelineReads) remember(out *observation) {
+	cached := &r.latest[out.kind]
+	*cached = *out
+	switch out.kind {
+	case fishAnalysis, skillAnalysis, progressionAnalysis:
+		cached.frame.image = nil
+	case heroAnalysis:
+		// The hero runner owns the row. Only the upgrade footer is also
+		// rechecked from this cache during startup and clicker placement.
+		if !out.upgrades && out.startup != startupUpgrades {
+			cached.frame.image, cached.hero.frame.image = nil, nil
+		}
+	case mercenaryAnalysis:
+		// The mercenary planner owns the roster and its visual checks.
+		cached.frame.image = nil
+		cached.mercenary = mercenaryObservation{}
+	}
+}
+
 // Reject a running read without waiting for it and discard any queued frame.
 func (r *pipelineReads) invalidate(kind analysisKind, minFrame uint64) {
 	r.minFrame[kind] = max(r.minFrame[kind], minFrame)
