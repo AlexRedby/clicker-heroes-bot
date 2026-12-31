@@ -14,6 +14,35 @@ import (
 	"clicker-heroes-bot/internal/planfile"
 )
 
+func TestViewportRecognitionTimingSurvivesRejection(t *testing.T) {
+	hud := exportFixture(t, "hero-panel-max.png", 640)
+	window := hud.Bounds().Add(image.Pt(20, 40))
+	screen := image.NewRGBA(window)
+	draw.Draw(screen, window, hud, hud.Bounds().Min, draw.Src)
+	blank := image.NewRGBA(window)
+	desktop := image.Rect(0, 0, 1280, 720)
+	scene := nativeScene{Window: "game", Display: 1, Bounds: window, Desktop: desktop, Pixels: desktop.Size()}
+	v := captureSession{windowed: true, epoch: 1}
+	taken := time.Now()
+	for _, cached := range []bool{false, true} {
+		if cached {
+			shot := v.windowFrame(screen, scene, taken)
+			if !shot.verifiedContext() || shot.taken != taken || shot.geometry.ROI != window || shot.recognitionTime <= 0 {
+				t.Fatal("HUD did not establish the viewport")
+			}
+		}
+		missing := v.windowFrame(blank, scene, taken)
+		if missing.reason == "" || missing.recognitionTime <= 0 || !missing.taken.IsZero() ||
+			missing.recognized.known || v.geometry != (viewportGeometry{}) || missing.verifiedContext() {
+			t.Fatalf("cached=%t: failed recognition lost timing or retained actionable pixels", cached)
+		}
+	}
+	wrongSize := v.windowFrame(hud, scene, taken)
+	if wrongSize.reason == "" || wrongSize.recognitionTime != 0 {
+		t.Fatal("geometry rejected before recognition was counted as a HUD check")
+	}
+}
+
 func TestViewportNativeGuardAndRelease(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -287,10 +287,10 @@ Screen capture has one owner. Fish, skills, progression and due hero analysis co
 
 Run with `-stats` and stop the bot to print the `pipeline:` line. It includes the last recognized resolution, how often it changed, window mode, fish interval and OCR timeout. Counts and cumulative times cover the whole run. Each p50 and p95 uses the latest 256 samples of that measurement.
 
-- `capture` excludes native HUD recognition, which appears under `context`. Idle polls, failed reads and missing viewports appear separately as `stream-idle`, `capture-error` and `viewport-unavailable`.
+- `context` includes viewport discovery and HUD checks, including unsuccessful attempts. The remaining capture time appears under `capture` for actual images and `viewport-unavailable` for missing viewports. Idle polls and failed reads appear as `stream-idle` and `capture-error`.
 - For each analyzer, `analyzer-queue` ends when the worker takes the job. The analyzer time covers the read. `result-wait` measures how long a finished result waited for the coordinator, including time blocked by input. A read that finishes during shutdown can have no corresponding delivery.
 - `ocr-wait` measures contention for a Tesseract slot. `ocr-exec` measures execution. The timeout fraction covers all executions.
-- `queue` and `action-queue` measure the total and distribution of waits until the input worker receives each command. `input-time` covers completed gestures. Fish and hero response times start at the source frame, include any wait for a dialog to close and end when the gesture finishes. Game confirmation follows separately.
+- `queue` and `action-queue` measure the total and distribution of waits until the input worker receives each command. `input-time` covers completed gestures. Fish and hero response times start at the source frame, include any wait for a dialog to close and end when the gesture finishes. Without native timestamps, timing starts at the capture request. Game confirmation follows separately.
 - `stale` counts discarded results. `wait-polls` counts timer observations of each state. Stages can overlap, so their percentiles do not add up to response time.
 
 The [game hotkey reference](docs/hotkeys.md) records keyboard actions, target tabs and sources for future features.

@@ -185,7 +185,11 @@ func TestPipelineStatsCaptureOutcomes(t *testing.T) {
 		}
 		capture(nil, windowcapture.ErrNoFreshFrame)
 		capture(nil, errors.New("reader disconnected"))
+		start := time.Now()
 		capture(image.NewRGBA(image.Rect(0, 0, 1280, 720)), nil)
+		if !p.frame.at.Equal(start) || p.metrics.sourceAge.Snapshot().Count != 0 {
+			t.Fatal("a frame without a native timestamp must use capture start without reporting a source age")
+		}
 		placeholder := &viewportImage{Image: image.NewRGBA(image.Rect(0, 0, 1, 1)), reason: "fixture unavailable"}
 		capture(placeholder, nil)
 		requirePipelineStats(t, p.metrics.String(), "captures=1 capture=50ms", "stream-idle={count=1",
@@ -200,9 +204,11 @@ func TestPipelineStatsCaptureOutcomes(t *testing.T) {
 			taken: time.Now().Add(-30 * time.Millisecond)}
 		capture(native, nil)
 		p.readers.window = nil
+		placeholder.recognitionTime = 25 * time.Millisecond
 		capture(placeholder, nil)
 		report := p.statsSummary(t.Context())
-		requirePipelineStats(t, report, "captures=2 capture=85ms", "context=count=2 window=2 p50=0s p95=15ms",
+		requirePipelineStats(t, report, "captures=2 capture=85ms", "context=count=3 window=3 p50=15ms p95=25ms",
+			"viewport-unavailable={count=2 window=2 p50=25ms p95=50ms}",
 			"source-age={count=1 window=1 p50=80ms", "resolution=800x450 resizes=1", "ocr-timeout="+ocr.DefaultTimeout.String())
 		if strings.Contains(report, window) || strings.Contains(report, placeholder.reason) {
 			t.Fatal("run summary included window identity or native diagnostics")

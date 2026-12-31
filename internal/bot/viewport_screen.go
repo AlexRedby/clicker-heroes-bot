@@ -182,18 +182,10 @@ func (v *captureSession) read(ctx context.Context, afterInput bool) (image.Image
 		return &viewportImage{Image: screen, geometry: g, taken: taken}, nil
 	}
 
-	currentScene := nativeScene{Window: "!outside-game"}
-	unavailable := func(reason string) (image.Image, error) {
-		v.display.close()
-		v.geometry = viewportGeometry{}
-		return &viewportImage{Image: image.NewRGBA(image.Rect(0, 0, 1, 1)), reason: reason,
-			geometry: viewportGeometry{Scene: currentScene}}, nil
-	}
 	scene, err := readNativeScene()
 	if err != nil {
-		return unavailable(err.Error())
+		return v.unavailable(nativeScene{Window: "!outside-game"}, err.Error()), nil
 	}
-	currentScene = scene
 	screen, taken, err := v.display.read(ctx, scene, afterInput)
 	if err != nil {
 		return nil, fmt.Errorf("capture game window: %w", err)
@@ -202,35 +194,51 @@ func (v *captureSession) read(ctx context.Context, afterInput bool) (image.Image
 		return nil, err
 	}
 	if screen == nil || screen.Bounds().Empty() {
-		return unavailable("capture returned no pixels")
+		return v.unavailable(scene, "capture returned no pixels"), nil
 	}
 	after, err := readNativeScene()
 	if err != nil || scene != after {
-		return unavailable("window or display changed during capture")
+		return v.unavailable(scene, "window or display changed during capture"), nil
 	}
-	geometry := viewportGeometry{Scene: scene, Capture: image.Rectangle{Max: scene.Pixels}, Epoch: v.epoch}
+	return v.windowFrame(screen, scene, taken), nil
+}
+
+func (v *captureSession) unavailable(scene nativeScene, reason string) *viewportImage {
+	v.display.close()
+	v.geometry = viewportGeometry{}
+	return &viewportImage{Image: image.NewRGBA(image.Rect(0, 0, 1, 1)), reason: reason,
+		geometry: viewportGeometry{Scene: scene}}
+}
+
+// Only the crop coordinates can be reused. Classify each frame and preserve
+// the cost of the attempt even when the previous viewport has disappeared.
+func (v *captureSession) windowFrame(screen image.Image, scene nativeScene, taken time.Time) *viewportImage {
+	geometry := viewportGeometry{Scene: scene, Capture: image.Rectangle{Max: scene.Pixels}, ROI: v.geometry.ROI, Epoch: v.epoch}
 	window, err := windowPixels(scene, geometry.Capture)
 	if err != nil || screen.Bounds() != window {
-		return unavailable("capture does not match the game window and display scale")
+		return v.unavailable(scene, "capture does not match the game window and display scale")
 	}
-	geometry.ROI = v.geometry.ROI
-	shot := &viewportImage{taken: taken}
+	discover := geometry != v.geometry
+	var recognized gameContext
 	start := time.Now()
-	if geometry != v.geometry {
-		geometry.ROI, shot.recognized, err = locateViewport(screen, window)
-		if err != nil {
-			return unavailable(err.Error())
-		}
-		fmt.Printf("viewport: window=%s display=%d desktop=%v capture=%v ROI=%v DPI=%d\n", scene.Window, scene.Display, scene.Desktop, geometry.Capture, geometry.ROI, scene.DPI)
+	if discover {
+		geometry.ROI, recognized, err = locateViewport(screen, window)
 	} else {
-		shot.recognized = viewportContext(viewportView(screen, geometry.ROI))
-		if !shot.recognized.known {
-			return unavailable("game viewport context not recognized")
+		recognized = viewportContext(viewportView(screen, geometry.ROI))
+		if !recognized.known {
+			err = fmt.Errorf("game viewport context not recognized")
 		}
 	}
-	shot.recognitionTime = time.Since(start)
-	shot.Image = viewportCrop(screen, geometry)
-	shot.geometry = geometry
+	elapsed := time.Since(start)
+	if err != nil {
+		shot := v.unavailable(scene, err.Error())
+		shot.recognitionTime = elapsed
+		return shot
+	}
+	if discover {
+		fmt.Printf("viewport: window=%s display=%d desktop=%v capture=%v ROI=%v DPI=%d\n", scene.Window, scene.Display, scene.Desktop, geometry.Capture, geometry.ROI, scene.DPI)
+	}
 	v.geometry = geometry
-	return shot, nil
+	return &viewportImage{Image: viewportCrop(screen, geometry), geometry: geometry,
+		taken: taken, recognized: recognized, recognitionTime: elapsed}
 }
