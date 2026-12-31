@@ -115,7 +115,7 @@ func (p *gamePipeline) acceptHeroRead(out observation, now time.Time) {
 		return
 	}
 	if out.startup != p.startup {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return
 	}
 	if out.err != nil && p.hero.pending == nil {
@@ -131,7 +131,7 @@ func (p *gamePipeline) acceptHeroRead(out observation, now time.Time) {
 	}
 	if !p.observeFooterClicker(out) {
 		// The clicker moved while the worker was reading the footer.
-		p.metrics.dropped++
+		p.metrics.drop()
 		p.nextUpgrades = time.Time{}
 		return
 	}
@@ -184,9 +184,6 @@ func (p *gamePipeline) upgradesSent(now time.Time) {
 
 func (p *gamePipeline) heroActionSent(a gameAction, now time.Time) {
 	if a.kind == buyHero {
-		if !a.frame.at.IsZero() {
-			p.metrics.response.hero.Record(now.Sub(a.frame.at))
-		}
 		p.save.rewardDirty = true
 	}
 	if a.unlock {

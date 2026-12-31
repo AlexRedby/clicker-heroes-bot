@@ -16,7 +16,7 @@ import (
 	hook "github.com/robotn/gohook"
 )
 
-func runBot(parent context.Context, options pipelineOptions, duration time.Duration, stats bool) error {
+func runBot(parent context.Context, options pipelineOptions, duration time.Duration) error {
 	if duration < 0 {
 		return errors.New("-duration must be non-negative")
 	}
@@ -125,9 +125,9 @@ func runBot(parent context.Context, options pipelineOptions, duration time.Durat
 		heroes: heroReaders{readHeroGold, readHeroPrice, readHeroLevel}, window: windowReader, autoClickers: readAutoClickerPool,
 	}, options)
 	err = pipeline.run(ctx)
-	fmt.Printf("stopped after %d actions\n", pipeline.metrics.actions)
-	if stats {
-		fmt.Println("pipeline:", pipeline.metrics.String())
+	fmt.Printf("stopped after %d actions\n", pipeline.actions)
+	if options.stats {
+		fmt.Println("pipeline:", pipeline.statsSummary(ctx))
 	}
 	return err
 }

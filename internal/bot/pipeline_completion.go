@@ -47,8 +47,6 @@ func (p *gamePipeline) requirePostInputFrame(done actionResult) {
 
 func (p *gamePipeline) actionCompleted(done actionResult, now time.Time) {
 	a := done.action
-	p.metrics.actions++
-	p.metrics.inputTime += done.elapsed
 	switch a.kind {
 	case clickTree:
 		return
@@ -169,7 +167,6 @@ func (p *gamePipeline) pickupSent(a gameAction, now time.Time) {
 		p.bauble.recordClick(a.point)
 		fmt.Printf("clicked golden bauble at (%d, %d)\n", a.point.X, a.point.Y)
 	} else {
-		p.metrics.response.fishCompleted(now)
 		p.fishTarget = nil
 		p.fish.recordClick(a.point)
 		fmt.Printf("clicked fish at (%d, %d)\n", a.point.X, a.point.Y)

@@ -37,14 +37,13 @@ type gameAction struct {
 }
 
 type actionResult struct {
-	action  gameAction
-	acted   bool
-	elapsed time.Duration
-	err     error
+	action gameAction
+	acted  bool
+	err    error
 }
 
 type pipelineOptions struct {
-	windowed, autoClickers                                              bool
+	windowed, autoClickers, stats                                       bool
 	heroes, skills, progression, mercenaries, monster, gilds, ascension bool
 	transcension                                                        bool
 
@@ -69,7 +68,8 @@ type gamePipeline struct {
 	controls    *pauseControl
 	input       heroInput
 	diagnostics diagnosticQueue
-	metrics     pipelineMetrics
+	actions     uint64 // Written only by the input worker and read after shutdown.
+	metrics     *pipelineMetrics
 
 	frame              gameFrame
 	generation, layout uint64
@@ -99,6 +99,7 @@ type gamePipeline struct {
 	hero            heroRunner
 	skill           skillPlanner
 	progression     progressionPlanner
+	returnRate      activeReturnRate
 	nextProgression time.Time
 	nextMonster     time.Time
 	monsterSize     image.Point
@@ -137,6 +138,9 @@ func newGamePipeline(controls *pauseControl, input heroInput, readers pipelineRe
 		hero:        heroRunner{enabled: options.heroes},
 		queue:       make(map[actionKind]gameAction),
 		diagnostics: make(diagnosticQueue, 1),
+	}
+	if options.stats {
+		p.metrics = &pipelineMetrics{}
 	}
 	p.reads.init(options.timelapse != nil)
 	p.hero.diagnostics = p.diagnostics
@@ -188,7 +192,7 @@ func (p *gamePipeline) afterDialogInput(frame gameFrame) {
 }
 
 func (p *gamePipeline) interruptPanels() {
-	p.metrics.returnRate.breakSegment()
+	p.returnRate.breakSegment()
 	relicExport := p.relic.active && p.export.purpose == exportRelics && p.export.requested
 	relicWindow := p.relic.window
 	p.ancient.interrupt()
@@ -217,7 +221,9 @@ func (p *gamePipeline) interruptPanels() {
 
 func (p *gamePipeline) run(ctx context.Context) error {
 	workerCtx, cancel := context.WithCancel(ctx)
-	workerCtx = withTimingCollector(workerCtx, &p.metrics.ocrWaitTime, &p.metrics.ocrExecutionTime)
+	if m := p.metrics; m != nil {
+		workerCtx = withTimingCollector(workerCtx, &m.ocrWaitTime, &m.ocrExecutionTime)
+	}
 	var wg sync.WaitGroup
 	if t := p.options.timelapse; t != nil {
 		defer func() {
@@ -274,7 +280,7 @@ func (p *gamePipeline) run(ctx context.Context) error {
 			continue
 		case <-timer.C:
 			if ready == nil {
-				p.metrics.waitReasons.Record(waitInputBusy)
+				p.metrics.wait(waitInputBusy)
 				continue
 			}
 			timerPoll = true
@@ -283,7 +289,7 @@ func (p *gamePipeline) run(ctx context.Context) error {
 				p.reset(generation)
 			}
 			if !p.controls.valid(ctx, generation) {
-				p.metrics.waitReasons.Record(waitPaused)
+				p.metrics.wait(waitPaused)
 				continue
 			}
 			now := time.Now()
@@ -305,14 +311,13 @@ func (p *gamePipeline) run(ctx context.Context) error {
 					p.clickers.sent(action.clicker, now)
 				}
 				ready = nil
-				p.metrics.queueTime += now.Sub(action.queuedAt)
 				select {
 				case actions <- action:
 				case <-ctx.Done():
 					return nil
 				}
-			} else if timerPoll {
-				p.metrics.waitReasons.Record(p.waitReason(now))
+			} else if timerPoll && p.metrics != nil {
+				p.metrics.wait(p.waitReason(now))
 			}
 		}
 	}

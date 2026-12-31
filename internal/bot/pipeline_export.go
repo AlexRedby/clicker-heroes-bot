@@ -30,7 +30,7 @@ func (p *gamePipeline) rejectExportRead(reason error, now time.Time) {
 // applyExport returns the generated file only when the current request consumed its result.
 func (p *gamePipeline) applyExport(ctx context.Context, out observation, now time.Time) (*exportFile, error) {
 	if !p.export.active || p.export.step != exportReadFile || out.frame.id != p.export.jobFrame {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return nil, nil
 	}
 	p.cancelTimelapseCheck()

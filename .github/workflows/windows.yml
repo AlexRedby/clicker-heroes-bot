@@ -90,10 +90,10 @@ jobs:
             }
           }
           exit $status
-      - name: Verify plan files, OCR masks and execution, Quick Ascension, ordinary resets and journal recovery
-        run: go test -count=1 -timeout=3m ./internal/ocr ./internal/pixels ./internal/textmask ./internal/planfile ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+      - name: Verify plan files, timings, OCR, Quick Ascension, ordinary resets and journal recovery
+        run: go test -count=1 -timeout=3m ./internal/timing ./internal/ocr ./internal/pixels ./internal/textmask ./internal/planfile ./internal/ancientcalc ./internal/timelapse ./internal/transcension
       - name: Vet capture, OCR, plan files, private state files and progression
-        run: go vet ./internal/windowcapture ./internal/ocr ./internal/pixels ./internal/textmask ./internal/planfile ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
+        run: go vet ./internal/windowcapture ./internal/timing ./internal/ocr ./internal/pixels ./internal/textmask ./internal/planfile ./internal/statefile ./internal/rubybudget ./internal/ancientcalc ./internal/timelapse ./internal/transcension
 
   bot:
     name: Build and test the bot
@@ -159,11 +159,16 @@ jobs:
             Write-Output "::error title=Windowed shot::Exit $status, $detail"
             exit 1
           }
-          Write-Output '::notice title=Windowed capture::Verified WGC, saved HUD, click and drag responses, post-input frames and F8 restart'
+          Write-Output '::notice title=Windowed capture::Verified WGC, saved HUD, click and drag responses, post-input frames, F8 restart and run statistics'
       - name: Test bot capture integration
         run: >-
           go test -count=1 -v -tags customenv
           -run '^(TestNativeDisplayAndWindowFrames|TestVisibleClient.*|TestCapture.*|TestOneShotRequiresFreshCapture|TestViewport.*|TestPause.*|TestNativeDrag.*|TestPostInputGateAndStreamTransitions|TestPrimaryDisplay.*)$'
+          ./internal/bot
+      - name: Check pipeline timings and input acknowledgement
+        run: >-
+          go test -count=1 -tags customenv
+          -run '^Test(PipelineStats.*|TimingCollectorIsolatedByContext|OCRTimeoutRateIncludesOlderExecutions|WaitReason.*|ReplaceJobRefreshesQueueTimestamp|CachedFishResponseUsesOriginalFrameOnce|FishWaitsAcrossCoveringModals|HeroResponseMeasuresSourceFrameThroughInput|PipelineSlowClicksYieldToFinishedReads|PipelineSkillReadDuringInputCannotUndoAcknowledgement|ActiveRateExcludesGapsAndResets)$'
           ./internal/bot
       - name: Verify plan sources, input protection and Quick Ascension purchases
         run: >-

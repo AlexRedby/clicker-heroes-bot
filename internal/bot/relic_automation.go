@@ -517,7 +517,7 @@ func (p *gamePipeline) observeRelicNotification() {
 
 func (p *gamePipeline) acceptRelicRead(out observation, now time.Time) {
 	if !p.relic.active || out.frame.layout != p.layout || out.frame.context != p.frame.context || out.frame.id < p.reads.minFrame[relicAnalysis] || out.frame.id <= p.relic.lastInput || out.frame.id <= p.relic.latest.frame.id || (p.relic.step != relicInspect && p.relic.step != relicHover) {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return
 	}
 	if err := p.relic.observe(out.relic, out.err); err != nil {

@@ -66,7 +66,7 @@ func (c command) execute(ctx context.Context, stdout io.Writer) error {
 				return err
 			}
 		}
-		return runBot(ctx, options, c.duration, c.stats)
+		return runBot(ctx, options, c.duration)
 	case "shot", "click":
 		return c.oneShot(ctx, stdout)
 	case "ancients-plan":

@@ -87,7 +87,7 @@ func (p *gamePipeline) acceptClickerPool(out observation, now time.Time) {
 	}
 	// A count from before placement has settled cannot start the five-minute timer.
 	if !p.observationCurrent(out) || p.clickers.pending != nil && out.frame.at.Before(p.clickers.afterAt) {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return
 	}
 	if out.err != nil {

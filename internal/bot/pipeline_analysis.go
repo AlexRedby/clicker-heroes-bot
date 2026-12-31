@@ -56,12 +56,13 @@ type analysisJob struct {
 }
 
 type observation struct {
-	readID   uint64
-	modeOnly bool
-	kind     analysisKind
-	frame    gameFrame
-	elapsed  time.Duration
-	err      error
+	readID     uint64
+	modeOnly   bool
+	kind       analysisKind
+	frame      gameFrame
+	elapsed    time.Duration
+	finishedAt time.Time
+	err        error
 
 	point        image.Point
 	found        bool
@@ -114,7 +115,9 @@ func (p *gamePipeline) analyzeFrames(ctx context.Context, kind analysisKind, job
 		case <-ctx.Done():
 			return
 		case job := <-jobs:
-			p.metrics.analyzerQueueTime[kind].Record(time.Since(job.queuedAt))
+			if p.metrics != nil && !job.queuedAt.IsZero() {
+				p.metrics.analyzers[kind].queue.Record(time.Since(job.queuedAt))
+			}
 			if !p.controls.valid(ctx, job.frame.generation) {
 				continue
 			}
@@ -131,8 +134,11 @@ func (p *gamePipeline) analyzeFrames(ctx context.Context, kind analysisKind, job
 func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analysisJob) observation {
 	start := time.Now()
 	out := p.readers.read(ctx, kind, job)
-	out.elapsed = time.Since(start)
-	p.metrics.analysisTime[kind].Record(out.elapsed)
+	out.finishedAt = time.Now()
+	out.elapsed = out.finishedAt.Sub(start)
+	if p.metrics != nil {
+		p.metrics.analyzers[kind].work.Record(out.elapsed)
+	}
 	return out
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"clicker-heroes-bot/internal/timing"
 	"clicker-heroes-bot/internal/vision"
 
 	xdraw "golang.org/x/image/draw"
@@ -223,12 +224,12 @@ func TestGoldTimeoutDoesNotRetryMask(t *testing.T) {
 	engine := ocrFor(t.Context())
 	engine.Timeout = -time.Second
 	ctx := withOCR(t.Context(), engine)
-	var wait, execution timingSamples
+	var wait, execution timing.Samples
 	_, err := readHeroGold(withTimingCollector(ctx, &wait, &execution), screen)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	if attempts, rate := wait.Snapshot().Count, execution.timeoutRate(); attempts != 1 || rate != "ocr-timeouts=1/1 (100.00%)" {
+	if attempts, rate := wait.Snapshot().Count, ocrTimeoutRate(execution.Snapshot()); attempts != 1 || rate != "ocr-timeouts=1/1 (100.00%)" {
 		t.Fatalf("expected one timed-out mask, got %d attempts, %s", attempts, rate)
 	}
 }
@@ -298,7 +299,7 @@ func TestGoldOCRSingleProcessAndObstruction(t *testing.T) {
 		{"../../testdata/no-fish-game-screen.jpg", 71 + math.Log10(1.259)},
 		{"../../testdata/hero-tsuchi-x1.png", 848 + math.Log10(8.465)},
 	} {
-		var wait, execution timingSamples
+		var wait, execution timing.Samples
 		ctx := withTimingCollector(t.Context(), &wait, &execution)
 		screen := loadTestImage(t, tc.path)
 		gold, err := readHeroGold(ctx, screen)

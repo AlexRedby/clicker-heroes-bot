@@ -94,7 +94,7 @@ func TestWindowsWindowedShot(t *testing.T) {
 		t.Fatalf("shot -windowed: %v: %s", err, out)
 	}
 	checkShotPixels(t, "saved viewport", loadTestImage(t, result), want)
-	t.Run("pause", func(t *testing.T) { checkWindowsPause(t, ctx, scene, exe) })
+	t.Run("pause", func(t *testing.T) { checkWindowsPause(t, ctx, scene, exe, want.Bounds().Size()) })
 	t.Run("gestures", func(t *testing.T) { checkWindowsGestures(t, ctx, scene, ready) })
 }
 
@@ -168,9 +168,10 @@ func checkWindowsGestures(t *testing.T, ctx context.Context, scene nativeScene, 
 // Drive the shipped process through its real Windows F8 hook. The fixture
 // must still own the foreground before each key. A second viewport log
 // proves that resume opened a fresh capture session.
-func checkWindowsPause(t *testing.T, ctx context.Context, scene nativeScene, exe string) {
+func checkWindowsPause(t *testing.T, ctx context.Context, scene nativeScene, exe string, size image.Point) {
 	t.Helper()
-	run := exec.CommandContext(ctx, exe, "-mode", "run", "-windowed", "-duration", "7s")
+	run := exec.CommandContext(ctx, exe, "-mode", "run", "-windowed", "-duration", "7s",
+		"-stats", "-fish-interval", "750ms", "-ocr-timeout", "6s")
 	run.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	out, err := run.StdoutPipe()
 	if err != nil {
@@ -192,10 +193,14 @@ func checkWindowsPause(t *testing.T, ctx context.Context, scene nativeScene, exe
 	}
 	lines := bufio.NewScanner(out)
 	var log strings.Builder
+	var report string
 	stage := 0
 	for lines.Scan() {
 		line := lines.Text()
 		fmt.Fprintln(&log, line)
+		if strings.HasPrefix(line, "pipeline: ") {
+			report = line
+		}
 		if stage == len(steps) || !strings.HasPrefix(line, steps[stage].prefix) {
 			continue
 		}
@@ -219,6 +224,12 @@ func checkWindowsPause(t *testing.T, ctx context.Context, scene nativeScene, exe
 	}
 	if err := run.Wait(); err != nil || lines.Err() != nil || stage != len(steps) {
 		t.Fatalf("F8 sequence stopped at step %d: %v %v %s %s", stage, err, lines.Err(), log.String(), stderr.String())
+	}
+	requirePipelineStats(t, report, "pipeline: captures=", "source-age={count=",
+		fmt.Sprintf("resolution=%dx%d resizes=0", size.X, size.Y),
+		"windowed=true fish-interval=750ms ocr-timeout=6s")
+	if strings.Contains(report, "captures=0 ") || strings.Contains(report, "source-age={count=0 ") || strings.Contains(report, scene.Window) {
+		t.Fatal("expected native frame measurements without the window identity")
 	}
 }
 

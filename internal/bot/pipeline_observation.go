@@ -9,10 +9,11 @@ import (
 )
 
 func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Time) error {
-	p.metrics.counts[out.kind]++
-	p.metrics.elapsed[out.kind] += out.elapsed
+	if p.metrics != nil && !out.finishedAt.IsZero() {
+		p.metrics.analyzers[out.kind].delivery.Record(now.Sub(out.finishedAt))
+	}
 	if !p.reads.finish(&out, p.generation, p.layout) {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return nil
 	}
 	var file *exportFile
@@ -25,7 +26,7 @@ func (p *gamePipeline) accept(ctx context.Context, out observation, now time.Tim
 		return p.applyObservation(ctx, out, now)
 	})
 	if !accepted {
-		p.metrics.dropped++
+		p.metrics.drop()
 	} else if err == nil && file != nil {
 		// File verification must not delay F8 or hold the input mutex.
 		file.cleanup(ctx)
@@ -63,7 +64,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 	}
 
 	if p.exportOwnsUI() && !p.readDuringExport(out.kind) {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return nil
 	}
 	if out.kind == relicAnalysis {
@@ -71,7 +72,7 @@ func (p *gamePipeline) applyObservation(ctx context.Context, out observation, no
 		return nil
 	}
 	if !p.observationCurrent(out) {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return nil
 	}
 	switch out.kind {
@@ -163,7 +164,9 @@ func (p *gamePipeline) observePickups(out observation) {
 	if p.fishTarget == nil && p.fish.shouldClick(out.point, out.found) {
 		point := out.point
 		p.fishTarget = &point
-		p.metrics.response.fishSource = out.frame.at
+		if p.metrics != nil {
+			p.metrics.response.fishSource = out.frame.at
+		}
 	}
 	if p.baubleTarget == nil {
 		if out.bauble == nil {
@@ -194,14 +197,14 @@ func (p *gamePipeline) acceptMercenaryRead(out observation, now time.Time) {
 
 func (p *gamePipeline) acceptOutsiderRead(ctx context.Context, out observation) {
 	if !out.frame.context.outsiders || !p.frame.context.outsiders {
-		p.metrics.dropped++
+		p.metrics.drop()
 		return
 	}
 	if ctx.Err() != nil {
 		return
 	}
 	if out.err == nil && out.outsiderPlan.SaveHash != p.outsiderSaveHash() {
-		p.metrics.dropped++
+		p.metrics.drop()
 		p.nextOutsider = time.Time{}
 		return
 	}

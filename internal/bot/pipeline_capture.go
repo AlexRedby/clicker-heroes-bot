@@ -129,7 +129,9 @@ func gameScreenVisible(c gameContext) bool {
 
 func (p *gamePipeline) clearPickups() {
 	p.fishTarget, p.baubleTarget = nil, nil
-	p.metrics.response.fishSource = time.Time{}
+	if p.metrics != nil {
+		p.metrics.response.fishSource = time.Time{}
+	}
 	p.invalidateReads(fishAnalysis)
 	p.nextFish = time.Time{}
 }
@@ -155,27 +157,25 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 	image, err := p.input.capture()
 	captureElapsed := time.Since(start)
 	if errors.Is(err, windowcapture.ErrNoFreshFrame) {
-		p.metrics.streamIdle.Record(captureElapsed)
+		if p.metrics != nil {
+			p.metrics.streamIdle.Record(captureElapsed)
+		}
 		p.awaitingFrame = true
 		p.nextCapture = now.Add(captureElapsed + 100*time.Millisecond)
 		return nil
 	}
+	shot, tagged := image.(*viewportImage)
+	if err == nil && (image == nil || tagged && (shot == nil || shot.Image == nil)) {
+		err = errors.New("capture returned an empty viewport")
+	}
 	if err != nil {
+		if p.metrics != nil && p.controls.valid(ctx, p.generation) {
+			p.metrics.captureErrors.Record(captureElapsed)
+		}
 		return fmt.Errorf("capture game: %w", err)
 	}
-	shot, tagged := image.(*viewportImage)
-	if tagged && (shot == nil || shot.Image == nil) {
-		return errors.New("capture returned an empty viewport")
-	}
 	verified := tagged && (shot.verifiedContext() || !p.options.windowed && shot.focus != nil)
-	if verified {
-		// Native capture already classified these pixels. Attribute that
-		// work to context time once, including discovery on layout changes.
-		captureElapsed = max(0, captureElapsed-shot.recognitionTime)
-	}
-	p.metrics.captureTime += captureElapsed
-	p.metrics.captureSamples.Record(captureElapsed)
-	p.metrics.captures++
+	p.metrics.recordCapture(captureElapsed, shot, verified)
 	if !p.controls.valid(ctx, p.generation) {
 		return nil
 	}
@@ -194,7 +194,6 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 	switch {
 	case verified:
 		c = shot.recognized
-		p.metrics.contextTime.Record(shot.recognitionTime)
 	case tagged && (shot.reason != "" || shot.recognized.known):
 		// An unavailable or inconsistent viewport must never be treated as
 		// a fresh, actionable whole-screen observation.
@@ -202,7 +201,9 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 	default:
 		contextStart := time.Now()
 		c, err = p.readers.context(image)
-		p.metrics.contextTime.Record(time.Since(contextStart))
+		if p.metrics != nil {
+			p.metrics.contextTime.Record(time.Since(contextStart))
+		}
 		if err != nil {
 			return err
 		}
@@ -226,8 +227,11 @@ func (p *gamePipeline) capture(ctx context.Context, now time.Time) error {
 		p.navigation.report("native window changed after capture; retrying observation")
 		c = gameContext{window: "!outside-game", bounds: image.Bounds(), geometry: geometry}
 	}
-	if tagged && c.known && !shot.taken.IsZero() {
-		p.metrics.sourceAge.Record(time.Since(shot.taken))
+	if m := p.metrics; m != nil && c.known {
+		m.observeSize(image.Bounds().Size())
+		if tagged && !shot.taken.IsZero() {
+			m.sourceAge.Record(time.Since(shot.taken))
+		}
 	}
 	if c.known && c.window != "" && c.window != "!outside-game" {
 		p.navigation.window = c.window

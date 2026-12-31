@@ -86,7 +86,7 @@ func TestPostInputGateAndStreamTransitions(t *testing.T) {
 	}, pipelineReaders{
 		context: func(img image.Image) (gameContext, error) { return gameContext{known: true, bounds: img.Bounds()}, nil },
 		window:  func() string { return g.Scene.Window },
-	}, pipelineOptions{windowed: true, fishInterval: time.Second})
+	}, pipelineOptions{windowed: true, fishInterval: time.Second, stats: true})
 	capture := func() {
 		t.Helper()
 		if err := p.capture(t.Context(), now); err != nil {
@@ -109,7 +109,7 @@ func TestPostInputGateAndStreamTransitions(t *testing.T) {
 	if p.frame != before || barriers != 1 || !p.awaitingFrame {
 		t.Fatal("idle poll advanced observation or lost barrier")
 	}
-	if p.metrics.captures != 1 || p.metrics.captureSamples.Snapshot().Count != 1 ||
+	if p.metrics.captureSamples.Snapshot().Count != 1 ||
 		p.metrics.streamIdle.Snapshot().Count != 1 || p.metrics.sourceAge.Snapshot().Count != 1 ||
 		!strings.Contains(p.metrics.String(), "stream-idle={") {
 		t.Fatal("idle poll skewed capture or source age statistics", p.metrics.String())
@@ -236,7 +236,7 @@ func TestPrimaryDisplayFrameCarriesSourceTimeAndInvalidatesLateInput(t *testing.
 			}
 			return gameContext{known: true, bounds: img.Bounds()}, nil
 		},
-	}, pipelineOptions{fishInterval: time.Second})
+	}, pipelineOptions{fishInterval: time.Second, stats: true})
 	if err := p.capture(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}

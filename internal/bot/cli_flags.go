@@ -20,7 +20,6 @@ type command struct {
 	export                      saveExportOptions
 	run                         pipelineOptions
 	duration, delay, ocrTimeout time.Duration
-	stats                       bool
 }
 
 func parseCommand(flags *flag.FlagSet, args []string) (command, error) {
@@ -57,7 +56,7 @@ func parseCommand(flags *flag.FlagSet, args []string) (command, error) {
 	flags.DurationVar(&c.run.ascensionStall, "ascension-stall", 3*time.Minute, "fallback stall before Ascension when a full combat failure was not observed")
 	flags.BoolVar(&c.run.mercenaries, "mercenaries", false, "manage free quests, recruitment and recovery (eligible revivals can spend rubies)")
 	flags.DurationVar(&c.duration, "duration", 0, "maximum run time (0 means unlimited)")
-	flags.BoolVar(&c.stats, "stats", false, "print pipeline timing and analysis counters when run stops")
+	flags.BoolVar(&c.run.stats, "stats", false, "print pipeline timing and analysis counters when run stops")
 	flags.BoolVar(&c.run.windowed, "windowed", false, "detect a visible game viewport on Windows/macOS; -x/-y use viewport screenshot pixels")
 	flags.DurationVar(&c.delay, "delay", 5*time.Second, "time to focus the game before shot or click (run waits for F8)")
 	flags.DurationVar(&c.ocrTimeout, "ocr-timeout", ocr.DefaultTimeout, "maximum time per Tesseract execution (excluding queue wait)")

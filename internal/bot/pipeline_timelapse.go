@@ -179,7 +179,7 @@ func (p *gamePipeline) acceptTimelapseSave(result exportResult, source gameFrame
 	c.save = s.save
 	t.check = c
 	replaceJob(p.reads.jobs[timelapseAnalysis], analysisJob{frame: c.source, forecast: &timelapseJob{
-		save: s.save, rate: p.metrics.returnRate.zonesPerHour(),
+		save: s.save, rate: p.returnRate.zonesPerHour(),
 		build: ancientcalc.BuildOptions{Mode: ancientcalc.HybridBuild, Reserve: t.preparationReserve(s.wallet, o.reserve), SkillRate: o.skillRate, Beyond8k: o.beyond8k},
 	}})
 	return true

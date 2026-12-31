@@ -150,7 +150,7 @@ func TestCapturePauseResumeAndStop(t *testing.T) {
 	if p.fishTarget != nil || p.baubleTarget != nil {
 		t.Fatal("resuming after capture cancellation retained old pickup coordinates")
 	}
-	if calls.Load() != 2 || p.frame.id != 0 || p.metrics.actions != 0 {
+	if calls.Load() != 2 || p.frame.id != 0 || p.actions != 0 {
 		t.Fatal("cancelled capture was used or retried")
 	}
 }

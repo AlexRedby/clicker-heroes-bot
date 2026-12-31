@@ -236,11 +236,19 @@ func (p *gamePipeline) runInput(ctx context.Context, actions <-chan gameAction, 
 		case <-ctx.Done():
 			return
 		case action := <-actions:
-			p.metrics.actionQueueTime.Record(time.Since(action.queuedAt))
 			start := time.Now()
 			acted, err := p.execute(ctx, action)
+			// A completed gesture remains a measurement even if F8 revokes
+			// the receipt or the coordinator stops before reading it.
+			completed := acted && err == nil
+			if p.metrics != nil {
+				p.metrics.recordInput(&action, start, time.Now(), completed)
+			}
+			if completed {
+				p.actions++
+			}
 			select {
-			case results <- actionResult{action, acted, time.Since(start), err}:
+			case results <- actionResult{action: action, acted: acted, err: err}:
 			case <-ctx.Done():
 				return
 			}

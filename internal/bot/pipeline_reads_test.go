@@ -157,8 +157,8 @@ func TestPipelineSlowClicksYieldToFinishedReads(t *testing.T) {
 		}, pipelineOptions{monster: true, monsterPoint: image.Pt(75, 50), clickInterval: 100 * time.Millisecond, fishInterval: time.Second})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		if err := p.run(ctx); !errors.Is(err, collected) || clicks != 1 || p.metrics.actions != 1 {
-			t.Fatalf("scan must be consumed after acknowledgement and before the next gesture: err=%v clicks=%d acknowledged=%d", err, clicks, p.metrics.actions)
+		if err := p.run(ctx); !errors.Is(err, collected) || clicks != 1 || p.actions != 1 {
+			t.Fatalf("scan must be consumed after acknowledgement and before the next gesture: err=%v clicks=%d acknowledged=%d", err, clicks, p.actions)
 		}
 	})
 }
@@ -185,7 +185,7 @@ func TestPipelineSkillReadDuringInputCannotUndoAcknowledgement(t *testing.T) {
 				<-pressed
 				return [9]skillState{}, errors.New("pre-input read must be discarded")
 			},
-		}, pipelineOptions{skills: true})
+		}, pipelineOptions{skills: true, stats: true})
 		p.reads.latest[skillAnalysis] = observation{frame: f, skills: skillsReady(1)}
 		f.id++
 		p.frame, p.layout, p.nextCapture = f, f.layout, f.at.Add(time.Second)
@@ -195,8 +195,8 @@ func TestPipelineSkillReadDuringInputCannotUndoAcknowledgement(t *testing.T) {
 		if err := p.run(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if p.skill.pending == nil || !p.awaitingFrame || p.metrics.actions != 1 || p.metrics.dropped != 1 {
-			t.Fatalf("early reply changed the pending key before a fresh frame: pending=%v awaiting=%v actions=%d dropped=%d", p.skill.pending, p.awaitingFrame, p.metrics.actions, p.metrics.dropped)
+		if p.skill.pending == nil || !p.awaitingFrame || p.actions != 1 || p.metrics.dropped != 1 {
+			t.Fatalf("early reply changed the pending key before a fresh frame: pending=%v awaiting=%v actions=%d dropped=%d", p.skill.pending, p.awaitingFrame, p.actions, p.metrics.dropped)
 		}
 	})
 }

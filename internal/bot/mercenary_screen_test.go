@@ -13,6 +13,7 @@ import (
 	xdraw "golang.org/x/image/draw"
 
 	"clicker-heroes-bot/internal/textmask"
+	"clicker-heroes-bot/internal/timing"
 )
 
 func TestMercenaryScrollbarIgnoresPointerAtTrackEdge(t *testing.T) {
@@ -202,7 +203,7 @@ func TestMercenaryBatchOCRKeepsLabelsAtTheirRows(t *testing.T) {
 	}
 	requireOCR(t)
 	for _, divisor := range []int{1, 4} {
-		var wait, execution timingSamples
+		var wait, execution timing.Samples
 		ctx := withTimingCollector(t.Context(), &wait, &execution)
 		im := mercenaryScaled(t, "../../testdata/mercenary-collect.png", divisor)
 		frame := gameFrame{image: im, context: gameContext{known: true, mercenaries: true, bounds: im.Bounds()}}
@@ -238,7 +239,7 @@ func TestMercenaryBatchOCRKeepsLabelsAtTheirRows(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := fmt.Sprintf("5\t1\t1\t1\t1\t1\t20\t%d\t60\t8\t90\t%s\n", tc.top, tc.label)
-			var wait, execution timingSamples
+			var wait, execution timing.Samples
 			ctx := withTestTesseract(t.Context(), fakeMercenaryTesseract(t, output))
 			o, err := readMercenaryObservation(withTimingCollector(ctx, &wait, &execution), frame)
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) || o.readable || len(o.collect) != 0 || len(o.start) != 0 {

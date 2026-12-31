@@ -71,9 +71,9 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 	}
 	opt := &timelapseRun{}
 	p := newGamePipeline(&pauseControl{generation: f.generation}, heroInput{}, pipelineReaders{autoClickers: readAutoClickerPool}, pipelineOptions{
-		timelapse: opt, progression: true, autoClickers: true, heroes: true, export: &saveExportOptions{skillRate: 1, reserve: "1%", planOutput: filepath.Join(dir, "plan.json")},
+		stats: true, timelapse: opt, progression: true, autoClickers: true, heroes: true, export: &saveExportOptions{skillRate: 1, reserve: "1%", planOutput: filepath.Join(dir, "plan.json")},
 	})
-	p.metrics.returnRate = activeReturnRate{zones: 120, elapsed: time.Minute}
+	p.returnRate = activeReturnRate{zones: 120, elapsed: time.Minute}
 	p.frame, p.layout, p.generation = f, f.layout, f.generation
 	p.export.active, p.export.step, p.export.jobFrame, p.export.window, p.export.purpose = true, exportReadFile, f.id, f.context.window, exportInitial
 	now := time.Now()
@@ -144,7 +144,7 @@ func TestTimelapseRunUsesSharedExportAndPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	if opt.check == nil || opt.check.visit == nil || opt.check.waitingForPool || !p.clickers.reserveIdle ||
-		opt.check.visit.free != 3 || p.export.requested || p.ancient.plan != nil || p.metrics.captures != 0 || len(p.reads.jobs[timelapseAnalysis]) != 0 {
+		opt.check.visit.free != 3 || p.export.requested || p.ancient.plan != nil || p.metrics.captureSamples.Snapshot().Count != 0 || len(p.reads.jobs[timelapseAnalysis]) != 0 {
 		t.Fatal("fresh pool did not enable the advisory visit")
 	}
 	p.cancelTimelapseCheck()

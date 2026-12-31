@@ -5,19 +5,21 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"clicker-heroes-bot/internal/timing"
 )
 
 func TestOCRTimeoutRateIncludesOlderExecutions(t *testing.T) {
-	var samples timingSamples
-	if got := samples.timeoutRate(); got != "ocr-timeouts=0/0" {
+	var samples timing.Samples
+	if got := ocrTimeoutRate(samples.Snapshot()); got != "ocr-timeouts=0/0" {
 		t.Fatal(got)
 	}
-	samples.record(time.Millisecond, false)
-	samples.record(time.Second, true)
-	for range timingSampleWindow {
+	samples.RecordExecution(time.Millisecond, false)
+	samples.RecordExecution(time.Second, true)
+	for range 256 {
 		samples.Record(time.Millisecond)
 	}
-	if got := samples.timeoutRate(); got != "ocr-timeouts=1/258 (0.39%)" {
+	if got := ocrTimeoutRate(samples.Snapshot()); got != "ocr-timeouts=1/258 (0.39%)" {
 		t.Fatal(got)
 	}
 }
@@ -33,7 +35,7 @@ func TestCachedFishResponseUsesOriginalFrameOnce(t *testing.T) {
 }
 
 func TestTimingCollectorIsolatedByContext(t *testing.T) {
-	var waitA, execA, waitB, execB timingSamples
+	var waitA, execA, waitB, execB timing.Samples
 	ctxA := withTimingCollector(withTestTesseract(t.Context(), "a"), &waitA, &execA)
 	ctxB := withTimingCollector(withTestTesseract(t.Context(), "b"), &waitB, &execB)
 	a, b := ocrFor(ctxA), ocrFor(ctxB)
@@ -42,7 +44,7 @@ func TestTimingCollectorIsolatedByContext(t *testing.T) {
 	b.RecordWait(3 * time.Millisecond)
 	b.RecordExecution(4*time.Millisecond, false)
 	if a.Executable != "a" || b.Executable != "b" || waitA.Snapshot().P50 != time.Millisecond || waitB.Snapshot().P50 != 3*time.Millisecond ||
-		execA.timeoutRate() != "ocr-timeouts=1/1 (100.00%)" || execB.timeoutRate() != "ocr-timeouts=0/1 (0.00%)" {
+		ocrTimeoutRate(execA.Snapshot()) != "ocr-timeouts=1/1 (100.00%)" || ocrTimeoutRate(execB.Snapshot()) != "ocr-timeouts=0/1 (0.00%)" {
 		t.Fatal("OCR configuration or measurements crossed contexts")
 	}
 	if base := ocrFor(t.Context()); base.RecordWait != nil || base.RecordExecution != nil || base.Executable != "" {
@@ -50,26 +52,7 @@ func TestTimingCollectorIsolatedByContext(t *testing.T) {
 	}
 }
 
-func TestTimingSamplesNearestRankAndRollover(t *testing.T) {
-	var samples timingSamples
-	for i := 1; i <= timingSampleWindow+4; i++ {
-		samples.Record(time.Duration(i) * time.Millisecond)
-	}
-	got := samples.Snapshot()
-	if got.Count != timingSampleWindow+4 || got.Window != timingSampleWindow || got.P50 != 132*time.Millisecond || got.P95 != 248*time.Millisecond || got.Min != 5*time.Millisecond || got.Max != 260*time.Millisecond {
-		t.Fatalf("unexpected summary: %+v", got)
-	}
-	if got.String() != "count=260 window=256 p50=132ms p95=248ms" {
-		t.Fatalf("unexpected string: %q", got.String())
-	}
-}
-
-func TestTimingSamplesEmptyNegativeAndConcurrent(t *testing.T) {
-	var samples timingSamples
-	samples.Record(-time.Second)
-	if got := samples.Snapshot(); got != (timingSummary{}) {
-		t.Fatalf("negative duration was recorded: %+v", got)
-	}
+func TestWaitReasonsConcurrent(t *testing.T) {
 	var counters waitReasonCounters
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -77,17 +60,12 @@ func TestTimingSamplesEmptyNegativeAndConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				samples.Record(time.Duration(j) * time.Millisecond)
 				counters.Record(waitPaused)
-				_ = samples.Snapshot()
 				_ = counters.String()
 			}
 		}()
 	}
 	wg.Wait()
-	if got := samples.Snapshot(); got.Count != 800 || got.Window != 256 {
-		t.Fatalf("unexpected concurrent summary: %+v", got)
-	}
 	text := counters.String()
 	if !strings.HasPrefix(text, "paused=800 input-busy=0 settling=0") {
 		t.Fatalf("unstable or incorrect counter string: %q", text)

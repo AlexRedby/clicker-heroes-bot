@@ -220,7 +220,7 @@ func TestFishWaitsAcrossCoveringModals(t *testing.T) {
 		t.Run(modal, func(t *testing.T) {
 			now := time.Now()
 			frame := testPipelineFrame()
-			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{})
+			p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{stats: true})
 			p.frame, p.layout = frame, frame.layout
 			// A scan starts on the main game and finishes after a modal opens.
 			source := frame
@@ -258,6 +258,7 @@ func TestFishWaitsAcrossCoveringModals(t *testing.T) {
 			if !ok || a.kind != collectFish || a.point != point || a.frame.id != p.frame.id {
 				t.Fatal("cached fish did not resume on the current tab", a, ok)
 			}
+			p.metrics.recordInput(&a, p.frame.at, p.frame.at, true)
 			p.actionCompleted(actionResult{action: a, acted: true}, p.frame.at)
 			if got := p.metrics.response.fish.Snapshot(); got.Count != 1 || got.P50 != p.frame.at.Sub(source.at) {
 				t.Fatal("lost the original detection time during a modal", got)

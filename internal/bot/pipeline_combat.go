@@ -64,7 +64,7 @@ func (p *gamePipeline) acceptProgressionRead(out observation, now time.Time) {
 		return
 	}
 	out.progression.observedAt = out.frame.at
-	p.metrics.returnRate.observe(out.progression)
+	p.returnRate.observe(out.progression)
 	if out.progression.Known && out.progression.Zone == 1 && p.progression.lastZone > 2 {
 		p.save = saveSnapshot{}
 		p.ascension.firstRun = false
