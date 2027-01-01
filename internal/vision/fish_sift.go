@@ -7,6 +7,8 @@ import (
 	"math"
 	"sort"
 
+	"clicker-heroes-bot/internal/pixels"
+
 	"gocv.io/x/gocv"
 )
 
@@ -87,13 +89,24 @@ func (detector *FishDetector) Close() {
 // Pickups can coexist on the same game frame.
 type Pickups struct {
 	Fish, Bauble *image.Point
+	SIFTSkipped  bool // The color check alone cannot confirm a missing fish.
 }
 
-func (detector *FishDetector) Find(screen image.Image) (Pickups, error) {
+type FishScan uint8
+
+const (
+	FullFishScan FishScan = iota
+	ColorFilteredFishScan
+)
+
+// Find always checks the bauble. Color filtering can skip SIFT only when
+// both the bauble and the fish's distinctive colors are absent.
+func (detector *FishDetector) Find(screen image.Image, scan FishScan) (Pickups, error) {
 	if screen == nil || screen.Bounds().Empty() {
 		return Pickups{}, fmt.Errorf("empty game screen")
 	}
-	color, err := colorTemplate.mat(screen)
+	frame := pixels.Packed(screen)
+	color, err := colorTemplate.mat(frame)
 	if err != nil {
 		return Pickups{}, fmt.Errorf("convert screen image: %w", err)
 	}
@@ -103,6 +116,12 @@ func (detector *FishDetector) Find(screen image.Image) (Pickups, error) {
 	if err != nil {
 		return Pickups{}, fmt.Errorf("find golden bauble: %w", err)
 	}
+	// A bauble can share the frame with a higher-priority fish.
+	if scan == ColorFilteredFishScan && bauble == nil && !mayContainFish(frame) {
+		return Pickups{SIFTSkipped: true}, nil
+	}
+	// The ratio test needs the second-nearest match anywhere on screen.
+	// Cropping can turn two equally plausible silhouettes into a false hit.
 	fish, err := detector.findFish(color, bounds)
 	return Pickups{Fish: fish, Bauble: bauble}, err
 }

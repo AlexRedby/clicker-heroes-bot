@@ -224,7 +224,7 @@ func TestPipelineResumeInterruptsOldRecognition(t *testing.T) {
 			capture: func() (image.Image, error) { return f.image, nil },
 		}, pipelineReaders{
 			context: func(image.Image) (gameContext, error) { return f.context, nil },
-			pickups: func(image.Image) (vision.Pickups, error) { return vision.Pickups{}, nil },
+			pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) { return vision.Pickups{}, nil },
 			skills: func(ctx context.Context, _ image.Image) ([9]skillState, error) {
 				started <- ctx
 				// Stand in for a slow OCR process or a wait for a free OCR slot.
@@ -309,7 +309,7 @@ func testSlowClick(t *testing.T, duration time.Duration, withSkills bool) {
 				<-clicked
 				return skillsReady(), nil
 			},
-			pickups: func(image.Image) (vision.Pickups, error) {
+			pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 				close(fishStarted)
 				<-clicked
 				if withSkills {

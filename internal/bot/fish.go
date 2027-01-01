@@ -3,7 +3,30 @@ package bot
 import (
 	"image"
 	"time"
+
+	"clicker-heroes-bot/internal/vision"
 )
+
+// Both pickups can cover controls on any tab. Dialogs cover the pickups.
+func (p *gamePipeline) schedulePickups(now time.Time) {
+	if p.fishTarget != nil || p.baubleTarget != nil || !gameScreenVisible(p.frame.context) || now.Before(p.nextFish) {
+		return
+	}
+
+	// Only an accepted negative scan allows shortcuts. Keep its original
+	// deadline across filtered frames, even if a waiting job is replaced.
+	// After a click the tracker needs three real misses before rearming.
+	job := analysisJob{frame: p.frame}
+	last := &p.reads.latest[fishAnalysis]
+	if !p.fish.clicked && last.frame.layout == p.frame.layout && now.Before(last.nextFullFish) {
+		job.fishScan = vision.ColorFilteredFishScan
+		job.nextFullFish = last.nextFullFish
+	} else {
+		job.nextFullFish = now.Add(3 * min(p.options.fishInterval, time.Second))
+	}
+	p.reads.submit(fishAnalysis, job)
+	p.nextFish = now.Add(p.options.fishInterval)
+}
 
 type pickupClickTracker struct {
 	last        image.Point

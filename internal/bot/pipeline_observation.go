@@ -161,7 +161,7 @@ func (p *gamePipeline) applyGameplayRead(ctx context.Context, out observation, n
 }
 
 func (p *gamePipeline) observePickups(out observation) {
-	if p.fishTarget == nil && p.fish.shouldClick(out.point, out.found) {
+	if !out.siftSkipped && p.fishTarget == nil && p.fish.shouldClick(out.point, out.found) {
 		point := out.point
 		p.fishTarget = &point
 		if p.metrics != nil {

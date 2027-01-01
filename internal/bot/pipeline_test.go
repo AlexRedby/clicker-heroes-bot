@@ -30,7 +30,7 @@ func TestPipelineBoundedParallelAnalysis(t *testing.T) {
 	defer cancel()
 	readers := pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return frame.context, nil },
-		pickups: func(image.Image) (vision.Pickups, error) {
+		pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 			active := activeFish.Add(1)
 			if active > peakFish.Load() {
 				peakFish.Store(active)
@@ -238,7 +238,7 @@ func TestPipelineHeroPurchaseSharedConfirmation(t *testing.T) {
 		context: func(image.Image) (gameContext, error) {
 			return gameContext{known: true, heroes: true, bounds: screen.Bounds()}, nil
 		},
-		pickups: func(image.Image) (vision.Pickups, error) { fish.Add(1); return vision.Pickups{}, nil },
+		pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) { fish.Add(1); return vision.Pickups{}, nil },
 		heroes: heroReaders{
 			gold: func(context.Context, image.Image) (float64, error) {
 				gold.Add(1)
@@ -472,7 +472,7 @@ func TestWindowedPickupRecoversAfterCursorDrift(t *testing.T) {
 		},
 	}, pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return f.context, nil },
-		pickups: func(image.Image) (vision.Pickups, error) {
+		pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 			return vision.Pickups{Bauble: &image.Point{X: 10, Y: 10}}, nil
 		},
 	}, pipelineOptions{windowed: true, fishInterval: time.Second})

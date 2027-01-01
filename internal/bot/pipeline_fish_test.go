@@ -108,6 +108,126 @@ func TestFishInEveryTransaction(t *testing.T) {
 	}
 }
 
+func TestFishColorFilterSchedule(t *testing.T) {
+	point := image.Pt(20, 20)
+	visible := false
+	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
+		pickups: func(_ image.Image, mode vision.FishScan) (vision.Pickups, error) {
+			// A desaturated fish is only visible to the full matcher.
+			if mode == vision.ColorFilteredFishScan {
+				return vision.Pickups{SIFTSkipped: true}, nil
+			}
+			if visible {
+				return vision.Pickups{Fish: &point}, nil
+			}
+			return vision.Pickups{}, nil
+		},
+	}, pipelineOptions{fishInterval: time.Second})
+	p.frame = testPipelineFrame()
+	now := p.frame.at
+	scan := func(want vision.FishScan) {
+		t.Helper()
+		p.frame.id++
+		p.frame.at = now
+		p.frame.generation, p.frame.layout = p.generation, p.layout
+		p.schedulePickups(now)
+		select {
+		case job := <-p.reads.jobs[fishAnalysis]:
+			if job.fishScan != want {
+				t.Fatalf("frame %d: scan=%v, want %v", job.frame.id, job.fishScan, want)
+			}
+			out := p.analyze(t.Context(), fishAnalysis, job)
+			if err := p.accept(t.Context(), out, now); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatalf("no scan for frame %d", p.frame.id)
+		}
+		now = now.Add(p.options.fishInterval)
+	}
+
+	scan(vision.FullFishScan)
+	visible = true
+	scan(vision.ColorFilteredFishScan)
+	scan(vision.ColorFilteredFishScan)
+	if p.fish.misses != 1 {
+		t.Fatal("color checks counted as confirmed misses")
+	}
+	scan(vision.FullFishScan)
+	if p.fishTarget == nil || *p.fishTarget != point {
+		t.Fatal("periodic full scan missed the fish")
+	}
+	p.pickupSent(gameAction{kind: collectFish, point: point}, now)
+
+	// One transient miss must not turn into three misses and a duplicate click.
+	visible = false
+	scan(vision.FullFishScan)
+	visible = true
+	scan(vision.FullFishScan)
+	if p.fishTarget != nil || !p.fish.clicked || p.fish.misses != 0 {
+		t.Fatal("lost track of the previously clicked fish")
+	}
+	visible = false
+	for range 3 {
+		scan(vision.FullFishScan)
+	}
+	scan(vision.ColorFilteredFishScan)
+
+	p.controls.toggle()
+	p.controls.toggle()
+	p.reset(p.controls.snapshot())
+	scan(vision.FullFishScan)
+	changed := p.frame.context
+	changed.window = "other"
+	p.changeScreen(changed, now)
+	p.frame.context = changed
+	scan(vision.FullFishScan)
+
+	// A running pickup read remains valid across tabs, but its old deadline
+	// must not suppress the first full check of the new layout.
+	late := p.reads.latest[fishAnalysis]
+	p.invalidateScreen()
+	p.frame.layout = p.layout
+	if err := p.accept(t.Context(), late, now); err != nil {
+		t.Fatal(err)
+	}
+	scan(vision.FullFishScan)
+}
+
+func TestFishFilterExpiresBeforeDelayedOrReplacedReads(t *testing.T) {
+	for _, interval := range []time.Duration{100 * time.Millisecond, 5 * time.Second} {
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{}, pipelineOptions{fishInterval: interval})
+		p.frame = testPipelineFrame()
+		now := p.frame.at
+		p.schedulePickups(now)
+		if len(p.reads.jobs[fishAnalysis]) == 0 {
+			t.Fatal("no initial scan")
+		}
+		job := <-p.reads.jobs[fishAnalysis]
+		p.reads.latest[fishAnalysis] = observation{frame: job.frame, nextFullFish: job.nextFullFish}
+
+		// At a fast cadence the latest frame replaces both waiting checks.
+		// At a slow cadence even the first interval outlasts the shortcut.
+		n := 3
+		if interval > time.Second {
+			n = 1
+		}
+		for range n {
+			p.frame.id++
+			now = now.Add(interval)
+			p.schedulePickups(now)
+		}
+		select {
+		case job := <-p.reads.jobs[fishAnalysis]:
+			if job.fishScan != vision.FullFishScan || job.frame.id != p.frame.id {
+				t.Fatalf("interval %v: full scan deferred", interval)
+			}
+		default:
+			t.Fatalf("interval %v: missing scan", interval)
+		}
+	}
+}
+
 func TestAncientRecognitionRetryDoesNotWaitForFish(t *testing.T) {
 	now := time.Now()
 	frame := testPipelineFrame()
@@ -151,7 +271,7 @@ func TestFishCollectionDuringSlowAncientRead(t *testing.T) {
 	visible.Store(true)
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return frame.image, nil }, click: func(image.Point) error { visible.Store(false); clicked <- struct{}{}; return nil }}, pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return frame.context, nil },
-		pickups: func(image.Image) (vision.Pickups, error) {
+		pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 			if visible.Load() {
 				return vision.Pickups{Fish: &image.Point{X: 20, Y: 20}}, nil
 			}
@@ -209,7 +329,7 @@ func TestSIFTFishOverAncientScrollbar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer detector.Close()
-	hits, err := detector.Find(screen)
+	hits, err := detector.Find(screen, vision.ColorFilteredFishScan)
 	if err != nil || hits.Fish == nil || hits.Bauble != nil || absDiff(hits.Fish.X, thumb.X) > 15 || absDiff(hits.Fish.Y, thumb.Y) > 15 {
 		t.Fatalf("obstructing fish=%v bauble=%v error=%v, want near %v", hits.Fish, hits.Bauble, err, thumb)
 	}
@@ -349,7 +469,7 @@ func TestFishCollectionWhileWaitingForSaveFile(t *testing.T) {
 	var visible atomic.Bool
 	visible.Store(true)
 	p := newGamePipeline(&pauseControl{}, heroInput{capture: func() (image.Image, error) { return frame.image, nil }, click: func(image.Point) error { visible.Store(false); clicked <- struct{}{}; return nil }}, pipelineReaders{
-		context: func(image.Image) (gameContext, error) { return frame.context, nil }, window: func() string { return "game" }, pickups: func(image.Image) (vision.Pickups, error) {
+		context: func(image.Image) (gameContext, error) { return frame.context, nil }, window: func() string { return "game" }, pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 			if visible.Load() {
 				return vision.Pickups{Fish: &image.Point{X: 20, Y: 20}}, nil
 			}
@@ -414,7 +534,7 @@ func testAncientScrollWithSlowFish(t *testing.T, stalledWheel bool) {
 		},
 	}, pipelineReaders{
 		context: func(image.Image) (gameContext, error) { return frame.context, nil },
-		pickups: func(image.Image) (vision.Pickups, error) {
+		pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 			close(started)
 			<-ctx.Done()
 			return vision.Pickups{}, ctx.Err()
@@ -515,7 +635,7 @@ func TestFishAndBaubleShareScanAndWaitForUncoveredFrame(t *testing.T) {
 	f := testPipelineFrame()
 	fish, ball := image.Pt(10, 20), image.Pt(70, 50)
 	p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
-		pickups: func(image.Image) (vision.Pickups, error) {
+		pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 			return vision.Pickups{Fish: &fish, Bauble: &ball}, nil
 		},
 	}, pipelineOptions{fishInterval: time.Second})

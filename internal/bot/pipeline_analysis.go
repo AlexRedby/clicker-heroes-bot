@@ -43,6 +43,8 @@ type analysisJob struct {
 	startup       startupPhase
 	sweep         startupSweep
 	upgrades      bool
+	fishScan      vision.FishScan
+	nextFullFish  time.Time
 	modeOnly      bool
 	zoneOnly      bool
 	unlock        bool
@@ -66,7 +68,9 @@ type observation struct {
 
 	point        image.Point
 	found        bool
+	siftSkipped  bool
 	bauble       *image.Point
+	nextFullFish time.Time
 	skills       [9]skillState
 	progression  progressionState
 	hero         heroObservation
@@ -95,7 +99,7 @@ type observation struct {
 
 type pipelineReaders struct {
 	context      func(image.Image) (gameContext, error)
-	pickups      func(image.Image) (vision.Pickups, error)
+	pickups      func(image.Image, vision.FishScan) (vision.Pickups, error)
 	skills       func(context.Context, image.Image) ([9]skillState, error)
 	progression  func(context.Context, gameFrame, [9]skillState, bool) (progressionState, error)
 	mercenaries  func(context.Context, gameFrame) (mercenaryObservation, error)
@@ -139,6 +143,9 @@ func (p *gamePipeline) analyze(ctx context.Context, kind analysisKind, job analy
 	out.elapsed = out.finishedAt.Sub(start)
 	if p.metrics != nil {
 		p.metrics.analyzers[kind].work.Record(out.elapsed)
+		if out.siftSkipped {
+			p.metrics.fishWithoutSIFT.Record(out.elapsed)
+		}
 	}
 	return out
 }
@@ -164,10 +171,16 @@ func (r pipelineReaders) read(ctx context.Context, kind analysisKind, job analys
 	case gildRedistributionAnalysis:
 		out.gildMove, out.err = readGildRedistribution(ctx, job.frame, job.gildTarget)
 	case fishAnalysis:
-		hits, err := r.pickups(job.frame.image)
-		out.bauble, out.err = hits.Bauble, err
+		// Capture and queueing can consume the whole interval before work starts.
+		if !time.Now().Before(job.nextFullFish) {
+			job.fishScan = vision.FullFishScan
+		}
+		hits, err := r.pickups(job.frame.image, job.fishScan)
+		out.bauble, out.siftSkipped, out.err = hits.Bauble, hits.SIFTSkipped, err
 		if hits.Fish != nil {
 			out.point, out.found = *hits.Fish, true
+		} else {
+			out.nextFullFish = job.nextFullFish
 		}
 	case skillAnalysis:
 		out.skills, out.err = r.skills(ctx, job.frame.image)

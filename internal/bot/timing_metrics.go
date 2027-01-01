@@ -103,6 +103,7 @@ type analyzerTimings struct {
 type pipelineMetrics struct {
 	response                               responseMetrics
 	analyzers                              [analysisCount]analyzerTimings
+	fishWithoutSIFT                        timing.Samples
 	dropped                                uint64
 	resolution                             image.Point
 	resizes                                uint64
@@ -207,6 +208,10 @@ func (m *pipelineMetrics) String() string {
 		work, queued := a.work.Snapshot(), a.queue.Snapshot()
 		if work.Count > 0 || queued.Count > 0 {
 			parts = append(parts, fmt.Sprintf("%s-time=%s analyzer-queue=%s result-wait=%s", name, work, queued, a.delivery.Snapshot()))
+		}
+		if i == int(fishAnalysis) && work.Count > 0 {
+			fast := m.fishWithoutSIFT.Snapshot()
+			parts = append(parts, fmt.Sprintf("fish-without-sift={%s total=%s}", fast, fast.Total))
 		}
 		totals = append(totals, fmt.Sprintf("%s=%d/%s", name, work.Count, work.Total))
 	}

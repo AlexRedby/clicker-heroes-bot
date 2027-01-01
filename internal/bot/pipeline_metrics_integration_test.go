@@ -48,7 +48,7 @@ func TestPipelineStatsOptional(t *testing.T) {
 					click:   func(pt image.Point) error { clicked = pt; time.Sleep(70 * time.Millisecond); return nil },
 				}, pipelineReaders{
 					context: func(image.Image) (gameContext, error) { return f.context, nil },
-					pickups: func(image.Image) (vision.Pickups, error) {
+					pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 						time.Sleep(45 * time.Millisecond)
 						return vision.Pickups{Fish: &target}, nil
 					},
@@ -79,6 +79,38 @@ func TestPipelineStatsOptional(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPipelineStatsFishWithoutSIFT(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hasColor := false
+		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
+			pickups: func(_ image.Image, scan vision.FishScan) (vision.Pickups, error) {
+				if scan == vision.ColorFilteredFishScan && !hasColor {
+					time.Sleep(10 * time.Millisecond)
+					return vision.Pickups{SIFTSkipped: true}, nil
+				}
+				time.Sleep(100 * time.Millisecond)
+				return vision.Pickups{}, nil
+			},
+		}, pipelineOptions{stats: true})
+		job := analysisJob{frame: testPipelineFrame()}
+		p.analyze(t.Context(), fishAnalysis, job)
+		job.fishScan = vision.ColorFilteredFishScan
+		job.nextFullFish = time.Now().Add(time.Second)
+		p.analyze(t.Context(), fishAnalysis, job)
+		hasColor = true
+		p.analyze(t.Context(), fishAnalysis, job)
+		// A job that reaches the worker at the deadline must run full SIFT
+		// even on a frame without a color cue.
+		hasColor = false
+		time.Sleep(time.Until(job.nextFullFish))
+		if out := p.analyze(t.Context(), fishAnalysis, job); out.siftSkipped {
+			t.Fatal("late pickup job kept permission to skip SIFT")
+		}
+		requirePipelineStats(t, p.metrics.String(), "fish=4/310ms",
+			"fish-without-sift={count=1 window=1 p50=10ms p95=10ms total=10ms}")
+	})
 }
 
 func TestPipelineStatsInputWorker(t *testing.T) {
@@ -135,7 +167,7 @@ func TestPipelineStatsAnalyzerDelivery(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		p := newGamePipeline(&pauseControl{}, heroInput{}, pipelineReaders{
-			pickups: func(image.Image) (vision.Pickups, error) {
+			pickups: func(image.Image, vision.FishScan) (vision.Pickups, error) {
 				time.Sleep(75 * time.Millisecond)
 				return vision.Pickups{}, nil
 			},

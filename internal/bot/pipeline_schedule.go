@@ -10,11 +10,7 @@ import (
 // Pickups remain visible on ordinary tabs even during an exclusive transaction.
 func (p *gamePipeline) scheduleReads(ctx context.Context, now time.Time) {
 	c := p.frame.context
-	// Both pickups can cover controls on any tab. Dialogs cover the pickups.
-	if p.fishTarget == nil && p.baubleTarget == nil && gameScreenVisible(c) && !now.Before(p.nextFish) {
-		p.reads.submit(fishAnalysis, analysisJob{frame: p.frame})
-		p.nextFish = now.Add(p.options.fishInterval)
-	}
+	p.schedulePickups(now)
 	p.observeTree(now)
 	if p.waitingForTimelapseOffer() {
 		p.scheduleTimelapseOfferRead()
